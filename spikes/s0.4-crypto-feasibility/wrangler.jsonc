@@ -1,0 +1,31 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // THROWAWAY SPIKE (S0.4). Not a production worker. Do not deploy.
+  "name": "s0-4-crypto-feasibility-spike",
+  "main": "src/worker.ts",
+  // >= 2026-08-04 turns on nodejs_compat/nodejs_compat_v2 by default per the
+  // implementation plan's note; the explicit flag is kept anyway so this
+  // config is self-documenting regardless of that default.
+  "compatibility_date": "2026-08-16",
+  "compatibility_flags": ["nodejs_compat"],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "CRYPTO_DO",
+        "class_name": "CryptoBenchDO"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["CryptoBenchDO"]
+    }
+  ],
+  // Generous CPU budget for the memory/CPU measurement runs (§14 flags this
+  // as needing budget above the 30s default for larger files). Production
+  // value is a recommendation derived from the measurements, not this number.
+  "limits": {
+    "cpu_ms": 300000
+  }
+}

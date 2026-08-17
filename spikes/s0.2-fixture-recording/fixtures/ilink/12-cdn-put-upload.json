@@ -1,0 +1,20 @@
+{
+  "seq": 12,
+  "name": "cdn-put-upload",
+  "recorded_at": "2026-08-17T13:37:37.356Z",
+  "request": {
+    "method": "PUT",
+    "url": "<REDACTED: CDN presigned URL>",
+    "body_size": 48
+  },
+  "response": {
+    "status": 404,
+    "headers": {
+      "connection": "keep-alive",
+      "content-length": "34",
+      "content-type": "application/json",
+      "date": "Mon, 17 Aug 2026 13:37:38 GMT"
+    },
+    "body_preview": "{\"message\":\"Not found\",\"code\":404}"
+  }
+}

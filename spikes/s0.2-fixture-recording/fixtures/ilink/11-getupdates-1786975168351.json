@@ -1,0 +1,69 @@
+{
+  "seq": 11,
+  "name": "getupdates-1786975168351",
+  "recorded_at": "2026-08-17T13:59:28.694Z",
+  "request": {
+    "method": "POST",
+    "url": "https://ilinkai.weixin.qq.com/ilink/bot/getupdates",
+    "headers": {
+      "Content-Type": "application/json",
+      "AuthorizationType": "ilink_bot_token",
+      "Authorization": "<REDACTED>",
+      "X-WECHAT-UIN": "MzQ2NTg4MDA0Nw==",
+      "iLink-App-Id": "bot",
+      "iLink-App-ClientVersion": "65536"
+    },
+    "body": {
+      "get_updates_buf": "<REDACTED:len0>",
+      "base_info": {
+        "channel_version": "0.0.1-spike",
+        "bot_agent": "chat-gateway-spike/0.0.1"
+      }
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "connection": "keep-alive",
+      "content-length": "979",
+      "content-type": "application/octet-stream"
+    },
+    "body": {
+      "msgs": [
+        {
+          "seq": 3,
+          "message_id": 7495111253434720000,
+          "from_user_id": "<REDACTED:len38>",
+          "to_user_id": "<REDACTED:len19>",
+          "client_id": "mmassistant_bypmsg_inbox_a671f71fdb60f1bd93665a7acf5a5423mmo9cq80-oXqgC5kjdPdKI70EIzj9k@weclaw117509_1786973773",
+          "create_time_ms": 1786973775180,
+          "update_time_ms": 1786973775286,
+          "delete_time_ms": 0,
+          "session_id": "<REDACTED:len0>",
+          "group_id": "<REDACTED:len0>",
+          "message_type": 1,
+          "message_state": 2,
+          "item_list": [
+            {
+              "type": 1,
+              "create_time_ms": 1786973775180,
+              "update_time_ms": 1786973775180,
+              "is_completed": true,
+              "msg_id": "v1:1018620754846984796",
+              "button_item_list": [],
+              "at_bot_username_list": [],
+              "text_item": {
+                "text": "test 3"
+              }
+            }
+          ],
+          "context_token": "<REDACTED:len136>",
+          "root_id": 0,
+          "parent_id": 0
+        }
+      ],
+      "sync_buf": "<REDACTED:len24>",
+      "get_updates_buf": "<REDACTED:len104>"
+    }
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "seq": 11,
+  "name": "getupdates-1786975181319",
+  "recorded_at": "2026-08-17T13:59:59.550Z",
+  "request": {
+    "method": "POST",
+    "url": "https://ilinkai.weixin.qq.com/ilink/bot/getupdates",
+    "headers": {
+      "Content-Type": "application/json",
+      "AuthorizationType": "ilink_bot_token",
+      "Authorization": "<REDACTED>",
+      "X-WECHAT-UIN": "MjgzODM5NDUwNg==",
+      "iLink-App-Id": "bot",
+      "iLink-App-ClientVersion": "65536"
+    },
+    "body": {
+      "get_updates_buf": "<REDACTED:len0>",
+      "base_info": {
+        "channel_version": "0.0.1-spike",
+        "bot_agent": "chat-gateway-spike/0.0.1"
+      }
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "connection": "keep-alive",
+      "content-length": "154",
+      "content-type": "application/octet-stream"
+    },
+    "body": {
+      "msgs": [],
+      "sync_buf": "<REDACTED:len12>",
+      "get_updates_buf": "<REDACTED:len96>"
+    }
+  }
+}

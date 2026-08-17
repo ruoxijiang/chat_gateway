@@ -1,0 +1,22 @@
+{
+  "seq": 12,
+  "name": "cdn-post-upload",
+  "recorded_at": "2026-08-17T13:50:43.018Z",
+  "request": {
+    "method": "POST",
+    "url": "<REDACTED: CDN presigned URL>",
+    "content_type": "application/octet-stream",
+    "body_size": 48
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "connection": "keep-alive",
+      "content-length": "0",
+      "date": "Mon, 17 Aug 2026 13:50:43 GMT",
+      "x-encrypted-param": "<REDACTED:len352>"
+    },
+    "has_x_encrypted_param": true,
+    "body_preview": ""
+  }
+}

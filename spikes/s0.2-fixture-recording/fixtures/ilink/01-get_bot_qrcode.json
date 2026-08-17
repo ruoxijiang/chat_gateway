@@ -1,0 +1,32 @@
+{
+  "seq": 1,
+  "name": "get_bot_qrcode",
+  "recorded_at": "2026-08-17T13:54:08.697Z",
+  "request": {
+    "method": "POST",
+    "url": "https://ilinkai.weixin.qq.com/ilink/bot/get_bot_qrcode?bot_type=3",
+    "headers": {
+      "Content-Type": "application/json",
+      "AuthorizationType": "ilink_bot_token",
+      "X-WECHAT-UIN": "Nzc2ODc2NjAw",
+      "iLink-App-Id": "bot",
+      "iLink-App-ClientVersion": "65536"
+    },
+    "body": {
+      "local_token_list": []
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "connection": "keep-alive",
+      "content-length": "167",
+      "content-type": "application/octet-stream"
+    },
+    "body": {
+      "qrcode": "<REDACTED:len32>",
+      "qrcode_img_content": "<REDACTED:len91>",
+      "ret": 0
+    }
+  }
+}

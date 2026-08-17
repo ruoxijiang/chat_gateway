@@ -1,0 +1,12 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "chat-gateway-spike-s03-do-eviction",
+  "main": "src/worker.mjs",
+  "compatibility_date": "2026-08-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  "durable_objects": {
+    "bindings": [{ "name": "POLLER_DO", "class_name": "PollerDO" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["PollerDO"] }]
+}

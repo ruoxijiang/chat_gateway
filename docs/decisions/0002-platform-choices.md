@@ -1,0 +1,75 @@
+# 0002 — Platform and product decisions memo (S0.6)
+
+- **Status**: done. Closes Phase 0.
+- **Task**: S0.6 (`docs/implementation-plan.md`)
+- **Depends on**: S0.3, S0.4, S0.5 (all done, 2026-08-17)
+- **Date**: 2026-08-17
+
+## Purpose
+
+S0.6's job per the plan is to consolidate rulings (or explicit,
+dated assumptions) for the deferrable open questions OQ2/OQ4/OQ6/OQ-A/OQ-B,
+name the environment topology, and record the Workers-static-assets
+DEVIATION. It does not re-litigate OQ5 (§`0001-ilink-viability.md`, already
+resolved by a separate risk-acceptance ruling) or OQ-C/OQ-D/OQ7 (already
+resolved-by-design or filed separately in `docs/implementation-plan.md` §1).
+
+## Rulings
+
+| ID | Ruling | Revisit by |
+|---|---|---|
+| **OQ2** — human login method | Assume email+password as the reference `SessionProvider` implementation (C1.4), an upstream IdP as a second implementation later. Not chosen because it's the best long-term answer — chosen because §7 already isolates it behind a contract-fixed seam, so getting it "wrong" costs one additional implementation, not a rearchitecture. | Before T7.1 |
+| **OQ4** — rate limit ownership | Gateway-owned, conservative, DO-storage-backed counters in the client DO from day one (§10). Platform-imposed limits are additional, discovered constraints layered on top, not a replacement. | Before T6.3 |
+| **OQ6** — expose `allowFrom` management to end users | No — owner-only for phase 1, no API mutates it. C1.1 stores `allow_from` as an N-capable list so this is a UI+endpoint addition later, not a schema migration. | Before T10.3 |
+| **OQ-A** — voice: transcode or pass through | Pass raw SILK bytes through as an opaque attachment (`audio/silk`). `silk-wasm` against the 10MB Worker bundle limit is real cost for no phase-1 payoff. | Before T5.5 |
+| **OQ-B** — `needs_reauth` notification ownership | Gateway emits the `client.needs_reauth` webhook and surfaces UI status. No gateway-sent email in phase 1 — that's a subscriber's job if they want it. | Before T6.4 |
+
+All five are DEFERRABLE per plan §1 (not launch-blocking), with the
+assumption itself designed to be cheap to be wrong about — see plan §1 for
+the "why this is safe" reasoning behind each, not repeated here.
+
+## Environments
+
+Three Workers × three environments, matching the architecture in
+`docs/design-spec.md` §4:
+
+- `chat-gateway-api` — the API Worker (all business logic, OAuth AS).
+- `chat-gateway-mcp` — the MCP Worker (stateless proxy, no business logic).
+- `chat-gateway-ui` — static assets + the pairing SSE endpoint (see
+  DEVIATION below).
+
+Each × `{dev, staging, prod}`. Managed via Wrangler environments (Workers
+does not natively support Pages-style automatic per-branch binding
+switching — confirmed against current Cloudflare docs during this task —
+so environment selection is explicit Wrangler config, not automatic).
+
+## DEVIATION (adopted): UI as Workers static assets, not Pages
+
+**Adopted, with explicit user sign-off** (not just an agent recommendation
+taken unilaterally — this was discussed and confirmed before being written
+here). Full technical reasoning and the wrangler config shape are in
+`docs/design-spec.md` §4's correction block; not repeated in full here.
+Summary: Cloudflare's current guidance favors Workers static assets over
+Pages Functions (broader feature set, notably Durable Objects and
+observability), and §11's pairing flow needs a live SSE endpoint, which is
+a natural fit for a Worker `fetch` handler colocated with the static
+assets rather than a second product. `docs/design-spec.md` §4/§7/§11 have
+been amended accordingly (every "Pages" reference replaced with
+`chat-gateway-ui` Worker + static assets), per `CLAUDE.md` §4's discipline
+that this doc change lands before/with the code, not after.
+
+## Done-when check
+
+Every OQ row referenced by this memo (OQ2, OQ4, OQ6, OQ-A, OQ-B) has a
+status other than "unknown" in `docs/implementation-plan.md` §1 — confirmed.
+OQ5, OQ-C, OQ-D, OQ7 are out of this memo's scope (resolved/tracked
+elsewhere, see Purpose above). Phase 0 is complete as of this memo:
+S0.1 (ruling filed), S0.2 (done), S0.3 (done), S0.4 (done), S0.5 (done),
+S0.6 (this memo).
+
+## Cross-references
+
+- `docs/implementation-plan.md` §1 (OQ register), S0.6 task entry.
+- `docs/design-spec.md` §4 (DEVIATION correction), §7, §11.
+- `docs/decisions/0001-ilink-viability.md` (OQ5 — separate ruling, not
+  covered here).

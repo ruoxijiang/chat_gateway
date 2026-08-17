@@ -1,0 +1,770 @@
+# Chat Gateway — Design Spec (Draft v0.2)
+
+Status: **draft, for review**. Written before any code exists. Revised
+after an independent architecture review (2026-08-16) surfaced two
+blocking issues in the original runtime design (§4.1, §4.2) plus several
+gaps in the adapter interface, auth model, and WeChat integration detail
+— all incorporated below. Several decisions remain open and are marked
+as such in §15 — validate before building.
+
+## 1. Goal
+
+A multi-tenant gateway, hosted on Cloudflare Workers (UI included, as
+Workers static assets — see §4's correction), that lets
+external OAuth clients (via REST or MCP) send and receive chat messages
+(text, files, images) through end users' existing chat accounts on
+third-party platforms (WeChat first, then WhatsApp, Telegram, ...).
+
+Each end user connects one or more platform accounts ("**clients**") to
+the gateway. Third-party apps authenticate as OAuth clients scoped to an
+explicit, enumerated set of one user's clients (see §7 for the full
+scope model), or — for the admin only — across users.
+
+## 2. Non-goals (explicit exclusions)
+
+The gateway intentionally does **not** support:
+
+- Creating or deleting chats/groups
+- Deleting messages
+- Adding, editing, or deleting contacts
+
+It is a messaging conduit over *existing* conversations and contacts, not
+a chat-management tool. Every adapter and API surface below is designed
+to make these operations structurally absent, not just unexposed in the
+UI — the underlying adapter interface has no method for them.
+
+**Forced consequence for WeChat (see §3, §14):** the iLink protocol has
+no roster endpoint and no way to originate contact with someone who
+hasn't messaged the bot first. Combined with the non-goals above, this
+means the WeChat adapter can only ever reply within conversations that
+were *inbound-initiated* — the gateway cannot cold-start a conversation
+with anyone, on any platform where that's the discovery model. This is
+a product constraint, not just an implementation detail, and API
+consumers need to see it stated plainly (§8), not discover it as an
+opaque 4xx.
+
+## 3. WeChat integration: the iLink protocol (verified)
+
+**Correction from an earlier draft of this spec:** an initial pass found
+the "iLink protocol" only through third-party search results and flagged
+it as likely misinformation. That was too hasty. It has since been
+verified directly against GitHub's API (not just rendered HTML, which
+can be spoofed) and against the actual source of the reference client:
+
+- `github.com/Tencent/openclaw-weixin` — repo `owner.id` matches the
+  `Tencent` org's `id` (`18461506`), and the org is domain-verified
+  (`is_verified: true`, controls `opensource.tencent.com`). MIT
+  licensed. Not a fork, not archived. Pinned at commit `cef0bfc3`
+  (2026-06-25) for everything cited below.
+- It is a channel plugin for **OpenClaw**, Tencent's agent-gateway CLI
+  (`docs.openclaw.ai`), which is itself real, not fabricated.
+- The plugin's own source (`src/api/api.ts`, `src/auth/login-qr.ts`)
+  shows the entire protocol — QR login included — is plain HTTP/JSON
+  against `https://ilinkai.weixin.qq.com`, callable directly with
+  `fetch()`. There is no proprietary native handshake to reimplement,
+  and **no dependency on running the OpenClaw Node CLI at runtime** — it
+  can be reimplemented directly as a Workers/Durable Object HTTP client,
+  using this repo as a reference rather than as an installed dependency.
+  See §14 for the verified endpoint/flow reference.
+
+The earlier caution about *not* trusting the cluster of third-party
+"iLink SDK" repos (`the-yex/wechat-ilink-sdk`, `openilink-hub`,
+`corespeed-io/wechatbot`, etc.) still stands — those are unrelated,
+unvetted third parties. None of them are needed: build the adapter
+directly against Tencent's own documented protocol (§14).
+
+### Important scope correction: this is a bot identity, not account puppeteering
+
+The protocol is **not** "log in as your personal WeChat account and
+message any of your existing contacts as yourself." It's a bot-identity
+model:
+
+- Pairing (`get_bot_qrcode` → user scans with their personal WeChat →
+  `confirmed`) binds *one WeChat user* as the controlling owner of *one
+  bot instance* and returns a `bot_token` for that bot.
+- The bot has its own conversations — with the owner, and with anyone
+  else who has messaged it. `allowFrom` (`src/auth/pairing.ts`) is a
+  **local inbound filter only** — it tells the adapter which
+  `from_user_id`s to process, it is not an upstream roster and does not
+  grant the bot any ability to *reach* someone who hasn't messaged it
+  first. (An earlier draft of this section described it as something
+  users get "added" to for outbound reach — that overstated what it
+  does; corrected here.)
+- `WeixinMessage.group_id` confirms group-chat support, but the bot has
+  to be a participant (e.g. added to the group), not silently relaying
+  a user's existing group memberships.
+- There is no "list all my conversations/contacts" endpoint. Discovery
+  is reactive: you learn about a conversation when a message arrives
+  via `getUpdates`.
+
+This maps cleanly onto the gateway's `Client` = "one bot instance,
+owned/paired by one gateway user," and `Conversation`/`Contact` are
+whoever the bot has exchanged messages with or allow-listed — closer to
+"each user runs a WeChat bot the gateway operates on their behalf" than
+to "relay my existing WeChat DMs through an API."
+
+**Decision: adopted.** The bot-instance model is the accepted design for
+the phase-1 WeChat adapter — build directly against §14.
+
+The architecture below is written so this decision is isolated to one
+adapter module and does not block building everything else.
+
+## 4. High-level architecture
+
+```
+                         ┌─────────────────────────┐
+                         │   Admin / User Web UI    │
+                         │ (chat-gateway-ui Worker,  │
+                         │  static assets + SSE)    │
+                         └────────────┬─────────────┘
+                                      │ REST (same API as OAuth clients)
+                                      ▼
+┌───────────────┐   OAuth 2.1 +   ┌─────────────────────────┐
+│  3rd-party App│───PKCE tokens──▶│      API Worker          │
+│ (REST client) │                 │  (all business logic)    │
+└───────────────┘                 │                          │
+┌───────────────┐   MCP/HTTP +    │  - authn/authz            │
+│  MCP Client    │───same tokens──▶  - conversations/messages │
+│ (agent, IDE…) │                 │  - adapter orchestration  │
+└───────────────┘                 └────────┬─────────┬───────┘
+                         ┌─────────────────┐│         │
+                         │   MCP Worker     ││         │
+                         │ (thin proxy only,││         │
+                         │  no business     ││         │
+                         │  logic)          │◀         │
+                         └─────────────────┘           │
+                                                         ▼
+                                          ┌───────────────────────────┐
+                                          │ Client Session DOs         │
+                                          │ (one Durable Object per    │
+                                          │  connected platform client)│
+                                          │  - holds live connection   │
+                                          │  - platform adapter logic  │
+                                          └──────────┬──────────────────┘
+                                                      │
+                                    ┌─────────────────┼──────────────────┐
+                                    ▼                 ▼                  ▼
+                             WeChat adapter    WhatsApp adapter   Telegram adapter
+                             (phase 1,         (phase 2)          (phase 2)
+                              alarm-driven
+                              poll loop —
+                              see §4.1)
+
+Storage: D1 (relational: users, clients, conversations, messages
+         metadata, oauth clients/grants), R2 (media blobs), KV (session/
+         token cache, rate-limit counters), Queues (inbound event fan-
+         out, outbound send retries).
+```
+
+**DEVIATION, adopted (S0.6, 2026-08-17):** the UI is a Worker
+(`chat-gateway-ui`) with static assets, not a Cloudflare Pages project —
+this spec originally said "Pages" throughout §4/§11. Reasoning: Cloudflare's
+current guidance treats Workers static assets as the forward path (Pages
+Functions has a narrower feature matrix, notably around Durable Objects and
+observability — confirmed against current Cloudflare docs during S0.6, not
+assumed), and §11's pairing flow needs a live SSE endpoint (§11's pairing
+state machine), which is a natural `fetch` handler on the same Worker that
+serves the built SPA (`assets.directory` in `wrangler.jsonc`,
+`not_found_handling: "single-page-application"` for client-side routing,
+`run_worker_first` scoped to just the pairing-events route so everything
+else still serves as a plain cached static asset). Practical effect: one
+more Worker alongside `chat-gateway-api` and `chat-gateway-mcp`, deployed
+the same way, not a separately-shaped product. Traded away: Pages' git-
+triggered CI/CD with automatic per-branch preview URLs (Workers has an
+opt-in equivalent, not automatic) and its automatic SPA/404
+auto-detection (explicit config here instead). Full reasoning in
+`docs/decisions/0002-platform-choices.md`.
+
+Key structural decision: **the MCP Worker contains no business logic.**
+Every MCP tool call is a direct, typed translation to an API Worker REST
+call using the caller's own OAuth token. This keeps exactly one
+implementation of every rule (permissions, non-goals, validation) and
+avoids the two surfaces drifting apart. (Cloudflare's current guidance
+is to build MCP servers as stateless HTTP handlers — `createMcpHandler`
+— rather than the older stateful `McpAgent` class, which is now
+feature-frozen; this fits a proxy-only MCP layer well.)
+
+**Why Durable Objects for client sessions:** each connected platform
+client (a logged-in WeChat/WhatsApp/Telegram session) is exactly the
+"single-writer stateful coordination point" Durable Objects are for —
+one object per client owns the live connection (WebSocket/long-poll/
+whatever the platform requires), serializes sends so message order is
+preserved, and persists reconnect/session tokens in its own storage. The
+API Worker never talks to a platform directly; it always routes through
+the owning client's DO by ID.
+
+### 4.1 Runtime loop: alarm-driven, not a persistent `fetch()` loop
+
+**Correction from an earlier draft:** "holds the live connection" was
+under-specified to the point of being wrong for a long-poll adapter like
+WeChat's. A naive `while (true) { await getUpdates() }` inside a DO does
+not stay alive: a pending `fetch()` blocks hibernation but does **not**
+count as activity that resets the eviction clock, and a DO with no
+incoming request/event for 70–140s is evicted regardless of an
+in-flight subrequest. That loop would be silently killed roughly every
+other 35s poll cycle, with no error surfaced anywhere.
+
+The normative pattern for any long-poll-based adapter (WeChat today):
+
+1. An **alarm handler**, not a background loop, drives polling. Each
+   alarm firing is itself an event, which resets the eviction clock.
+2. Inside one alarm firing, run a bounded number of `getUpdates` cycles
+   (e.g. up to the ~15-minute practical ceiling for keeping a DO warm
+   via repeated events), then re-arm the alarm before returning.
+3. Persist the opaque `get_updates_buf` cursor to the DO's own storage
+   after **every** cycle, not just on clean shutdown — an eviction
+   mid-loop must not lose the cursor and cause replayed or dropped
+   messages.
+4. WebSocket-based adapters (a future platform) are the one case that
+   genuinely benefits from hibernation (`ctx.acceptWebSocket`) — this
+   alarm pattern is specifically for long-poll platforms.
+
+This governs every long-poll adapter, so it belongs here in the shared
+architecture, not restated per adapter.
+
+### 4.2 Cost model
+
+A DO that never satisfies hibernation preconditions (an outstanding
+`fetch()` or a running alarm handler both disqualify it) bills for
+wall-clock duration the whole time it's active. Rough numbers for a
+*continuously* polling client: ~2.6M seconds/month × 128MB ≈ 332,000
+GB-s — close to the entire monthly included allowance (400,000 GB-s)
+for **one** client, then roughly $4/client/month above that. Fifty
+active clients is on the order of $200/month in DO duration alone,
+before request charges, R2, D1, or Queues.
+
+This is high enough to shape the design, not just a footnote:
+
+- Poll continuously only for clients with something actually listening
+  (an attached webhook subscriber, an open MCP/REST session recently
+  active). Idle clients drop to a longer alarm interval (e.g. every few
+  minutes) and accept the latency tradeoff.
+- Revisit "one DO per client, always-on" as the default before phase-1
+  ships wide — it may need to be "one DO per client, alarm cadence
+  scaled to demand" from day one rather than as a later optimization.
+
+## 5. Core domain model (platform-agnostic)
+
+| Entity | Notes |
+|---|---|
+| `User` | A gateway account. Owns zero or more `Client`s. |
+| `Client` | One connected platform account (e.g. "Alice's WeChat"). Belongs to exactly one `User`. Has `platform`, `status` (`pairing` / `connected` / `disconnected` / `needs_reauth`), platform-specific credential blob (encrypted), and platform-specific session state — for WeChat: `ilink_bot_id`, `ilink_user_id` (the owner), `base_url` (the `confirmed`/redirect base URL to use going forward, §14), and `get_updates_buf` (the long-poll cursor, persisted after every poll cycle per §4.1). |
+| `Conversation` | A 1-1 or group thread, scoped to a `Client`. Read/discovered from the platform, never created by the gateway — for WeChat, first observed via an inbound message, not queried. Has `type` (direct/group), `external_id` (WeChat: `to_user_id`/`group_id`), a current `context_token` where the platform requires one for replies (WeChat: must carry forward from the last inbound message in the thread), cached `display_name`/`participants`. |
+| `Contact` | Read-only cache of a platform contact/participant, scoped to a `Client`. No create/edit/delete. |
+| `Message` | Belongs to a `Conversation`. `direction` (inbound/outbound), `content_type` (text/image/file/...), `body` or `attachment_id`, `external_id`, `idempotency_key` (caller- or adapter-supplied; required so outbound-queue retries (§10) don't duplicate a send — WeChat has a matching `client_id` field on the wire for this), `sent_at`, `status` (queued/sent/delivered/failed). No delete. |
+| `Attachment` | Metadata pointing at an R2 object (media blob) plus platform CDN reference if applicable. |
+| `OAuthClient` / `Grant` / `Token` | Standard OAuth 2.1 authorization-server entities. `Grant` is scoped to an explicit set of `Client` IDs (not blanket "all of this user's clients," including ones added later — see §7) plus a scope string (`clients:read`, `messages:read`, `messages:send`, `media:write`, `admin:metadata`, or `admin:content`). |
+
+## 6. Adapter interface (the WeChat/WhatsApp/Telegram boundary)
+
+Every platform integration implements the same interface, run inside
+that client's Durable Object:
+
+```ts
+interface PlatformAdapter {
+  /** What this adapter can actually do — the REST/MCP layer turns an
+   *  unsupported capability into a clean 501, instead of every adapter
+   *  faking a method it can't really implement. */
+  readonly capabilities: {
+    roster: boolean;       // can list conversations/contacts live, vs. cache-only
+    history: boolean;      // can fetch messages older than the cache
+    typing: boolean;
+  };
+
+  connect(credentials: EncryptedBlob): Promise<ClientStatus>;
+  disconnect(): Promise<void>;
+
+  // Reads (no create/edit/delete side effects on the platform)
+  listConversations(): Promise<Conversation[]>;
+  listContacts(conversationId: string): Promise<Contact[]>;
+  fetchHistory(conversationId: string, cursor?: string): Promise<Message[]>;
+
+  // Writes — sending only. idempotencyKey is required: the outbound
+  // Queue (§10) retries on failure, and a send must be safe to repeat.
+  sendMessage(
+    conversationId: string,
+    content: OutboundContent,
+    idempotencyKey: string,
+  ): Promise<MessageReceipt>;
+  uploadMedia(bytes: ReadableStream, mime: string): Promise<AttachmentRef>;
+
+  // Inbound events pushed to the DO by the platform connection
+  onInboundMessage(handler: (msg: InboundMessage) => void): void;
+  onStatusChange(handler: (status: ClientStatus) => void): void;
+}
+```
+
+No method exists for creating/deleting a conversation, deleting a
+message, or mutating a contact — the non-goals in §2 are enforced by
+this interface's shape, not by application-layer checks that could be
+bypassed or forgotten in a new adapter.
+
+**WeChat's `capabilities`:** `{ roster: false, history: false, typing:
+true }`.
+
+- `roster: false` — no roster/list endpoint exists. `listConversations()`
+  /`listContacts()` are backed entirely by the gateway's own cache,
+  populated as messages arrive via `getUpdates` (§4.1) — never a live
+  upstream query.
+- `history: false`, **not just cache-backed but structurally absent**:
+  `getUpdates` is a forward-only cursor with no "fetch messages before
+  X" endpoint at all. `fetchHistory()` for WeChat can only return what
+  the gateway itself has already persisted since a conversation was
+  first observed — there is no way to backfill anything from before
+  that point. This closes §15's old "is persistence required" question:
+  for WeChat, if the gateway doesn't persist, history does not exist,
+  full stop.
+- `sendMessage`'s `conversationId → {to_user_id, group_id?}` mapping
+  additionally needs the conversation's current `context_token` (§5),
+  which must be threaded from the triggering inbound message — the
+  reference client logs a warning on every send made without one.
+  Outbound media is **one `MessageItem` per request**; a caption goes as
+  a separate text message, not attached to the media item.
+- `connect()` is the QR pairing flow (§11, §14); its `ClientStatus` needs
+  the `pairing` state (QR issued, awaiting scan/verify-code) generalized
+  into the shared `ClientStatus` enum, not a WeChat-only special case.
+
+WhatsApp (Cloud API) and Telegram (Bot API) both have stable, documented,
+official APIs with real roster and history endpoints (`{ roster: true,
+history: true, typing: true }`) and should be materially lower-risk/more
+capable to implement against this same interface in phase 2.
+
+## 7. Auth model
+
+Two distinct auth layers — do not conflate them:
+
+1. **Gateway login (humans, via the UI).** Users and the admin log in to
+   the `chat-gateway-ui` Worker to manage their own clients. Standard session auth
+   (e.g. email/password or an upstream IdP — TBD, not blocking for this
+   spec).
+2. **OAuth clients (REST/MCP callers).** The gateway *is* an OAuth 2.1
+   authorization server (`workers-oauth-provider` on the API Worker).
+   Third-party apps register as OAuth clients, run an authorization-
+   code + PKCE flow, and receive tokens carrying:
+   - a scope string, one or more of: `clients:read` (list/status only,
+     no message content), `messages:read`, `messages:send`,
+     `media:write`, or the admin-only `admin:metadata` /
+     `admin:content` (see below) — deliberately no single scope that
+     bundles read + send, so a token that can read history can't
+     necessarily also send as that user;
+   - an explicit, enumerated set of `Client` IDs the grant covers. A
+     grant does **not** implicitly extend to clients the user adds
+     later — re-consent is required, surfaced in the UI's consent
+     screen at that granularity (not "access this account").
+
+   The MCP Worker accepts the same tokens and forwards them unchanged
+   as bearer auth to the API Worker — it never mints or inspects
+   permissions itself.
+
+**Admin scope is split in two**, because they carry very different
+risk: `admin:metadata` (list users, client status/counts — the actual
+need behind §11's admin UI) is separate from `admin:content` (read
+another user's actual message bodies), so a routine admin session never
+holds standing access to everyone's private messages by default.
+
+**Admin credential:** read from a Wrangler secret / env var at runtime,
+but used **only as a one-time bootstrap** — on first run it creates the
+admin account and is not treated as a live, ongoing credential after
+that. All subsequent admin authentication goes through the same
+session/OAuth path as any other user, against the account the bootstrap
+created (which can then have normal credential rotation, and can be
+disabled if compromised). A static, un-rotatable env var should not be
+the standing key to every user's data indefinitely.
+
+## 8. REST API surface (representative, not exhaustive)
+
+```
+GET    /v1/clients                        list caller's clients
+POST   /v1/clients                        register a new client (start pairing)
+GET    /v1/clients/{id}                   status, platform, connection state
+DELETE /v1/clients/{id}                   disconnect/remove a client
+POST   /v1/clients/{id}/verify-code       submit a pairing verify-code (WeChat need_verifycode step, §11/§14)
+GET    /v1/clients/{id}/conversations     list conversations (read-through cache; see note below)
+GET    /v1/conversations/{id}/messages    paginated history (bounded by adapter capabilities, §6)
+POST   /v1/conversations/{id}/messages    send a message (text or attachment ref); requires
+                                           an Idempotency-Key header, passed through to the
+                                           adapter's sendMessage (§6)
+POST   /v1/media                          upload media, returns attachment ref + R2 key
+GET    /v1/conversations/{id}/contacts    read-only participant list
+
+# Admin only
+GET    /v1/admin/users                                       requires admin:metadata
+GET    /v1/admin/users/{id}/clients                           requires admin:metadata
+GET    /v1/admin/users/{id}/clients/{cid}/conversations       requires admin:content
+GET    /v1/admin/users/{id}/clients/{cid}/conversations/{cvid}/messages   requires admin:content
+```
+
+No `POST /conversations` (create chat/group), no `DELETE /messages/{id}`,
+no `/contacts` write verbs — matching §2/§6.
+
+**There is no endpoint to originate a conversation** (no "message this
+new external ID"), by design, not omission: per §2, on platforms whose
+adapter has no roster (WeChat today), the gateway has no way to reach
+anyone who hasn't messaged in first. `POST /v1/conversations/{id}/messages`
+only ever replies within a `{id}` the gateway has already observed.
+
+## 9. MCP surface
+
+Thin tool wrappers, 1:1 with the REST endpoints above minus the
+admin/management ones that don't make sense as agent tools initially:
+`list_clients`, `list_conversations`, `list_messages`, `send_message`,
+`upload_media`, `list_contacts`. Each tool call carries the caller's
+OAuth token through to the API Worker; the MCP layer does not decide
+what's allowed.
+
+## 10. Storage
+
+- **D1**: `users`, `clients` (credential blob encrypted with a
+  per-client key, `key_id` column for rotation — see §12; includes the
+  WeChat-specific fields from §5), `conversations` (includes
+  `context_token` where the platform needs one), `messages` (metadata
+  only, `idempotency_key` column, unique-constrained per client), `contacts_cache`,
+  `oauth_clients`, `oauth_grants` (enumerated client-ID scope, §7),
+  `audit_log` (append-only; logs every admin `admin:content` access
+  **and** every third-party-client read of message content — not just
+  admin activity, since a compromised OAuth client exfiltrating one
+  user's history is the more likely incident, §12).
+- **R2**: message attachments, keyed by `{clientId}/{attachmentId}`.
+  Presigned direct-to-R2 uploads work for platforms that accept a bare
+  file. **They don't for WeChat**: `getUploadUrl` requires plaintext
+  *and* AES-128-ECB-ciphertext size+MD5 computed before the request,
+  so outbound WeChat media must be buffered and encrypted in the
+  Worker/DO regardless — no streaming, and a documented max attachment
+  size well under DO memory limits is required (§14).
+- **DO storage** (not KV): pairing-flow state (QR code, poll cursor,
+  verify-code prompts, per §4.1/§11) and per-client rate-limit counters.
+  KV's eventual consistency and non-atomic increments make it a poor
+  fit for a flow that has to track exact state through host redirects
+  and can't afford a lost QR handle; a Durable Object (or the Rate
+  Limiting binding, for counters) gives read-your-writes and atomicity.
+- **KV**: OAuth token/session cache only.
+- **Queues**: inbound-message fan-out (adapter DO → queue → persisted +
+  optionally webhook'd to subscribers) and outbound-send retry/backoff,
+  decoupling "API accepted the send" from "platform actually delivered
+  it." Retries must reuse the message's `idempotency_key` (§5/§6) —
+  without it, a retried send duplicates the message on the platform.
+
+## 11. UI
+
+- **User UI**: list/add/remove own clients, see connection status,
+  re-pair (e.g. re-scan a WeChat QR code) on reauth. No message
+  composer required in v1 — sending is an API/MCP capability — but a
+  minimal inbox view is likely worth it for debugging/visibility.
+- **Admin UI**: everything in the user UI, plus a cross-user client
+  browser (uses the admin-scoped API, not a separate backend; splits
+  `admin:metadata` views from the separate `admin:content` action per
+  §7).
+
+**WeChat pairing state machine.** "Re-pair" above is not a single call —
+it's a multi-step, interactive flow the client DO has to drive (§14):
+QR issued → `wait` (browser needs to keep watching) → `scaned` →
+possibly `need_verifycode` (block on a **user-entered code shown in
+their WeChat app**, submitted via `POST /v1/clients/{id}/verify-code`)
+→ possibly `scaned_but_redirect` (silent host switch, no UI change
+needed) → `expired` (auto-retry up to 3x, surfaced as "refreshing QR")
+→ `confirmed` or `binded_redirect` (treat as success). A 5-minute
+overall TTL applies. Plain `GET /v1/clients/{id}` polling from the
+browser can't represent this well — the client DO should expose pairing
+progress over **SSE** (settled choice, not "or a WebSocket" — see §4's
+DEVIATION: a `run_worker_first`-scoped route on the `chat-gateway-ui`
+Worker is a natural fit for SSE, no separate WebSocket upgrade needed) the
+UI subscribes to for the duration of a pairing attempt.
+
+**Reauth / session-expiry notification.** When a WeChat client hits
+`errcode -14` (§14), the adapter goes to `needs_reauth` and, per the
+reference implementation's own policy, pauses all API calls for that
+client for an hour. The gateway needs an explicit way to tell the
+*owning user*, not just flip a status flag they might not see: a
+webhook event (`client.needs_reauth`) to any subscriber, and/or an
+email notification (the gateway should decide whether it owns sending
+that or defers it to the subscribing OAuth client). Queued outbound
+sends during `needs_reauth` should fail fast with a clear error rather
+than silently holding for the cooldown period.
+
+## 12. Security notes
+
+- Client credentials (platform session tokens/cookies, including the
+  WeChat `bot_token` and per-media AES-128 keys) are the most sensitive
+  data in the system. Threat model this explicitly rather than treating
+  "encrypted with a key wrapped by a Worker secret" as sufficient on its
+  own: if the API Worker can unwrap any client's blob on demand, that
+  design defends against a raw D1 dump and not much else — a compromised
+  API Worker still gets everything. Prefer scoping decrypt capability to
+  the owning client's DO rather than the general API Worker, add a
+  `key_id` column (§10) so keys can be rotated without a data migration,
+  and never return credentials through the API in any form (status/
+  metadata only).
+- Redaction (tokens, bot IDs, AES keys) in logs is a required, tested
+  module, not a guideline — get it wrong once in a debug log statement
+  and it's already leaked. The reference client ships exactly this
+  (`src/util/redact.ts`); budget for an equivalent. **A field-name
+  allowlist alone is not sufficient** — S0.2 (2026-08-17) found live
+  secrets escaping a field-name-based redactor twice: a value embedded
+  inside another field that looked innocuous (`get_updates_buf`,
+  documented as an "opaque cursor," had the bot token recoverably
+  embedded in its base64) and values that only ever appear in a URL
+  query string, never a JSON body key, which a redactor that only walks
+  object keys never sees at all. The real redaction module needs both a
+  values-based check (not purely field-name-based) and explicit URL
+  handling, not just an object-key allowlist.
+- `audit_log` (§10) is append-only and covers both admin `admin:content`
+  access and third-party OAuth clients reading message content — not
+  admin activity alone. A compromised third-party client silently
+  reading one user's full history is the more probable real incident.
+- Define OAuth scopes and per-client grant enumeration concretely (§7)
+  — a scope model that only distinguishes "this user's clients" vs.
+  "all clients" leaves every third-party integration over-privileged
+  by default.
+- Rate-limit `sendMessage` per client (via a DO or the Rate Limiting
+  binding, §10) to stay under platform-imposed thresholds and reduce
+  ban risk — see the WeChat-specific risk assessment below.
+- Any third-party SDK pulled in for a platform adapter goes through
+  the standing review process: download to a scratch dir, hash it,
+  diff against nothing (first install) or the previously-locked copy
+  (upgrades), human review of the diff, then install — never install
+  because a README says to.
+
+### WeChat-specific risk: this needs its own assessment, not a clause
+
+Two separate open risks, both currently under-weighted as a single
+bullet:
+
+1. **App-ID / ToS viability.** The reference client's own
+   `iLink-App-Id` is the generic, hardcoded `"bot"` (§14, §15 Q5).
+   Whether a commercial, multi-tenant third-party service is permitted
+   to operate at scale under that generic ID — or under Tencent's
+   iLink terms at all — is a launch-blocking question, not a config
+   detail: an ID getting blocked, or the whole use case being outside
+   permitted terms, ends the WeChat adapter outright. Resolve before
+   committing engineering time, not after.
+2. **End-user ban exposure.** Even within sanctioned use, aggressive
+   send rates or automated-looking behavior risk WeChat action against
+   the *owning user's personal account* — the bot is tied to their real
+   identity via the QR pairing (§3). The failure mode here lands on a
+   real person's WeChat account, not just on the gateway. This deserves
+   explicit disclosure to users during pairing (not just an internal
+   rate limit) and a documented incident process for when it happens.
+
+## 13. Observability
+
+Missing from earlier drafts entirely, and genuinely needed given §4's
+architecture: with N per-client Durable Objects each running their own
+alarm-driven poll loop (§4.1), there is no way to answer "which clients
+are stuck, and since when?" without instrumenting for it up front.
+
+- **Per-client health**, tracked in the client DO and surfaced through
+  `GET /v1/clients/{id}`: last successful poll timestamp, consecutive
+  failure count, current `status` (§5).
+- **Structured logging** from every adapter, routed through the
+  redaction module (§12) before it leaves the Worker/DO.
+- **Alerting** on a consecutive-failure threshold per client and on
+  DO duration/cost trending toward the budget implied by §4.2, not
+  just on hard errors.
+
+## 14. Appendix: WeChat iLink protocol reference (verified)
+
+Source: `github.com/Tencent/openclaw-weixin` @ `cef0bfc3` (2026-06-25),
+MIT licensed. Base URL: `https://ilinkai.weixin.qq.com` (a `confirmed`
+pairing response may redirect subsequent calls to a per-account
+`baseurl`; an in-flight QR poll may also receive a `scaned_but_redirect`
+status with a new `redirect_host` — the client must follow it).
+
+**Common headers** on every request:
+
+| Header | Value |
+|---|---|
+| `Content-Type` | `application/json` |
+| `AuthorizationType` | `ilink_bot_token` |
+| `Authorization` | `Bearer <bot_token>` (omitted for the QR-issuance call, which precedes having a token) |
+| `iLink-App-Id` | app identifier (the reference client hardcodes `"bot"` — see §12 risk note) |
+| `iLink-App-ClientVersion` | uint32-encoded semver of the calling client |
+| `X-WECHAT-UIN` | base64 of a random uint32, regenerated per request |
+| `SKRouteTag` | optional; set when a routing tag is known (e.g. after an IDC redirect) |
+
+Every JSON body additionally carries a `base_info` object
+(`{channel_version, bot_agent}`) — `bot_agent` is a self-declared,
+UA-style identifier for observability/log-attribution only, not used
+for auth or routing.
+
+**Pairing flow** (binds one WeChat user, via personal QR scan, as owner
+of one bot instance):
+
+1. `POST ilink/bot/get_bot_qrcode?bot_type=3` `{local_token_list: []}`
+   → `{qrcode, qrcode_img_content}`. Show `qrcode_img_content` (a URL)
+   as a QR code in the gateway's UI.
+2. Long-poll `GET ilink/bot/get_qrcode_status?qrcode=...` (repeat on
+   client-side timeout; ~35s server-side hold). Status values: `wait`,
+   `scaned`, `need_verifycode` (prompt the user for a code shown in
+   their WeChat app, resubmit as `&verify_code=`), `verify_code_blocked`,
+   `scaned_but_redirect` (switch subsequent polls to `redirect_host`),
+   `expired` (re-issue a QR, the reference client caps this at 3
+   refreshes), `binded_redirect` (already paired — treat as success, no
+   new token), `confirmed`.
+3. On `confirmed`: response has `bot_token`, `ilink_bot_id` (this
+   client's stable account id), `baseurl` (use for subsequent calls if
+   present), `ilink_user_id` (the WeChat user who scanned — the bot
+   owner; register in `allowFrom`).
+
+**Messaging** (all `POST`, JSON body, all under `ilink/bot/...`):
+
+| Endpoint | Purpose |
+|---|---|
+| `getupdates` | Long-poll inbound messages. Body: `{get_updates_buf}` (opaque cursor, `""` on first call). Response: `{ret, msgs: WeixinMessage[], get_updates_buf, longpolling_timeout_ms}`. `ret≠0`/`errcode` (e.g. `-14` = session timeout) signals reauth is needed. |
+| `sendmessage` | Send. Body: `{msg: WeixinMessage}` — see the required-fields correction below; a naive minimal body (`to_user_id`/`context_token`/`item_list` only) is accepted with HTTP 200 but **silently never delivered to the client**. |
+| `getuploadurl` | Pre-signed CDN params for media, keyed by plaintext/ciphertext size+MD5 (see upload flow below). |
+| `getconfig` | Fetch `typing_ticket` for a user. |
+| `sendtyping` | Typing indicator on/off, needs the `typing_ticket` from `getconfig`. |
+| `msg/notifystart` / `msg/notifystop` | **Not just lifecycle pings — load-bearing.** `notifystart` is what clears the WeChat client's "暂无法连接OpenClaw" ("temporarily unable to connect") subtitle on the bot's chat header; the "connected" state **decays over real wall-clock time** (observed: gone within low-single-digit minutes of the last `notifystart`) and needs to be refreshed, not just sent once at channel boot. Directly relevant to §4.1/§4.2's demand-scaled polling cadence: an idle client polling infrequently will show as disconnected to the end user between cycles unless `notifystart` (or some other keepalive) is sent on its own, shorter cadence. |
+
+**Message shape:** `WeixinMessage` has `from_user_id`/`to_user_id`,
+optional `group_id` (group chat), `message_type` (`USER`/`BOT` — who
+authored it in the conversation), `message_state` (`NEW`/`GENERATING`/
+`FINISH` — the protocol supports streaming bot replies), `context_token`,
+and `item_list: MessageItem[]` where each item is `TEXT`/`IMAGE`/
+`VOICE`/`FILE`/`VIDEO` (plus `TOOL_CALL_START`/`TOOL_CALL_RESULT` types,
+reflecting the protocol's AI-agent-bot origin — not relevant to a plain
+messaging gateway).
+
+**Media upload:** compute plaintext size+MD5 and AES-128-ECB ciphertext
+size for the file (and its thumbnail, if image/video) → `getuploadurl`
+→ encrypt with AES-128-ECB → **`POST`** (not `PUT` — corrected below) to
+the returned upload URL → build a `CDNMedia` reference
+(`encrypt_query_param` + `aes_key` + `encrypt_type`) and attach it to
+the outbound `MessageItem`. Inbound media arrives the same way in
+reverse (`CDNMedia.full_url` + `aes_key` to decrypt on download).
+
+**Runtime implications, not just protocol description:**
+
+- Size+MD5 must be known *before* the upload request, so the file must
+  be fully buffered (no streaming) — this, plus §10's note that
+  presigned direct-to-R2 upload doesn't apply here, means outbound
+  WeChat media always passes through the Worker/DO. Set and document a
+  max attachment size well under the DO memory ceiling. **Recommended:
+  10MB hard max attachment size, `limits.cpu_ms: 5000`** — see S0.4
+  below for the measurements this is based on.
+- Web standard `SubtleCrypto` provides neither AES-**ECB** mode nor MD5.
+  This adapter needs `nodejs_compat` (`node:crypto`, matching what the
+  reference client uses) — **confirmed working in `workerd` by S0.4**,
+  with one call-site divergence from the reference client (below).
+- Inbound `VOICE` items are SILK-encoded. The reference client
+  transcodes via `silk-wasm`; bundling that WASM has to clear the 10MB
+  Worker size limit. Decide up front whether phase 1 transcodes voice
+  or passes raw SILK bytes through as an opaque attachment — both are
+  reasonable, but the spec should say which.
+
+**Correction from an earlier draft (S0.4, 2026-08-17):** the line above
+originally read *"...budget CPU time above the 30s default for
+encrypt+upload of larger files."* That turned out to be pointing at the
+wrong resource. `spikes/s0.4-crypto-feasibility/` measured
+`createHash('md5')` and `createCipheriv('aes-128-ecb', ...)` running
+**inside real `workerd`** (via `@cloudflare/vitest-pool-workers` and,
+independently, `wrangler dev --local`) at ~5ms/MB — a 25MB file encrypts
+and double-hashes in ~120–150ms, and even a 100MB exploratory payload
+stayed under 500ms. Neither half of "encrypt+upload" pressures the CPU
+budget: the encrypt step is trivially fast at any size worth allowing,
+and the CDN `PUT` is network I/O, which Cloudflare's own limits docs
+state explicitly does not count toward CPU time at all. The real
+constraint is **memory** — the 128MB-per-isolate ceiling — which
+`workerd` gives no in-script way to measure (`process.memoryUsage()`
+under `nodejs_compat` is a stub that always returns zeros; the 128MB
+limit itself is documented as enforced only on deployment, not in local
+dev, so it can't be observed locally either). S0.4's max-attachment-size
+and `cpu_ms` recommendations above are the corrected numbers, derived
+from an analytical memory estimate (~2.5–3x plaintext size as peak
+working set for encrypt+double-MD5) rather than the CPU concern
+originally written here. Full reasoning, golden vectors, and the
+`workerd`-vs-real-Node.js call-site divergence (`workerd`'s
+`createCipheriv` rejects `iv: null` for ECB, where real Node.js accepts
+it — pass `Buffer.alloc(0)` instead) are in
+`spikes/s0.4-crypto-feasibility/README.md`.
+
+**Correction from an earlier draft (S0.2, 2026-08-17) — send/media details
+were wrong or missing, found only by testing against the real service
+with a real WeChat account.** None of this was discoverable from the
+reference source alone; each was found by an API call that returned
+HTTP 200 while silently failing to do anything visible on the WeChat
+client, then diffing against `reference/openclaw-weixin` (a local pinned
+clone, `git checkout cef0bfc3`, gitignored — kept for exactly this kind
+of investigation, not just the one-off GitHub API reads the earlier
+verification used):
+
+- **`WeixinMessage` requires four fields this spec never mentioned**, all
+  silently accepted-but-ignored by the server when absent (HTTP 200,
+  message never appears client-side): `from_user_id: ""` (empty string,
+  not omitted), `client_id` (caller-generated, format
+  `openclaw-weixin:<ms-timestamp>-<8 hex chars>` in the reference —
+  **this is the field §5/§6's `idempotency_key` should map onto for
+  WeChat sends**, not a new concept), `message_type: BOT` (`2`), and
+  `message_state: FINISH` (`2`).
+- **Media upload is `POST`, not `PUT`**, with header
+  `Content-Type: application/octet-stream`; the CDN's response carries
+  the download reference in an **`x-encrypted-param` response header**,
+  not a JSON body. Confirmed live: `PUT` returns a clean JSON `404` from
+  the CDN edge (`novac2c.cdn.weixin.qq.com/c2c/upload`) — not a network
+  error, not a hint anything was wrong at the HTTP level.
+- **`CDNMedia.encrypt_type: 1` is required** on outbound media items —
+  no default; omitted it and the item silently fails to render
+  client-side (still HTTP 200 on the send). §14's `CDNMedia` field table
+  above lists `encrypt_type` but this spec previously never said a
+  concrete value was mandatory.
+- **`FileItem.len` is the *plaintext* size, not the ciphertext size** —
+  the opposite of what "encrypted media, encrypted-side accounting"
+  would suggest, and easy to get backwards (this draft did, once).
+- **`CDNMedia.aes_key`'s encoding is not "base64 of the raw 16 key
+  bytes"** — the reference client encodes it as
+  `Buffer.from(aeskeyAsHexString).toString("base64")`, i.e. base64 of
+  the **UTF-8 bytes of the hex-string representation** of the key, not
+  the key bytes themselves. Sending the "obviously correct" raw-bytes
+  base64 produced a send that returned 200 and never rendered; matching
+  the reference's exact double-encoding is what worked. Whether this is
+  an intentional protocol convention or a long-standing bug the server
+  happens to mirror is unknown — it doesn't matter for interop, only
+  that an implementation must match it exactly.
+- **`msg/notifystart` is not optional bookkeeping** — see the endpoint
+  table correction above. This is a genuine open design question for
+  §4.1's alarm-driven cadence, not just a protocol footnote: a
+  demand-scaled idle client will visibly show as "disconnected" to the
+  WeChat user between poll/keepalive cycles unless `notifystart` runs on
+  its own cadence independent of `getUpdates` polling. Flagged, not yet
+  resolved — worth a line in §15.
+- **A successful `sendmessage` response body is just `{message_id:
+  <number>}`** — no `ret` field on success (only present, `!=0`, on
+  error). Documented here since the endpoint table's phrasing didn't
+  make this explicit.
+
+Verified fixture corpus (redacted request/response pairs, including the
+corrected POST-based media flow and a real `notifystart` call) is in
+`spikes/s0.2-fixture-recording/fixtures/ilink/`; full narrative in that
+spike's `README.md`.
+
+## 15. Open questions
+
+1. ~~Scope confirmation (§3)~~ — **resolved**: bot-instance-per-user
+   model adopted for the WeChat adapter.
+2. Human login method for the UI (password vs. upstream IdP)?
+3. ~~Is message history persistence required?~~ — **resolved for
+   WeChat** (§6): the protocol has no history endpoint, so gateway-side
+   persistence isn't optional, it's the only source of history that
+   will ever exist. Still open for phase-2 platforms that do have a
+   history API, where "relay with a short buffer" is a real option.
+4. Per-client rate limits / quotas — platform-imposed or gateway-
+   imposed ceiling, or both?
+5. ~~Launch-blocking iLink-App-Id/ToS viability~~ — **resolved
+   2026-08-17 by product-owner risk acceptance, not by a Tencent/OpenClaw
+   confirmation** (none was obtainable — see §12's risk assessment and
+   `docs/decisions/0001-ilink-viability.md`). Proceed under the generic
+   `"bot"` app-id; re-open if usage grows past personal/small-scale.
+6. Is exposing `allowFrom` management to end users (who besides the
+   pairing owner can message their bot) in scope for phase 1, or is
+   "owner only" sufficient to start? Note it sits close to the
+   "adding contacts" non-goal (§2) and needs an explicit ruling either
+   way, not silence.
+7. **New (S0.2, 2026-08-17):** the WeChat client's bot "connected"
+   indicator decays independently of message polling — does the gateway
+   send `notifystart` on its own keepalive cadence regardless of
+   `getUpdates` activity, or accept that idle/demand-scaled clients will
+   show as "disconnected" between cycles? Affects §4.1/§4.2's cadence
+   design directly. Deferrable to Phase 5 (T3.3/T5.x); default
+   assumption until then: send `notifystart` at a fixed short interval
+   (needs S0.2-grade measurement of the actual decay window to size it —
+   not yet measured precisely, only observed as "a few minutes").

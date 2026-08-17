@@ -1,0 +1,14 @@
+{
+  "name": "s0.3-do-eviction-spike",
+  "private": true,
+  "version": "0.0.0",
+  "description": "S0.3 spike: DO alarm/eviction/cost characterisation. Throwaway, excluded from production build.",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4.123.0"
+  }
+}

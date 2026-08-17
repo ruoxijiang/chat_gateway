@@ -1,0 +1,29 @@
+{
+  "seq": 1,
+  "name": "get_qrcode_status-1786973615718",
+  "recorded_at": "2026-08-17T13:33:35.894Z",
+  "request": {
+    "method": "GET",
+    "url": "https://ilinkai.weixin.qq.com/ilink/bot/get_qrcode_status?qrcode=%3CREDACTED%3Alen32%3E",
+    "headers": {
+      "iLink-App-Id": "bot",
+      "iLink-App-ClientVersion": "65536"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "connection": "keep-alive",
+      "content-length": "240",
+      "content-type": "application/octet-stream"
+    },
+    "body": {
+      "baseurl": "https://ilinkai.weixin.qq.com",
+      "bot_token": "<REDACTED:len58>",
+      "ilink_bot_id": "<REDACTED:len19>",
+      "ilink_user_id": "<REDACTED:len38>",
+      "ret": 0,
+      "status": "confirmed"
+    }
+  }
+}

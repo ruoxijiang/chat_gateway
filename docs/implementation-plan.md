@@ -1,0 +1,1348 @@
+# Chat Gateway — Implementation Plan (v2, targeting design-spec v0.2)
+
+Status: **proposed**. Companion to `docs/design-spec.md` (v0.2) and `CLAUDE.md`.
+This document is *only* about sequencing, contracts, and acceptance — it does not
+restate or revise the design. Where it recommends deviating from the spec it says
+so explicitly and marks it `DEVIATION`, which per `CLAUDE.md` §4 means the spec
+amendment lands **before or with** the code, never after.
+
+**Revision note (v1 → v2).** v1 was audited by an independent reviewer against
+the spec and `CLAUDE.md`. Changes made in response, kept visible rather than
+silently overwritten: S0.2 was on the critical path but absent from the schedule
+and S0.1 was unbounded (now scheduled and timeboxed, plan §5); `connect()` could not
+express §11's interactive pairing, exactly the flaw the v0.1 spec review caught
+for `sendMessage` (C1.3 now carries a pairing sub-interface, and `capabilities.typing`
+now has a method to satisfy); C1.1 was missing four columns downstream tasks
+require; T4.1's router-drift guard would have gone red the moment auth landed
+(C1.2 now has a three-part route registry); S0.3's eviction harness could pass
+vacuously (now has an incarnation counter and an INCONCLUSIVE verdict); "Phases
+1–4 are 100% reusable if OQ5 fails" was overstated (now an explicit
+survives/written-off table); S0.5 had no contingency branch; T5.3 was four tasks
+under one ID.
+
+**Revision note (v2 → v2.1).** Round-2 review found that the C1.3 pairing fix
+created a dependency cycle (C1.3 FINAL required a test powered by T3.1, which
+required Phase 1 FINAL), that plan §2's "T3.3 is scheduled behind G1" claim
+contradicted the schedule, which put it before G1, and that three section numbers
+collided across documents. Fixed in plan §4 (PROVISIONAL is now defined
+semantically, and C1.3's expressibility test moved onto a contract-local stub),
+by deferring T3.3 past the G1 decision point, and by the reference convention
+below.
+
+**Section-reference convention.** A bare `§N` always refers to
+`docs/design-spec.md`. References to *this* document are written **`plan §N`**;
+references to the working instructions are written **`CLAUDE.md §N`**. This
+matters because both documents have a §4.2 and a §5 that mean different things.
+
+Three rules govern the whole plan and are enforced task-by-task below:
+
+1. **Contracts before implementation.** Phase 1 produces reviewable interface
+   artifacts (DDL, OpenAPI/JSON Schema, typed TS interfaces, RPC/SSE envelopes).
+   No implementation task starts until every contract it names is **FINAL** —
+   with exactly two documented exceptions, governed by plan §4. Implementation
+   tasks *implement* a contract; they never invent shapes.
+2. **Tests first, always.** Every `[BUILD]` task is written red → green →
+   refactor. Each states **Tests first** (assertions written and failing before
+   implementation) then **Implementation**. "Done when" is always *"the listed
+   tests pass"*, never prose.
+3. **`CLAUDE.md` process is part of the plan, not adjacent to it.** Every
+   `[BUILD]` task in this plan qualifies for the `CLAUDE.md` §3 post-feature
+   review loop — all of them touch the adapter interface, a Durable Object, D1
+   schema/migrations, auth/scope enforcement, crypto/redaction, queue semantics,
+   or a public REST/MCP surface, which `CLAUDE.md` §3.1 says qualify *at any
+   size*. **Each phase ends with a `CLAUDE.md` §5 drift check before the next
+   phase begins**; drift checks
+   are not run per-commit. Tasks marked `[OPS]`, `[CONTRACT]`, `[SPIKE]`, or
+   `[DECISION]` are loop-exempt (their deliverable is a written artifact, which
+   is itself the review) — but a `[CONTRACT]` artifact still needs a human
+   reviewer to mark it FINAL, and `[SPIKE]` output still gets read before
+   anything depends on it.
+
+Task markers: **[SPIKE]** (throwaway; answers a question; TDD-exempt, see
+plan §3.4),
+**[CONTRACT]** (reviewable artifact, no runtime code), **[BUILD]** (production
+code, strict TDD, review-loop-qualifying), **[OPS]** (drill, measurement, or
+review; deliverable is a written result, not code), **[DECISION]** (a ruling).
+
+---
+
+## 0. Ground truth: what actually exists today
+
+Checked live against the Cloudflare account attached to this session (2026-08-16):
+
+| Resource | State |
+|---|---|
+| Workers | 2 unrelated (`tortoise`, `tortoise-development`) — no name collisions |
+| D1 databases | **none** — every database in §10 is greenfield |
+| R2 buckets | **none** — R2 has never been enabled on this account |
+| KV namespaces | 4 unrelated (`OPENAI*`, `SENDGRID*`) — no collisions |
+| Repo | `CLAUDE.md`, `docs/design-spec.md`, `LICENSE`, `README.md`. No code, no `package.json`, no wrangler config. |
+
+Consequences folded into Phase 2: R2 needs first-time enablement (a subscription
+step, not just a bucket create), and Queues (§10) requires the Workers **Paid**
+plan — confirm before any task depends on a queue.
+
+Three platform facts verified against current Cloudflare docs, because the plan's
+shape depends on them:
+
+1. **A plain `fetch()` subrequest never keeps a Durable Object alive** — the
+   lifecycle docs state this explicitly; only outbound *TCP/WebSocket*
+   connections defer eviction, and only for up to 15 minutes. This confirms
+   §4.1: a long-poll adapter built on `fetch()` genuinely must be alarm-driven.
+2. **The alarm handler has a ~15-minute ceiling** — the "practical ceiling" §4.1
+   step 2 gestures at, and a hard bound on one alarm firing's work.
+3. **`node:crypto` is fully supported** under `nodejs_compat`, and for
+   `compatibility_date >= 2026-08-04` (today qualifies) `nodejs_compat` and
+   `nodejs_compat_v2` are **on by default**. §14's "decide `nodejs_compat`
+   explicitly" is largely moot — but AES-128-**ECB** and MD5 availability in
+   `workerd`'s OpenSSL build still needs S0.4, not an assumption.
+
+---
+
+## 1. Open-question dependency register (§15)
+
+No task silently answers one of these (`CLAUDE.md` §2). Each is **BLOCKING**
+(work stops until a human rules) or **DEFERRABLE** (a stated assumption lets work
+proceed, with the cost of being wrong bounded and named).
+
+| ID | Question (spec ref) | Ruling needed by | Status | Assumption to proceed |
+|---|---|---|---|---|
+| **OQ5** | `iLink-App-Id` / multi-tenant ToS viability (§12 risk 1, §15 Q5) | **End of Week 4** (see plan §5); hard gate on Phase 5 | **RESOLVED (2026-08-17) by product-owner risk-acceptance ruling — gate G1 is open.** See `docs/decisions/0001-ilink-viability.md` addendum. Not a Tencent/OpenClaw confirmation — desk research found none available; the user accepted the risk given a personal/small-scale intended deployment, not broad public commercial multi-tenant use. Re-open OQ5 if scale grows past that. | Proceed under the generic `iLink-App-Id: "bot"` (no alternate registration path exists per the memo's evidence). §12's WeChat-specific risks (app-id/ToS, end-user ban exposure) remain live and are accepted, not resolved. |
+| **OQ2** | Human login: password vs upstream IdP (§7.1, §15 Q2) | Before T7.1 | DEFERRABLE to end of Phase 6 | **C1.4** defines a `SessionProvider` interface; ship email+password as the reference implementation, an IdP as a second one. Safe because §7 already separates human login from the OAuth AS, and the seam is contract-fixed in Phase 1. |
+| **OQ4** | Per-client rate limits: platform- or gateway-imposed, and who owns the counter (§12, §15 Q4) | Before T6.3 | DEFERRABLE to Phase 5 | Conservative gateway-side ceiling in the client DO using DO-storage counters (§10) from day one; platform limits are additional discovered constraints. Safe: a too-strict ceiling degrades throughput but cannot corrupt state; no ceiling risks §12's end-user ban. |
+| **OQ6** | Expose `allowFrom` management to end users? (§15 Q6) | Before T10.3; **schema shape frozen at C1.1** | DEFERRABLE to Phase 5 | C1.1 stores `allow_from` as an N-capable list; phase-1 behaviour is **owner-only** and no API mutates it. Safe: only a UI plus one endpoint is added later, and §2's "no adding contacts" non-goal makes the restrictive default conservative. |
+| **OQ-A** | Voice: transcode SILK or pass raw bytes (§14) | Before T5.5; **affects C1.2 media content types** | DEFERRABLE | Pass raw SILK through as an opaque attachment (`audio/silk`). Safe: `silk-wasm` against the 10MB bundle limit is real risk with no phase-1 payoff, and passthrough is forward-compatible. |
+| **OQ-B** | Does the gateway own `needs_reauth` email, or defer to subscribers (§11) | Before T6.4; **affects C1.5 webhook events** | DEFERRABLE | Emit the `client.needs_reauth` webhook and surface UI status; no gateway-sent email in phase 1. |
+| **OQ-C** | "One DO per client, always-on" default (§4.2) | Before T3.3 (now scheduled after the G1 decision point, plan §5) | **Answered by design; validated by S0.3** | Demand-scaled alarm cadence from day one (§4.2's own recommendation), never a fixed hot loop. S0.3's cost branches (below) can overturn even this. |
+| **OQ-D** | History persistence for phase-2 platforms (§15 Q3 remainder) | Phase 13 | DEFERRABLE — out of phase-1 scope | WeChat forces full persistence (§6); C1.1 is platform-agnostic so a "short buffer" mode is a retention policy, not a migration. |
+| **OQ7** | `notifystart` keepalive cadence vs. demand-scaled polling (§15 Q7, new from S0.2) | Before T3.3/T5.x | DEFERRABLE to Phase 5 | Send `notifystart` on its own fixed short interval, independent of `getUpdates` cadence — decay window observed empirically as "a few minutes" during S0.2 but not precisely measured; T3.3/T5.6 should measure it properly and size the interval, not guess. |
+
+---
+
+## 2. Gate G1 — the launch-blocking gate, and what a negative outcome actually costs
+
+**Status: OPEN as of 2026-08-17**, by product-owner risk-acceptance ruling —
+see `docs/decisions/0001-ilink-viability.md` addendum. This is *not* a
+Tencent/OpenClaw confirmation (desk research found none obtainable); the user
+accepted the residual ToS/ban-exposure risk given a personal/small-scale
+intended deployment, and asked that OQ5 be re-opened if usage grows past that
+scale. §12's WeChat-specific risks remain live and are carried, not resolved.
+Phase 5 (WeChat adapter) and S0.2 (fixture recording, previously G1-gated
+because it touches the live service) may now proceed. The rest of this
+section (the negative-outcome cost table) stays in the plan **unexecuted but
+current** — if OQ5 is later re-opened and resolves negative, this is still
+the correct pivot.
+
+Original gate condition, retained for reference: **no Phase 5 task starts
+until OQ5 is answered in writing** (`CLAUDE.md` §2). Phase 4, the
+MockAdapter-backed API vertical slice, was deliberately designed G1-independent
+regardless of how G1 resolved.
+
+If OQ5 is re-opened later and resolves negative, pull Phase 13 forward: Telegram Bot API becomes the
+phase-1 adapter (§6 rates it materially lower-risk: `roster: true`,
+`history: true`, webhook-driven rather than long-poll). **v1 of this plan claimed
+Phases 1–4 would then be "100% reusable." That was overstated** — the pairing and
+poll-loop work is genuinely WeChat-shaped:
+
+| Survives a negative OQ5 | Written off (WeChat-specific) |
+|---|---|
+| C1.1 minus the WeChat columns (`ilink_*`, `base_url`, `get_updates_buf`) | **C1.5b** — the pairing SSE event union is QR-scan-shaped (`qr_issued`, `qr_refreshing`, `verify_code_required`, `redirecting`); Telegram pairing is a pasted bot token |
+| C1.2, C1.3, C1.4, C1.6 (the interfaces are the point) | T3.1's fake **pairing** machine (the rest of `MockAdapter` survives) |
+| Phase 2 in full | **T3.3's alarm-driven cadence ladder** — phase-2 platforms are webhook-driven, so the §4.1 pattern and its §4.2 cost ladder do not apply. This is the riskiest milestone in the plan *and* the least transferable. |
+| Phase 4 in full (MockAdapter-backed) | All of Phase 5 |
+| Phases 7, 8, 9 in full (auth, API completion, MCP) | T10.2 (pairing SSE UI) |
+| T3.2, T3.4 (DO skeleton, inbound queue path) | T6.2's interest wiring, insofar as it exists to control poll cadence |
+
+Two structural consequences follow, and **both are scheduling commitments, not
+just observations**:
+
+1. **C1.5b is split out of C1.5** and is one of the two contracts permitted to
+   remain PROVISIONAL past the Phase 1 barrier (plan §4), so a negative OQ5
+   discards one annex rather than reopening a FINAL contract.
+2. **T3.3 is scheduled *after* the G1 decision point** (plan §5, Week 5), not
+   before it. v2 asserted this while the diagram still placed all of Phase 3 in
+   Weeks 3–4; the schedule, not the sentence, was wrong. T3.3 is simultaneously
+   the riskiest milestone in the plan and the least transferable work in it, so
+   it should not be built until we know whether it transfers. This costs nothing:
+   T3.3's only dependents are T5.3, T6.2, and T11.4 — all post-G1 — and **no
+   Phase 4 task depends on it**, so the G1-independent vertical slice proceeds on
+   its original schedule. T3.1, T3.2, and T3.4 stay in Weeks 3–4.
+
+---
+
+## 3. Testing strategy — what "tests first" concretely means here
+
+### 3.1 Test tiers
+
+| Tier | Runner | Real dependencies | Used for |
+|---|---|---|---|
+| **L0 — pure** | Vitest, plain Node | none; everything injected | All decision logic: pairing state reducer, poll-cadence policy, scope/grant matrix, idempotency rules, capability gating, redaction, ciphertext-size math, message normalisation. **The majority of the codebase must be L0-testable — a design requirement, not a testing preference.** |
+| **L1 — workerd/Miniflare** | `@cloudflare/vitest-pool-workers` | local D1, R2, KV, Queues, DO; `runInDurableObject`, `runDurableObjectAlarm`, `SELF.fetch` | Binding-level behaviour: migrations and constraints, DO storage persistence, alarm re-arm, queue producer/consumer wiring, routing, SSE framing. |
+| **L2 — deployed dev env** | soak/characterisation harness against `chat-gateway-*-dev` | real D1/R2/Queues/DO on Cloudflare; **external platform faked by a stub Worker** | What Miniflare does not reproduce: genuine 70–140s eviction, the ~15-min alarm ceiling, billed duration, cold-start rehydration. |
+| **L3 — live external** | manual / nightly, never CI-gating | real iLink + a throwaway WeChat account | Protocol conformance and fixture recording only; its job is to detect fixture drift, not to provide coverage. |
+
+### 3.2 Where TDD is straightforward
+
+Pure logic, ordinary red-green-refactor, all L0: OAuth scope and enumerated-grant
+checks (T7.4), idempotency semantics (T4.3/T4.4), capability gating and the 501
+path (T3.1/T5.7), redaction (T2.5), the error taxonomy (T2.7), the pairing
+**reducer** (T5.2), the cadence **policy** (T3.3), AES/MD5 size arithmetic
+(T5.5). Each is pure because we are choosing to structure it that way.
+
+### 3.3 Where TDD is hard — the required strategy
+
+- **DO alarm / eviction / cost (§4.1, §4.2).** You cannot unit-test eviction.
+  Split it: a pure `nextPollPlan(state, now, interest)` (L0, fully TDD'd) plus a
+  thin driver that only applies the plan. The driver gets L1 tests via
+  `runDurableObjectAlarm()` and explicit instance-discard. Real eviction and
+  billing get the **L2 characterisation harness delivered by S0.3 before T3.3's
+  implementation exists** — with an incarnation counter so a green run cannot be
+  vacuously green (S0.3).
+- **WeChat long-poll and pairing against a real external API (§11, §14).** Three
+  layers: (a) an `IlinkTransport` seam (C1.3) is the only thing touching the
+  network, so protocol behaviour above it is L0-tested against **fixtures
+  recorded by S0.2**; (b) a stub Worker replays those fixtures — errors and
+  redirects included — for L1/L2; (c) one L3 smoke suite, manual. Any transition
+  S0.2 could not record live is marked `@unvalidated` in code and release notes;
+  synthetic tests never imply coverage of an unobserved protocol state.
+- **D1 / R2 / Queues.** Never hand-mock bindings. L1 with real local emulation
+  gives real constraint violations, which hand-mocks silently miss.
+- **SSE / pairing stream (§11).** Event *sequence* comes from the pure reducer
+  (L0); framing, reconnect, and close behaviour is L1 via `SELF.fetch`.
+- **Cost.** Not testable — measured. S0.3 sets the baseline and the decision
+  rules; T11.4 runs the ongoing measurement.
+
+### 3.4 What is exempt
+
+Phase 0 spikes only. Throwaway, deleted or archived when their question is
+answered, never imported by production code (enforced by T2.1). Their obligation
+is **artifacts**: fixtures, golden vectors, harnesses, measurements that later
+phases' tests consume.
+
+### 3.5 CI enforcement
+
+The pipeline fails on: any L0/L1 failure; **line coverage below 90% in
+`packages/core` and 85% in `packages/adapters/*`, ratcheting upward only** (an
+explicit threshold, because an unnumbered "no regression" gate is unenforceable);
+contract drift (T8.3's router↔OpenAPI check, C1.3's type-level tests, T2.4's
+schema-drift check); a `console.*` outside `SafeLogger`; a content-returning
+route without an audit write; any `DELETE` path on
+`messages`/`contacts_cache`/`audit_log`; a hardcoded `iLink-App-Id` literal.
+
+---
+
+## 4. Contract status: FINAL, PROVISIONAL, and what each permits
+
+Every Phase 1 contract is marked **FINAL** at the barrier **except two**:
+
+1. **C1.3's `IlinkTransport` annex** — the WeChat-specific transport shape
+   (headers, body envelope, redirect handling). PROVISIONAL until S0.2's fixtures
+   land, because freezing an observed-traffic contract with zero observed traffic
+   is how §14's transcription errors become code. The *platform-agnostic* body of
+   C1.3 — including the pairing sub-interface — goes FINAL on schedule.
+2. **C1.5b (pairing SSE union)** — PROVISIONAL until G1 resolves (plan §2),
+   because a negative OQ5 discards it wholesale.
+
+**What PROVISIONAL means (corrected in v2.1).** v2 said a PROVISIONAL contract
+"blocks only the tasks that name it," enumerated as T5.1/T5.2 and T10.2. That was
+both wrong by omission — T3.1 also names C1.5b — and wrong in kind, since an
+enumerated list silently misclassifies any task added later. The rule is now
+semantic:
+
+> A PROVISIONAL contract **may be built against**. Consumers implement against
+> the current draft and re-run their suites if it is amended, absorbing the
+> delta. Only tasks whose output is **expensive to redo** wait for FINAL.
+
+Applied: **T5.1 and T5.2 wait** for the annex (their entire Tests-first layer is
+fixture-bound; rewriting it discards the adapter's TDD foundation) and **T10.2
+waits** for C1.5b (rendered states and reconnect behaviour across a changed event
+union is a UI rewrite). **T3.1 does not wait** — `MockAdapter`'s event emitters
+are cheap to amend, and blocking it would stall Phase 3 behind a Week-4 gate for
+no benefit.
+
+**No contract's FINAL status may depend on implementation-phase work.** C1.3's
+pairing-expressibility test therefore runs against a **contract-local reference
+stub shipped inside `contracts/`** as part of the C1.3 deliverable — not against
+`MockAdapter`. v2 had C1.3 FINAL requiring a test powered by T3.1, which required
+Phase 1 FINAL: a cycle in which no task could legally start. T3.1 re-runs that
+same test against the production `MockAdapter` as a regression, which is where it
+belongs.
+
+---
+
+## Phase 0 — Decisions and de-risking spikes
+
+Throwaway code in `spikes/<id>/`, excluded from the production build.
+
+### S0.1 [SPIKE/DECISION] iLink App-Id and ToS viability — **gate G1, timeboxed**
+- **Produces**: `docs/decisions/0001-ilink-viability.md`.
+- **Implements**: §12 risk 1, §15 Q5.
+- **Work**: `docs.openclaw.ai` on app-id registration and terms; inspect
+  `Tencent/openclaw-weixin@cef0bfc3` for any registration path beyond the
+  hardcoded `"bot"`; direct outreach to Tencent/OpenClaw for a ruling on
+  third-party, commercial, multi-tenant operation.
+- **Timebox (new in v2)**: **10 business days from first outreach**, and no later
+  than the end of Week 4 regardless. On expiry the memo is filed as **"no answer
+  obtainable"**, which plan §1 defines as a *negative* result: G1 stays shut and
+  the Telegram-first branch in plan §2 triggers. Document-review findings that arrive
+  before the deadline can close it early — a clear "not permitted" is as
+  actionable as a clear "permitted" and should be filed the day it is found.
+- **Done when**: the memo states one of {permitted with own app-id / permitted
+  under generic id / not permitted / no answer obtainable}, with evidence, and a
+  named decision to proceed, pivot, or stop. If the answer is *permitted with own
+  app-id*, the memo must also record where that ID comes from operationally,
+  because T2.2 and T5.1 treat it as per-environment config, not a constant.
+- **Depends on**: nothing. Start day 1.
+
+### S0.2 [SPIKE] iLink protocol conformance + **fixture recording** — G1-gated, critical path
+
+**Status: done (2026-08-17).** Run live against the real service with a real
+WeChat account, immediately after G1 opened. Full findings, seven real
+protocol corrections (now folded into `docs/design-spec.md` §14), and the
+fixture corpus are in `spikes/s0.2-fixture-recording/README.md`. Headline:
+every correction was a case that returned HTTP 200 while silently doing
+nothing visible client-side — the protocol gives no error signal for a wrong
+field, wrong encoding, or wrong HTTP method on send/media paths. `wait`,
+`confirmed`, `expired`, `getupdates` with and without messages, one send,
+and one full media round trip (upload → CDN → **visually confirmed rendered
+in WeChat by the human operator**, after fixing four separate silent-failure
+bugs found live) are all covered. `need_verifycode` and `scaned_but_redirect`
+were not reproduced (normal pairing never triggered them) — marked
+unrecorded, `@unvalidated` per plan §3.3. New open question filed: §15 Q7 /
+plan §1 OQ7 (`notifystart` keepalive cadence vs. demand-scaled polling —
+the WeChat client's "connected" indicator decays over real time and needs
+refreshing independent of message-poll cadence).
+
+- **Produces**: a Node script running the §14 pairing flow, one `getupdates`
+  cycle, one text send, one media round trip — and `fixtures/ilink/*.json`:
+  recorded, redacted request/response pairs for every state reached, plus a
+  README listing states that could **not** be reproduced.
+- **Implements**: §14 pairing flow and messaging table, §3.
+- **Scheduling (new in v2)**: **starts the day G1 opens**; must complete **at
+  least 5 working days before T5.1 begins**, because T5.1/T5.2's entire
+  Tests-first layer replays this corpus and C1.3's transport annex cannot go
+  FINAL without it (plan §4). If G1 opens late, T5.1 slips by the same amount —
+  this edge is drawn explicitly in plan §5's diagram rather than left implicit.
+- **Done when**: a real QR scan yields `bot_token`/`ilink_bot_id`/
+  `ilink_user_id`; an inbound message is observed; a reply is delivered; and the
+  corpus covers at least `wait`, `expired` + refresh, `confirmed`, `getupdates`
+  with and without messages, one send, one media upload — and, if reproducible,
+  `need_verifycode` and `scaned_but_redirect`. Unreproduced states are listed as
+  **unrecorded**, which is what T5.2 marks `@unvalidated`.
+- **Depends on**: S0.1 (G1 open).
+- **Why it matters**: §14 is transcribed from source, not observed traffic. The
+  states most likely to be wrong are exactly the ones that make T5.2 and T10.2
+  hard, and this corpus is what makes TDD of the adapter possible at all.
+
+### S0.3 [SPIKE] DO alarm/eviction/cost characterisation — **riskiest early milestone**
+- **Produces**: measurements; **the L2 soak harness** that becomes T3.3's
+  failing-first acceptance test; the recommended cadence ladder.
+- **Implements**: §4.1 (all four rules), §4.2, OQ-C.
+- **Work**: a minimal DO against a fake 35-second long-poll stub Worker.
+  Compare (a) alarm handler running N bounded cycles to the ~15-min ceiling vs.
+  (b) one poll per alarm firing — survival and billed duration; measure GB-s over
+  a 2-hour run against §4.2's ~332,000 GB-s/month projection; force eviction
+  mid-cycle and check cursor sufficiency.
+- **Eviction detection (new in v2 — v1's harness could pass vacuously)**: the DO
+  persists a **monotonic incarnation counter incremented in its constructor**,
+  and writes a per-cycle heartbeat `{incarnation, cycle_n, cursor, ts}` to DO
+  storage. The harness asserts:
+  1. `max(incarnation) >= 2` — otherwise it reports **INCONCLUSIVE, not PASS**,
+     so a run where the DO simply stayed warm can never masquerade as proof that
+     recovery works;
+  2. no gap between consecutive heartbeats exceeds `cadence + slack`;
+  3. the cursor is strictly monotonic **across an incarnation boundary**, with
+     zero replayed and zero skipped message IDs (checked against the stub's
+     emitted sequence).
+  **Forcing mechanism, named explicitly**: `wrangler deploy` of a no-op change
+  mid-run, which evicts live objects (a code update is one of the documented
+  eviction causes). Fallback if that proves unreliable: delete/recreate the DO
+  namespace binding target in the dev environment. Whichever is used is recorded
+  in the harness README, since T3.3 re-runs it.
+- **Also measure (new in v2)**: the cost of **holding an SSE response open from a
+  DO** for up to 5 minutes — T10.2's pairing stream does exactly this, and per
+  §4.2 an in-flight response disqualifies hibernation and bills wall-clock. Cheap
+  to measure now, expensive to discover in Phase 10.
+- **Decision rules, all branches (v1 only stated the middle one)**:
+  - measured cost **within ~2x** of §4.2's estimate → demand-scaled cadence is
+    **mandatory**; T3.3 is written to the measured ladder;
+  - **≥10x** → one-DO-per-client-always-on is not viable at all; escalate to a
+    design change *before* Phase 3 (candidates: one poller DO fanning out over
+    many clients, or accepting minutes-scale latency for everyone) and amend
+    spec §4 per `CLAUDE.md` §4;
+  - **≤0.1x** → always-on is affordable; the cadence ladder drops to an
+    optimisation, but the interest signal (T6.2) is still built, because it is
+    cheap and it is what makes the ladder available later without rework.
+- **Done when**: the comparison, the ladder, the SSE-hold measurement, and a
+  runnable harness that currently fails (or reports INCONCLUSIVE) against a stub
+  DO.
+- **Depends on**: nothing. **Start day 1, parallel with S0.1.**
+
+### S0.4 [SPIKE] Crypto + media buffering feasibility
+- **Produces**: a feasibility note and **golden vectors** (plaintext → MD5,
+  ciphertext size, ciphertext MD5) that T5.5's L0 tests assert against.
+- **Implements**: §14 media upload + runtime implications, §10 R2 note.
+- **Done when**: (a) `createHash('md5')` and `createCipheriv('aes-128-ecb', …)`
+  confirmed working in `workerd`, or a fallback chosen (vetted pure-JS MD5; ECB
+  synthesised from `SubtleCrypto` AES-CBC with a zero IV, block by block);
+  (b) the padding convention reproducing the reference client's ciphertext size
+  byte-for-byte documented and captured as golden vectors; (c) peak memory and
+  CPU ms measured for 1/5/10/25MB files inside a DO, yielding a **recommended
+  hard max attachment size** and a `limits.cpu_ms` value.
+- **Depends on**: nothing. (Uses synthetic data — not G1-gated.)
+- **DEVIATION, resolved (S0.4)**: criterion (c) as written assumed peak memory
+  is directly measurable inside a DO. It isn't: `spikes/s0.4-crypto-feasibility/`
+  found `process.memoryUsage()` under `nodejs_compat` is a stub in `workerd`
+  that always returns zero, and Cloudflare's own docs confirm the 128MB
+  per-isolate limit "is enforced only when deployed to Cloudflare's network,
+  not in local development" — confirmed further by a 150MB synthetic payload
+  completing without error under both `vitest-pool-workers` and
+  `wrangler dev --local`, neither of which would survive on real
+  infrastructure. CPU time (the other half of (c)) *was* directly measured
+  (wall-clock, inside real `workerd`, at all four sizes). Peak memory is
+  instead an **analytical estimate** (~2.5–3× plaintext size, reasoned from
+  the buffer-copy shape of encrypt+double-MD5), clearly labeled as such, not
+  a measurement — see `spikes/s0.4-crypto-feasibility/README.md` §4 for the
+  full reasoning and the resulting 10MB max-attachment-size /
+  `limits.cpu_ms: 5000` recommendation. Re-validate against the platform's
+  per-invocation Memory Usage dashboard metric once an adapter using this is
+  actually deployed.
+
+### S0.5 [SPIKE] OAuth server library fit — **with both schedule branches**
+
+**Status: done (2026-08-17). Branch A — adopt.** `cloudflare/workers-oauth-provider`'s
+`props: any` channel carries an arbitrary `clientIds: [...]` array through
+authorize → token → API-side `ctx.props`, independent of its own `scope:
+string[]` model — verified by execution (cloned the library, ran its own
+28/28 conformance suite, plus a custom spike test injecting `clientIds` and
+confirming it survives both a fresh token and a refresh-token exchange
+across all 4 MCP auth spec revisions), not just by reading its README. Phase
+7 stays as sized, remains parallel with Phases 5–6 from Week 3 — no schedule
+change. See `spikes/s0.5-oauth-fit/` and `docs/decisions/0003-oauth-library-fit.md`.
+
+- **Produces**: a ruling that C1.4 and Phase 7's *shape and size* depend on.
+- **Implements**: §7 (scope model + per-`Client`-ID enumeration).
+- **Work**: prove whether `cloudflare/workers-oauth-provider` carries an
+  arbitrary enumerated client-ID array through authorize → token → API-side
+  introspection.
+- **Done when** — one of two branches is chosen **and the schedule updated
+  accordingly** (v1 left both outcomes identically sized, which was wrong given
+  the plan's own claim that this is the likeliest misfit):
+  - **Branch A — adopt.** Phase 7 stays as sized below and remains safely
+    parallel with Phase 5 from Week 3.
+  - **Branch B — fork or hand-roll.** T7.3 splits into **T7.3a AS-core**
+    (authorize/token/refresh/revoke, PKCE, code storage) and **T7.3b
+    conformance + hardening**; Phase 7 grows by roughly two weeks, stops being
+    safely parallel (it now needs a dedicated owner rather than spare capacity),
+    and T7.4's matrix work cannot start until T7.3a lands. Record the revised
+    dates in plan §5 the day the branch is chosen.
+- **Depends on**: nothing.
+
+### S0.6 [DECISION] Platform and product decisions memo
+
+**Status: done (2026-08-17). Phase 0 is complete.** OQ2/OQ4/OQ6/OQ-A/OQ-B
+all ruled DEFERRABLE with a named, dated assumption (no change from plan §1
+— this memo consolidates rather than re-decides them). The Workers-static-
+assets DEVIATION is **adopted with explicit user sign-off**, not taken
+unilaterally — discussed and confirmed before `docs/design-spec.md` was
+amended. `docs/design-spec.md` §4/§7/§11 updated accordingly (every "Pages"
+reference replaced). See `docs/decisions/0002-platform-choices.md`.
+
+- **Produces**: `docs/decisions/0002-platform-choices.md`.
+- **Contents**: rulings (or explicit "assume X, revisit by date Y") for OQ2, OQ4,
+  OQ6, OQ-A, OQ-B; environments (`chat-gateway-{api,mcp,ui}` × `{dev,staging,prod}`);
+  and:
+  - **DEVIATION (recommended)**: build the UI as **Workers static assets**, not
+    Pages. Cloudflare's current guidance treats Workers static assets as the
+    forward path (Pages Functions has a narrower feature matrix, notably around
+    Durable Objects and observability), and §11's UI needs an SSE endpoint far
+    more natural in a Worker. Spec §4/§11 says "Pages" — amend it per
+    `CLAUDE.md` §4 or reject this deliberately.
+- **Done when**: merged, and every OQ row has a status other than "unknown".
+- **Depends on**: S0.3, S0.4, S0.5 (their outcomes are inputs).
+
+---
+
+## Phase 1 — Interface contracts (**no implementation may start before this**)
+
+Deliverables are reviewable artifacts, not running code. Each is marked **FINAL**
+in `docs/contracts/README.md` with date and reviewer. After FINAL, changes go
+through a versioned amendment — a PR touching the contract *and* every dependent
+task's tests. Contracts are also the source of the failing tests Phase 2+ starts
+from: schemas generate validators, C1.3 generates the conformance suite, C1.1
+generates constraint tests. Contract status (FINAL vs PROVISIONAL) is governed by
+plan §4. ~1 week; independently reviewable, so parallelisable across people.
+
+### C1.1 [CONTRACT] `contracts/schema.sql` — the D1 schema as real DDL
+- **Contains**: `users`; `clients` (`platform`, `status`, `credential_blob`,
+  `key_id`, `ilink_bot_id`, `ilink_user_id`, `base_url`, `get_updates_buf`,
+  `allow_from`, **plus the denormalised health columns
+  `last_successful_poll_at`, `consecutive_failures`, `last_error_code`,
+  `health_updated_at`** — new in v2: §13 requires per-client health and T11.1
+  requires "which clients are stuck, and since when?" answerable in *one* query,
+  which is impossible by fanning out across N per-client DOs; the DO remains the
+  writer of record and updates these on state transition and on a throttled
+  interval, never per poll cycle); `conversations` (`type`, `external_id`,
+  `context_token`); `messages` (**`client_id`** — new in v2, referenced by the
+  unique constraint but never declared in v1 — plus `direction`, `content_type`,
+  `body`, `attachment_id`, `external_id`, `idempotency_key`, `sent_at`,
+  `status`); `contacts_cache`; `attachments`; `oauth_clients`; `oauth_grants`;
+  `oauth_grant_clients` (the §7 enumerated set as a **relation**, queryable and
+  revocable per client); `audit_log`; `webhook_subscriptions`; and
+  **`user_disclosure_acks`** (`user_id`, `disclosure_key`, `text_version`,
+  `acked_at`) — new in v2, because T10.3 must persist the §12 risk-2
+  acknowledgement and no column existed for it in a schema frozen ~8 weeks
+  earlier.
+- **Constraints**: `UNIQUE(client_id, idempotency_key)` for outbound dedup (§5),
+  and — new in v2 — **`UNIQUE(client_id, external_id) WHERE external_id IS NOT
+  NULL`** for *inbound* dedup, which T3.4's "exactly once" test requires and
+  which `idempotency_key` cannot provide because inbound messages have none.
+- **Implements**: §5, §10, §7, §13, §12.
+- **Done when**: reviewed and FINAL; applies cleanly to an empty D1; and the
+  review checklist confirms (i) **every column referenced by any task's
+  Tests-first section in this plan exists in this DDL** — a mechanical
+  cross-read, and the check that would have caught all four v1 omissions;
+  (ii) no documented flow needs `DELETE` on
+  `messages`/`contacts_cache`/`audit_log` (§2); (iii) `allow_from` is N-capable
+  (**OQ6** hedge); (iv) `key_id` supports rotation without migration (§12);
+  (v) the current D1 per-database size limit is checked and the row/GB threshold
+  for archival recorded as a comment (retention itself is deferred — see the
+  deferred list).
+- **Depends on**: S0.6.
+
+### C1.2 [CONTRACT] `contracts/openapi.yaml` — the full route registry
+- **Contains** three explicitly separated registries (new in v2 — v1 defined C1.2
+  as "every §8 endpoint," which made T4.1's "no route outside C1.2" guard go red
+  the moment auth or SSE landed, and the fix-under-pressure would have been to
+  weaken the very assertion that enforces §2's non-goals):
+  1. **Public API** — every §8 endpoint with complete request/response bodies,
+     headers (`Idempotency-Key` **required** on send), pagination cursors, and
+     per-route error sets; JSON Schema for every §5 entity. Plus, per the C1.3
+     `typing` fix, **`POST /v1/conversations/{id}/typing`**.
+  2. **Auth surfaces** — `/authorize`, `/token`, `/register`, `/login`,
+     `/logout`, `/consent` (Phase 7).
+  3. **Streaming surfaces** — `GET /v1/clients/{id}/pairing/events` (Phase 10).
+- **DEVIATION**: §8 lists neither the pairing SSE route nor a typing endpoint,
+  yet §11 requires SSE/WebSocket pairing progress and §6 declares
+  `capabilities.typing: true` for WeChat. Amend spec §8 to add both (or drop
+  typing entirely — see C1.3), per `CLAUDE.md` §4, before T4.1.
+- **Implements**: §8, §5, §2, §6, §11.
+- **Done when**: FINAL; lints clean; a generated typed client compiles; and the
+  review confirms no path matches `POST /v1/conversations`, `DELETE /v1/messages/*`,
+  or any `/contacts` write verb.
+- **Depends on**: C1.1, C1.3 (entity shapes), S0.6.
+
+### C1.3 [CONTRACT] `contracts/adapter.ts` — the fully typed `PlatformAdapter`
+- **Contains**: §6's sketch expanded to real types — `ClientStatus` (including
+  the generalised `pairing` state, §6/§11), `OutboundContent`, `InboundMessage`,
+  `MessageReceipt`, `AttachmentRef`, `Conversation`, `Contact`, `EncryptedBlob`,
+  the `capabilities` record — plus two additions new in v2:
+  - **A pairing sub-interface.** §6's `connect(credentials): Promise<ClientStatus>`
+    cannot express §11's interactive pairing (5-minute TTL, QR render, an SSE
+    feed, a *blocking* wait on a user-entered verify code, up to 3 QR refreshes,
+    a mid-flight host redirect) — this is the same "unimplementable signature"
+    class of defect the v0.1 spec review caught for `sendMessage`. The contract
+    therefore adds `beginPairing(opts): PairingSession` where `PairingSession`
+    exposes `events: AsyncIterable<PairingEvent>`, `submitVerifyCode(code)`, and
+    `abort()`; **`connect()` is reserved for non-interactive credential restore**
+    (rehydrating a paired client after eviction). `PairingEvent` is
+    platform-agnostic; its WeChat-shaped concrete union lives in C1.5b.
+    **DEVIATION**: amend spec §6's interface accordingly, per `CLAUDE.md` §4.
+  - **`setTyping(conversationId, on: boolean): Promise<void>`**, gated by
+    `capabilities.typing`. v1 declared the capability with no method to satisfy
+    it anywhere in the stack, while T5.3d asserted it was satisfied. Either this
+    method plus C1.2's endpoint exists, or `capabilities.typing` and that
+    assertion are deleted; the contract review must choose one and record it.
+    (§9's MCP tool list deliberately does not include typing — that asymmetry is
+    fine and is documented in C1.6.)
+  - The **network seam interface** every adapter exposes so its logic is
+    L0-testable; the WeChat `IlinkTransport` annex is PROVISIONAL per plan §4.
+  - **A contract-local reference pairing stub** in `contracts/` — a C1.3
+    deliverable, not implementation code — whose only job is to drive the
+    expressibility test below. New in v2.1: v2 pointed that test at
+    `MockAdapter`, which made a Phase 1 contract's FINAL status depend on a
+    Phase 3 task that itself could not start until Phase 1 was FINAL (plan §4).
+- **Implements**: §6, §11, §3, §2.
+- **Done when**: FINAL (annex excepted); the file compiles; **the type-level test
+  that adding a create/delete/mutate method to a conforming adapter fails
+  compilation is written and passing** (§2/§6 enforced by shape); and **a driver
+  test proves the entire §11 pairing sequence is expressible through the
+  interface with no adapter-specific escape hatch** — the **contract-local
+  reference stub** driving **every** C1.5b event, including the blocking
+  verify-code wait and the mid-flight host redirect. Compiling and type-checking
+  is not sufficient evidence that the interaction is expressible. T3.1 later
+  re-runs this same test against the production `MockAdapter` as a regression.
+- **Depends on**: S0.6; annex depends on S0.2; C1.5b's draft `PairingEvent`
+  union for the expressibility test (co-developed within Phase 1 — C1.3 defines
+  the type, C1.5b concretizes it, C1.3's test consumes it back; not a forward
+  reference to implementation-phase work). **Nothing in Phase 2 or later** — a
+  contract that cannot be certified from inside Phase 1 is a broken contract.
+
+### C1.4 [CONTRACT] Auth, scope, session, and error contracts
+- **Contains**: the six scopes (`clients:read`, `messages:read`, `messages:send`,
+  `media:write`, `admin:metadata`, `admin:content`); the token claim/props shape
+  carrying the enumerated `Client` ID set (per S0.5's branch); **the
+  `SessionProvider` interface** (the **OQ2** seam); the machine-readable error
+  taxonomy including `501 capability_unsupported` (§6) and the prose-carrying
+  "cannot originate a conversation" error (§2/§8); the audit-log record shape.
+- **Implements**: §7, §12, §2, §6.
+- **Done when**: FINAL; a route→required-scope table covers **every** C1.2 route
+  in all three registries (auth routes marked "unauthenticated by design"), and
+  that table is the generator input for T7.4's matrix.
+- **Depends on**: S0.5, C1.2.
+
+### C1.5 [CONTRACT] Internal wire contracts: RPC, queues, webhooks
+- **Contains**:
+  - **Worker → DO RPC**: `connect`, `disconnect`, `send`, `setTyping`,
+    `getHealth`, `beginPairing`, `submitVerifyCode`, `subscribePairing` — typed
+    args and results, including the §13 health triple, **and an explicit
+    statement of how the DO forwards `submitVerifyCode`/`subscribePairing` into
+    the adapter's `PairingSession`** (v1 put these on the DO with nothing saying
+    how they reached the adapter).
+  - **Queue envelopes**: inbound-event and outbound-send shapes, `idempotency_key`
+    propagation (§5/§10), DLQ metadata.
+  - **Webhook payloads**: `message.received`, `client.needs_reauth` (§11), HMAC
+    signature scheme, version field. (**OQ-B** noted on the event.)
+- **Implements**: §4, §10, §11, §13.
+- **Done when**: FINAL; the queue envelopes are proven sufficient by writing
+  T3.4's persistence test against them before either side exists.
+- **Depends on**: C1.1, C1.3.
+
+### C1.5b [CONTRACT — **PROVISIONAL until G1**] Pairing SSE event union
+- **Contains**: the event union the UI consumes for the §11 state machine —
+  `qr_issued`, `waiting`, `scanned`, `verify_code_required`, `redirecting`,
+  `qr_refreshing` (with attempt count ≤3), `confirmed`, `failed{reason}` — plus
+  reconnect/resume semantics and close conditions.
+- **Implements**: §11, §14.
+- **Status**: split from C1.5 in v2 and permitted to stay PROVISIONAL per
+  plan §4, because a negative OQ5 discards this union wholesale (plan §2's
+  table). Per plan §4's semantics, T3.1 **builds against this draft** and
+  re-runs on amendment; only T10.2 waits for FINAL.
+- **Done when**: the union is proven **sufficient** by writing the UI's
+  state-machine test against it *before* either side is implemented (the test
+  drives the union and asserts a distinct render state for every §11 status);
+  marked FINAL when G1 opens and S0.2 confirms the observed states.
+- **Depends on**: C1.3 (`PairingEvent`), S0.2 for FINAL.
+
+### C1.6 [CONTRACT] MCP tool schemas
+- **Contains**: `list_clients`, `list_conversations`, `list_messages`,
+  `send_message`, `upload_media`, `list_contacts` — full input/output JSON
+  Schemas, each annotated with the C1.2 endpoint it translates to and the C1.4
+  scope it requires; plus a documented note that §9's list deliberately excludes
+  typing and admin surfaces.
+- **Implements**: §9, §4.
+- **Done when**: FINAL; every tool maps 1:1 to a C1.2 public-registry endpoint
+  with no field the REST contract lacks — the reviewable guarantee against §4's
+  drift concern and the source of T9.2's parity test.
+- **Depends on**: C1.2, C1.4.
+
+---
+
+## Phase 2 — Foundations
+
+### T2.1 [BUILD] Repo, toolchain, workspace boundaries
+- **Tests first**: architecture tests asserting `apps/api` cannot import the
+  decrypt path (T2.6), `apps/mcp` cannot import domain logic, and nothing imports
+  `spikes/*`. **These run against deliberately-violating fixture modules checked
+  in under `test/fixtures/arch-violations/`** — v1 claimed they would "fail red
+  against an empty workspace," which is false: with no importers, the rule is
+  vacuously satisfied. The fixtures are the red.
+- **Implementation**: pnpm workspace — `packages/core`, `packages/adapters/*`,
+  `apps/api`, `apps/mcp`, `apps/ui`, `contracts/`, `migrations/`, `spikes/`;
+  TypeScript strict; Vitest configured for L0 and L1 projects; Wrangler pinned.
+- **Done when**: the fixtures are correctly rejected, real code passes, and
+  `pnpm test` runs L0 + L1 in one command on a clean clone.
+- **Depends on**: Phase 1 FINAL.
+
+### T2.2 [BUILD] Wrangler configuration and environments
+- **Tests first**: a `bindings-check` test failing if any binding referenced in
+  code is absent from any environment, or if `compatibility_date` is below
+  `2026-08-04`; plus a test that **`ILINK_APP_ID` is present as per-environment
+  config** and that no source file contains a hardcoded app-id literal (new in
+  v2: if S0.1 returns "permitted with own app-id," that value is deployment
+  config and a secret-ish value, not the reference client's `"bot"` constant).
+- **Implementation**: per-app configs with DO migrations, D1/R2/KV/Queues
+  bindings, `limits.cpu_ms` from S0.4, three environments; secrets and vars via
+  `wrangler secret` / `vars` — including `ILINK_APP_ID` and the master key.
+- **Implements**: §4, §10, §14, §12.
+- **Done when**: both checks pass and `wrangler deploy --dry-run` succeeds for all
+  apps × environments.
+- **Depends on**: T2.1, S0.1 (for the app-id's operational source), S0.4.
+
+### T2.3 [BUILD] Account resource provisioning
+- **Tests first**: an idempotency test — running provisioning twice creates no
+  duplicate bucket/database/queue and exits 0.
+- **Implementation**: scripted creation of D1 databases, R2 buckets (**including
+  first-time R2 enablement — this account has none**), the OAuth/session KV
+  namespace, four queues (inbound, inbound-DLQ, outbound, outbound-DLQ).
+- **Done when**: the idempotency test passes, IDs are committed to wrangler
+  configs, and the Workers Paid plan is confirmed (Queues prerequisite).
+- **Depends on**: T2.2.
+
+### T2.4 [BUILD] Migrations from `contracts/schema.sql`
+- **Implements contract**: **C1.1**.
+- **Tests first** (L1, real local D1): migrations apply to an empty DB and are
+  idempotent; a duplicate `(client_id, idempotency_key)` raises a constraint
+  error; **a duplicate `(client_id, external_id)` on inbound raises one too**;
+  every FK rejects an orphan; the data layer exposes no delete for
+  `messages`/`contacts_cache` and no update/delete for `audit_log`.
+- **Implementation**: `migrations/0001_init.sql` derived mechanically from C1.1,
+  a typed data-access layer, CI wiring.
+- **Done when**: those pass, plus a drift test asserting the applied schema
+  matches `contracts/schema.sql`.
+- **Depends on**: T2.3, C1.1.
+
+### T2.5 [BUILD] Redaction module — **ships before the first adapter line**
+- **Tests first** (L0): a property/fuzz suite feeding synthetic secrets — bearer
+  tokens, `bot_token`, `ilink_bot_id`, `ilink_user_id`, AES keys,
+  `encrypt_query_param`, `get_updates_buf`, message bodies — nested in arrays, in
+  `Error.cause`, in URL query strings, and inside already-stringified JSON,
+  asserting none reach output; plus a lint-rule test that a bare `console.log` in
+  `packages/adapters` fails the build.
+- **Implementation**: `packages/core/redact` + `SafeLogger` as the sole logging
+  entry point.
+- **Implements**: §12 ("a required, tested module, not a guideline"), §13;
+  `CLAUDE.md` §6.
+- **Depends on**: T2.1.
+
+### T2.6 [BUILD] Credential encryption and key ring
+- **Tests first**: round-trip encrypt/decrypt across two `key_id` generations; a
+  rotation test re-wrapping all blobs to a new `key_id` with **no** schema
+  change; T2.1's architecture fixture proving `apps/api` cannot reach the decrypt
+  path.
+- **Implementation**: envelope encryption — per-client data key wrapped by a
+  versioned master key in a Worker secret; decrypt helpers exported only to the
+  DO package.
+- **Implements**: §12, §10; `CLAUDE.md` §6.
+- **Depends on**: T2.1, T2.4.
+
+### T2.7 [BUILD] Error taxonomy implementation
+- **Implements contract**: **C1.4**.
+- **Tests first** (L0): every taxonomy entry maps to its documented status and
+  machine code; a `false` capability flag produces `501` with a human-readable
+  reason (§6); the origination error body carries the §2 prose, not just a code.
+- **Done when**: those pass and the taxonomy is generated from C1.4, not
+  duplicated.
+- **Depends on**: C1.4, T2.1.
+
+### T2.8 [BUILD] CI/CD
+- **Tests first**: **each CI check script is unit-tested directly against inline
+  good/bad inputs** (v1 required seven deliberately-broken fixture branches —
+  real ongoing maintenance cost for the same signal). The seven checks: L0/L1
+  pass, coverage thresholds (plan §3.5), contract drift, `console.*` outside
+  `SafeLogger`, unaudited content route, forbidden `DELETE` path, hardcoded
+  app-id.
+- **Implementation**: typecheck → lint → L0 → L1 (ephemeral D1) → contract-drift
+  → `deploy --dry-run`; auto-deploy `dev` on main, manual promotion beyond.
+- **Done when** (missing entirely in v1): every check script's unit tests pass;
+  the pipeline runs green end-to-end on `main`; and a single verification PR
+  containing one representative violation is confirmed to fail the pipeline
+  before being closed unmerged.
+- **Depends on**: T2.4, T2.5, T2.7.
+
+---
+
+## Phase 3 — Client Session Durable Object and the adapter boundary
+
+T3.1, T3.2, and T3.4 are platform-agnostic, validated with `MockAdapter`, and
+**not** blocked by G1 — they run in Weeks 3–4. **T3.3 is deliberately deferred
+past the G1 decision point** (plan §2, plan §5): its §4.1 pattern and §4.2 cost
+ladder apply only to long-poll platforms, so it is the least transferable work in
+the plan, and nothing in Phase 4 depends on it.
+
+### T3.1 [BUILD] `MockAdapter` + adapter conformance suite
+- **Implements contract**: **C1.3**; **C1.5b** (PROVISIONAL — built against per
+  plan §4, with this suite re-run if the union is amended; T3.1 does **not** wait
+  for C1.5b FINAL, because `MockAdapter`'s emitters are cheap to amend).
+- **Tests first**: the conformance suite *is* the test — written before any
+  adapter exists, asserting capability gating (a `false` flag yields the C1.4
+  501, never an empty success), inbound handler ordering, `idempotencyKey`
+  required on `sendMessage`, `setTyping` present iff `capabilities.typing`, and
+  the type-level absence of create/delete/mutate methods.
+- **Implementation**: `MockAdapter` with a scriptable inbound feed, injectable
+  failures, a fake long-poll delay, and a fake `PairingSession` able to emit
+  every C1.5b event including the blocking verify-code wait and host redirect.
+- **Implements**: §6, §11, §2.
+- **Done when**: `MockAdapter` passes the suite; the suite is exported as the gate
+  every future adapter must clear; and C1.3's pairing-expressibility test,
+  **re-run here against the production `MockAdapter`, is green** — it was first
+  satisfied in Phase 1 by the contract-local reference stub, so this is a
+  regression check, not the criterion's first satisfaction (v2 had it the other
+  way round, which cycled).
+- **Depends on**: C1.3, T2.1, T2.7. (Not C1.5b — see plan §4.)
+
+### T3.2 [BUILD] `ClientSessionDO` skeleton
+- **Implements contract**: **C1.5** (RPC shapes).
+- **Tests first** (L1): every C1.5 RPC round-trips with contract-shaped
+  args/results; an eviction-simulation test (discard the instance via
+  `runInDurableObject`, re-enter) proves credentials, poll cursor, pairing state,
+  health counters, and rate-limit counters survive; `getHealth()` returns the §13
+  triple; **the throttled write-through of health to `clients` (C1.1) fires on
+  transition and on interval, not per cycle.**
+- **Implementation**: the DO class, storage layout, constructor rehydration
+  (including the incarnation counter S0.3 relies on).
+- **Implements**: §4, §4.1 rule 3, §10, §13.
+- **Depends on**: T2.4, T2.6, T3.1, C1.5.
+
+### T3.3 [BUILD] Alarm-driven poll scheduler with demand-scaled cadence — **scheduled after G1**
+- **Implements contract**: C1.5; **OQ-C**.
+- **Scheduling (corrected in v2.1)**: this task starts in **Week 5, after the G1
+  decision point**, not with the rest of Phase 3. It is the least transferable
+  work in the plan (plan §2's table: phase-2 platforms are webhook-driven, so
+  neither §4.1's alarm pattern nor §4.2's cost ladder survives a negative OQ5),
+  so it should not be built before we know whether it transfers. Deferring costs
+  nothing: no Phase 4 task depends on it, and its only dependents — T5.3, T6.2,
+  T11.4 — are all post-G1 anyway.
+- **Tests first**, three layers, all before implementation:
+  1. **L0** — `nextPollPlan(state, now, interest)` is pure; tests cover the
+     hot/warm/idle ladder from S0.3, interest TTL expiry, the bounded cycle
+     count, and backoff after consecutive failures.
+  2. **L1** — `runDurableObjectAlarm()` drives the driver: the cursor persists
+     **after every cycle** (not at exit); the alarm re-arms before return; a
+     discard-and-re-enter mid-cycle resumes from the persisted cursor with zero
+     duplicates and zero drops against `MockAdapter`'s emitted sequence; a
+     static-analysis test asserts no unbounded loop in the DO package (§4.1's
+     named anti-pattern).
+  3. **L2** — **S0.3's harness, already written and failing**, now with real
+     eviction *detected* rather than assumed: `max(incarnation) >= 2` or the run
+     is **INCONCLUSIVE** (never a pass); no heartbeat gap beyond `cadence +
+     slack`; cursor strictly monotonic across the incarnation boundary with zero
+     replayed or skipped IDs; an interest-free client drops to idle cadence
+     within one interval at a GB-s within the S0.3 budget.
+- **Implementation**: the §4.1 pattern — bounded cycles per firing,
+  persist-then-re-arm — plus the §4.2 cadence ladder driven by an interest
+  registration with a TTL in DO storage.
+- **Implements**: §4.1 (all four rules), §4.2; `CLAUDE.md` §6.
+- **Depends on**: S0.3 (harness + ladder + cost branch), T3.1, T3.2.
+- **Note**: this and T5.2 are where being wrong is *silent* rather than loud —
+  §4.1 exists precisely because the naive version fails without surfacing an
+  error. The L2 harness with incarnation detection is the only thing that catches
+  it, and it is also the least transferable work in the plan if OQ5 fails
+  (plan §2).
+
+### T3.4 [BUILD] Inbound event path (DO → Queue → D1)
+- **Implements contract**: **C1.5** (queue envelopes), **C1.1**.
+- **Tests first** (L1, real local Queues + D1): 1,000 mock messages across 20
+  conversations land exactly once each — **enforced by C1.1's
+  `UNIQUE(client_id, external_id)`, not by application-level best effort**; a
+  poisoned message reaches the DLQ without blocking the queue; the conversation's
+  `context_token` reflects the most recent inbound message (§5).
+- **Implementation**: DO producer + consumer Worker persisting
+  `conversations`/`messages`/`contacts_cache`.
+- **Implements**: §10, §5, §6.
+- **Depends on**: T2.4, T3.2, C1.5.
+
+---
+
+## Phase 4 — API Worker vertical slice (dev auth) — **G1-independent by design**
+
+An end-to-end path before either the real platform or the real auth server
+exists, so both swap in against a suite that already passes.
+
+### T4.1 [BUILD] Routing and DO addressing
+- **Implements contract**: **C1.2**.
+- **Tests first**: a router-drift test asserting every C1.2 path is routed and
+  **no route exists outside C1.2's combined public + auth + streaming registry**
+  (v2 wording — v1's "outside §8" would have gone red at Phase 7 and invited
+  weakening the very assertion that enforces §2); an architecture test asserting
+  `apps/api` makes no outbound `fetch()` to any platform host (§4).
+- **Implementation**: typed router, `clientId → DO id` via `idFromName` on a
+  stable client UUID, request/response validation generated from C1.2.
+- **Depends on**: C1.2, T2.7, T3.2.
+
+### T4.2 [BUILD] Client lifecycle endpoints
+- **Tests first**: full lifecycle against `MockAdapter` including every pairing
+  state; `GET /v1/clients/{id}` returns the §13 health triple sourced from C1.1's
+  denormalised columns; **a test enumerating every response field of every client
+  endpoint and asserting no credential material is ever present** (§12).
+- **Implementation**: `GET/POST /v1/clients`, `GET/DELETE /v1/clients/{id}`,
+  `POST /v1/clients/{id}/verify-code`.
+- **Implements**: §8, §11, §13, §12.
+- **Depends on**: T4.1, T3.1, T3.2.
+
+### T4.3 [BUILD] Conversation / message / contact / media / typing endpoints
+- **Tests first**: a repeated `POST` with the same `Idempotency-Key` returns the
+  original receipt and produces exactly one adapter `sendMessage`; a missing key
+  is a 400, not a silent accept; with mock capabilities `{roster:false,
+  history:false}` a history request beyond the persisted window returns the C1.4
+  structurally-absent error, not an empty list implying "no messages" (§6); the
+  typing endpoint returns 501 when `capabilities.typing` is false.
+- **Implementation**: the six endpoints, validated against C1.2 schemas.
+- **Implements**: §8, §5, §6.
+- **Depends on**: T4.1, T3.4.
+
+### T4.4 [BUILD] Outbound send queue with retry/backoff
+- **Implements contract**: C1.5 (outbound envelope).
+- **Tests first** (L1): an adapter failing its first two attempts yields exactly
+  one delivered message and a final `sent` status, the retry reusing the original
+  `idempotency_key`; a permanently failing send reaches the DLQ and flips the
+  message to `failed` with a surfaced reason; **a send attempted while the client
+  is `needs_reauth` fails fast** rather than holding for the cooldown (§11).
+- **Implements**: §10, §5, §6, §11; `CLAUDE.md` §6.
+- **Depends on**: T4.3, T3.4, C1.3 (the `needs_reauth` status member). The
+  *behaviour* that produces `needs_reauth` for WeChat lands in T5.6; here it is
+  driven by `MockAdapter` forcing the status, so this task does **not** depend on
+  Phase 5.
+
+---
+
+## Phase 5 — WeChat / iLink adapter — **gated on G1 (OQ5)**
+
+Lives entirely in `packages/adapters/wechat`; nothing outside it learns the word
+"iLink". v1 folded inbound/outbound/media/session-health into a single T5.3;
+v2 splits them into four committable tasks (`CLAUDE.md` §2 wants the task ID in
+the commit subject and §3 runs the review loop per qualifying unit — four commits
+sharing one ID broke both, on the largest and costliest-to-under-review task).
+
+### T5.1 [BUILD] iLink HTTP client behind the `IlinkTransport` seam
+- **Implements contract**: **C1.3** (annex FINAL by now, per plan §4 — T5.1 and
+  T5.2 are the two tasks that wait, because their tests are fixture-bound).
+- **Tests first**: replaying the S0.2 corpus asserts requests are byte-equivalent
+  **except for a documented exclusion list — `X-WECHAT-UIN` (regenerated per
+  request by design), `SKRouteTag` when unset, and any timestamp/nonce field** —
+  with a separate test asserting `X-WECHAT-UIN` *differs* across two consecutive
+  calls (v1 asserted both byte-equivalence and per-call variation without
+  reconciling them); a `baseurl`/`redirect_host` durably switches subsequent
+  calls **and survives a simulated DO restart** (L1); `iLink-App-Id` is read from
+  `env.ILINK_APP_ID`, never a literal; no test log contains a `bot_token` (run
+  through T2.5's assertions).
+- **Implementation**: the §14 endpoint set with the common header block
+  (`AuthorizationType`, `Authorization`, `iLink-App-Id`,
+  `iLink-App-ClientVersion`, `X-WECHAT-UIN`, optional `SKRouteTag`), the
+  `base_info` envelope, per-client base-URL handling.
+- **Implements**: §14, §12.
+- **Depends on**: G1 open, **S0.2 complete ≥5 working days prior**, T2.2 (app-id
+  config), T2.5, C1.3 annex FINAL.
+
+### T5.2 [BUILD] Pairing state machine — a **pure reducer** plus a thin driver
+- **Implements contract**: **C1.3** (`PairingSession`), **C1.5b**, C1.5 (RPC
+  forwarding).
+- **Tests first**:
+  - **L0** — `pairingReducer(state, event) → {state, effects, sseEvent}` driven
+    through **every** §11/§14 transition from the S0.2 fixtures: `wait`,
+    `scaned`, `need_verifycode` (blocking on user input), `verify_code_blocked`,
+    `scaned_but_redirect` (silent host switch), `expired` (auto-retry, with the
+    **third** consecutive expiry terminating rather than looping),
+    `binded_redirect` (success, no token overwrite), `confirmed`, and the
+    5-minute TTL. Every emitted event is asserted to be in the C1.5b union.
+  - **L1** — the driver persists state to DO storage on every transition; TTL
+    expiry leaves a cleanly re-pairable client with no orphaned alarm; on
+    `confirmed`, `bot_token` is stored encrypted (T2.6) and `allow_from` is
+    seeded with the owner **only** (**OQ6**); `submitVerifyCode` arriving over
+    the C1.5 DO RPC reaches the adapter's live `PairingSession`.
+- **Implementation**: reducer first (all L0 green), then the driver.
+- **Implements**: §11, §14, §5, §6.
+- **Honesty rule**: any transition S0.2 could not record live is marked
+  `@unvalidated` in code and release notes. Synthetic tests do not count as
+  coverage of an unobserved protocol state.
+- **Depends on**: T5.1, T3.2, C1.5b.
+
+### T5.3 [BUILD] Inbound messaging (`getupdates`)
+- **Tests first** (L0 against fixtures, L1 for persistence): `WeixinMessage`
+  parsing (`from_user_id`/`to_user_id`/`group_id`/`message_type`/`message_state`/
+  `context_token`/`item_list`); `TOOL_CALL_*` items ignored; a message from a
+  `from_user_id` outside `allow_from` is dropped **and counted**, not processed;
+  `longpolling_timeout_ms` honoured; the cursor persisted after every cycle
+  (§4.1 rule 3); `message_state: GENERATING` parsed but not surfaced (deferred).
+- **Done when**: those pass and the adapter feeds T3.4's queue path unchanged.
+- **Depends on**: T5.1, T3.3, T3.4.
+
+### T5.4 [BUILD] Outbound messaging (`sendmessage`)
+- **Tests first**: the stored `context_token` is threaded onto every reply, and a
+  send without one is prevented or warned exactly as the reference client does
+  (asserted, not assumed); **one `MessageItem` per request**, a caption emitted
+  as a separate text message (§6); the wire `client_id` equals the gateway
+  `idempotency_key` (§5); a send into a never-observed conversation is impossible
+  at this layer (§2).
+- **Depends on**: T5.1, T5.3 (context tokens come from inbound), T4.4.
+
+### T5.5 [BUILD] Media (upload, download, R2)
+- **Tests first**: **L0 golden vectors from S0.4** for plaintext size/MD5,
+  ciphertext size, ciphertext MD5; L1 for `getuploadurl` → encrypt → `PUT` →
+  `CDNMedia`, and inbound download+decrypt into R2 at
+  `{clientId}/{attachmentId}`; an oversized attachment is rejected **at the API
+  boundary before any DO memory is committed**; L2 confirms DO peak memory during
+  a max-size upload stays within S0.4's headroom. **OQ-A**: `VOICE`/SILK passes
+  through as an opaque `audio/silk` attachment.
+- **Implements**: §14 media upload, §10 R2 note.
+- **Depends on**: T5.1, T5.4, S0.4, T2.3 (R2 enabled).
+
+### T5.6 [BUILD] Session health, reauth, and typing
+- **Tests first**: an injected `errcode -14` flips status to `needs_reauth`,
+  emits the C1.5 webhook **exactly once per transition** (not per failed poll),
+  and causes subsequent sends to fail fast for the 1-hour cooldown (§11);
+  `getconfig`/`sendtyping` implement `setTyping()` and thereby satisfy
+  `capabilities.typing` (or, if C1.3's review dropped typing, this assertion and
+  the capability are deleted together — not left dangling as in v1);
+  `msg/notifystart`/`notifystop` fire on channel start/stop; health writes
+  through to C1.1's `clients` columns.
+- **Implements**: §14, §11, §13, §6.
+- **Depends on**: T5.1, T5.3, T3.2, T6.1 (webhook emission — if Phase 6 has not
+  landed, the test asserts the queue publish and T6.1 completes the delivery).
+
+### T5.7 [BUILD] Capability declaration and cache-only reads
+- **Tests first**: a transport spy asserts **zero** upstream requests for
+  `listConversations`/`listContacts`/`fetchHistory` (§6's `roster:false`); a
+  history request predating the first observed message returns the C1.4
+  structurally-absent error, not an empty success; **the WeChat adapter passes
+  T3.1's conformance suite unmodified.**
+- **Implementation**: `capabilities = {roster:false, history:false, typing:true}`
+  plus cache-backed reads.
+- **Depends on**: T5.3, T5.6, T3.1.
+
+### T5.8 [OPS] Live smoke run (L3)
+- **Deliverable**: a manual run on a throwaway account — inbound text → reply →
+  inbound image → outbound image + caption — plus a diff of observed traffic
+  against the S0.2 corpus, filed as fixture-drift findings.
+- **Loop-exempt**: written result is the review. Does not substitute for T5.1–T5.7
+  coverage; its job is drift detection.
+- **Depends on**: T5.7.
+
+---
+
+## Phase 6 — Delivery guarantees, webhooks, and rate limits
+
+### T6.1 [BUILD] Webhook subscriptions
+- **Implements contract**: **C1.5** (payloads + signature scheme).
+- **Tests first**: a reference verifier validates the HMAC over body+timestamp;
+  replayed timestamps are rejected; a failing endpoint backs off, reaches the
+  DLQ, and auto-disables **without** affecting message persistence.
+- **Implements**: §10, §11.
+- **Depends on**: T3.4, T2.4, C1.5.
+
+### T6.2 [BUILD] Interest signal wiring
+- **Tests first** (L0 policy, L1 wiring): attaching a webhook subscription moves
+  a client from idle to hot cadence within one interval; removing it returns the
+  client to idle; both transitions are visible in the health endpoint and logged.
+- **Implements**: §4.2.
+- **Depends on**: **T6.1 and T3.3** (needs both the subscription source and the
+  cadence ladder — an ordering an executor would plausibly get wrong).
+
+### T6.3 [BUILD] Per-client send rate limiting — **OQ4**
+- **Tests first**: L0 for the limiter policy (window, burst, per-client
+  override); L1 that a burst beyond the ceiling yields `429` with `Retry-After`
+  and the excess is **not** silently dropped from the queue.
+- **Implementation**: DO-storage counters (atomic, read-your-writes per §10).
+- **Implements**: §12, §10, §15 Q4.
+- **Flag**: the Workers `ratelimit` binding (GA) is deliberately **not** used
+  here — approximate and not shared across locations, whereas §10 requires atomic
+  per-client counting. It remains right for coarse per-IP/per-token edge
+  protection in T8.4.
+- **Depends on**: T3.2, T4.4.
+
+### T6.4 [BUILD] Reauth notification path — **OQ-B**
+- **Tests first**: exactly one `client.needs_reauth` webhook per transition into
+  that state, across a sequence of many consecutive poll failures.
+- **Depends on**: T6.1, T5.6.
+
+---
+
+## Phase 7 — Auth: human sessions and the OAuth 2.1 authorization server
+
+Parallel with Phases 5–6 **only under S0.5 Branch A**; under Branch B this phase
+needs a dedicated owner and grows by ~2 weeks (S0.5).
+
+### T7.1 [BUILD] Human session layer — **OQ2**
+- **Implements contract**: **C1.4** (`SessionProvider`).
+- **Tests first**: login/logout/rotation; CSRF rejection; cookie flags; **and a
+  second `SessionProvider` implementation (an OIDC stub) written in tests to
+  prove the seam holds with no change outside the module**.
+- **Implementation**: email+password (scrypt via `node:crypto` — `argon2` is
+  *not* available in `workerd`), sessions in KV.
+- **Implements**: §7.1.
+- **Depends on**: C1.4, T2.4, T4.1 (routes live in the auth registry).
+
+### T7.2 [BUILD] Admin bootstrap
+- **Tests first**: the bootstrap secret is rejected as a live credential after
+  first run; the created admin can rotate its own credential and can be disabled
+  — none of it requiring a redeploy.
+- **Implements**: §7 admin credential.
+- **Depends on**: T7.1.
+
+### T7.3 [BUILD] OAuth 2.1 authorization server *(splits into T7.3a/T7.3b under S0.5 Branch B)*
+- **Tests first**: a conformance suite — PKCE required, no implicit grant, exact
+  redirect-URI matching, one-time codes, revocation effective within the KV cache
+  TTL, tokens introspectable by the API Worker.
+- **Implements**: §7.2, §10.
+- **Depends on**: S0.5 (branch), C1.4, T7.1.
+
+### T7.4 [BUILD] Scope + enumerated-grant enforcement
+- **Implements contract**: **C1.4** (the route→scope table is the generator input).
+- **Tests first**: a generated matrix over (scope × endpoint × in-grant /
+  out-of-grant client) covering every C1.2 route, asserting explicitly: a
+  `messages:read` token **cannot** send; a grant does **not** extend to a client
+  added after issuance (403 + re-consent path); `admin:metadata` cannot read any
+  message body anywhere. A C1.2 route added without a scope entry fails the
+  generator — the drift guard.
+- **Implements**: §7, §12.
+- **Depends on**: **T4.1** (the router is the matrix's route source) **and T7.3**.
+
+### T7.5 [BUILD] Consent screen at client-ID granularity
+- **Tests first**: the rendered page never offers an "all my clients, including
+  future ones" option; re-consent for one added client does not re-grant others.
+- **Implements**: §7.
+- **Depends on**: T7.3, T7.4.
+
+### T7.6 [BUILD] Audit logging
+- **Implements contract**: C1.4 (record shape).
+- **Tests first**: a test enumerating every C1.2 route returning message bodies,
+  asserting each writes exactly one `audit_log` row (actor, token id, client id,
+  conversation id, count, timestamp) — **so a new content route added without an
+  audit write fails CI** rather than depending on reviewer diligence. Covers both
+  `admin:content` access and third-party reads (§12 requires both).
+- **Depends on**: T7.4, T2.4.
+
+---
+
+## Phase 8 — API Worker completion
+
+### T8.1 [BUILD] Swap dev auth for real auth
+- **Tests first** (v1 had none, on the one task whose job is proving nothing else
+  changed): a test asserting the Phase 4 suite's **only** modification is the
+  token-acquisition helper — enforced by a diff check scoped to that single
+  fixture file, so "passes unchanged except for token acquisition" is a bounded,
+  machine-checked claim rather than an open exception clause; plus a grep test
+  that the dev shim no longer exists anywhere in the tree.
+- **Implementation**: replace the shim with C1.4 token verification.
+- **Depends on**: T7.3, T7.4, T4.2, T4.3.
+
+### T8.2 [BUILD] Admin endpoints
+- **Tests first**: metadata routes succeed with `admin:metadata` alone; content
+  routes reject it; both content routes write audit rows.
+- **Implements**: §8, §7.
+- **Depends on**: T8.1, T7.6.
+
+### T8.3 [BUILD] Public API documentation generation
+- **Tests first**: the drift test (router ⟷ C1.2 ⟷ published docs) fails on any
+  mismatch; a docs test asserts the §2 origination constraint and the WeChat
+  history constraint appear in the **overview**, not only an error appendix.
+- **Implements**: §2, §6, §8.
+- **Depends on**: T8.2, C1.2.
+
+### T8.4 [BUILD] Edge protections
+- **Tests first**: per-token/per-IP limits produce correct 429 semantics and do
+  not interfere with T6.3's per-client ceiling; oversized requests and timeouts
+  are rejected with taxonomy errors.
+- **Depends on**: T8.1, T6.3.
+
+---
+
+## Phase 9 — MCP Worker (stateless proxy)
+
+### T9.1 [BUILD] Stateless MCP server
+- **Implements contract**: **C1.6**.
+- **Tests first**: an L1 test that the handler serves `initialize`/`tools/list`
+  matching C1.6 schemas exactly.
+- **Implementation**: `createMcpHandler` from `agents/mcp/server` with an SDK-v2
+  factory (`@modelcontextprotocol/server`) — **not** `McpAgent`, which is
+  deprecated and feature-frozen, matching §4's note.
+- **Depends on**: C1.6, T7.3 (tokens), T8.1.
+
+### T9.2 [BUILD] Tool wrappers + REST parity
+- **Tests first**: (a) an architecture test that `apps/mcp` imports no domain
+  logic, touches no binding except the API Worker service binding, and never
+  inspects scopes; (b) **a parity test driving each tool and its corresponding
+  C1.2 endpoint with equivalent inputs, asserting identical results and identical
+  errors** — the automated guard against §4's drift concern.
+- **Implements**: §9, §4; `CLAUDE.md` §6.
+- **Depends on**: T9.1, T8.3.
+
+---
+
+## Phase 10 — Web UI
+
+### T10.1 [BUILD] Shell and auth
+- **Tests first**: component/route tests for login, client list, status, and
+  health rendering, driven by C1.2-generated fixtures (no live backend).
+- **Implementation**: SPA on Workers static assets (per S0.6's DEVIATION) or
+  Pages if that deviation is rejected.
+- **Depends on**: **T7.1** (login must exist), T4.2, C1.2.
+
+### T10.2 [BUILD] Pairing UI over SSE
+- **Implements contract**: **C1.5b** (FINAL by now — G1 has resolved).
+- **Tests first**: every C1.5b event renders a distinct, correct UI state (driven
+  from `MockAdapter`); a dropped connection reconnects and **resumes from current
+  state** without restarting pairing; the stream closes on terminal states rather
+  than leaking an open DO connection; the browser never polls
+  `GET /v1/clients/{id}` during pairing (§11 rules that out). The UI
+  state-machine test written at C1.5b is the starting point — this task begins
+  from an existing failing test.
+- **Implementation**: `GET /v1/clients/{id}/pairing/events` served by the client
+  DO; QR display; "refreshing QR" on `expired`; verify-code prompt posting to
+  `POST /v1/clients/{id}/verify-code`.
+- **Cost note**: S0.3 measured the billed duration of holding this response open
+  (up to 5 min/attempt disqualifies hibernation, §4.2) — if that measurement was
+  material, the stream carries the mitigation S0.3 recommended.
+- **Depends on**: T10.1, T5.2, T3.2, C1.5b FINAL.
+
+### T10.3 [BUILD] Client management, risk disclosure, minimal inbox
+- **Tests first**: **pairing cannot complete without the §12 risk-2 disclosure
+  having been displayed and acknowledged**, and the acknowledgement is persisted
+  to C1.1's `user_disclosure_acks` (timestamp + `text_version`) — asserted
+  end-to-end, because §12 calls for explicit disclosure, not an internal rate
+  limit alone.
+- **Implementation**: add/remove/re-pair; a minimal read-only inbox for debugging
+  (§11); the disclosure that the bot is bound to the user's real WeChat identity
+  and that automated behaviour risks that personal account.
+- **Flag**: **OQ6** — if `allowFrom` management is ruled in scope it is a screen
+  here; if not, the UI states "owner only" explicitly rather than omitting it.
+- **Depends on**: T10.2, T2.4 (the acks table).
+
+### T10.4 [BUILD] Admin UI
+- **Tests first**: metadata views function with a token holding only
+  `admin:metadata`; reading any message body requires a distinct action, verified
+  by asserting the new `audit_log` row afterwards.
+- **Implements**: §11, §7.
+- **Depends on**: T10.1, T8.2, T7.6.
+
+---
+
+## Phase 11 — Observability and cost control
+
+### T11.1 [BUILD] Per-client health surfacing
+- **Tests first**: `GET /v1/clients/{id}` returns the §13 triple; **an admin
+  query answers "which clients are stuck, and since when?" in one call**,
+  asserted against seeded stuck/healthy clients — served by C1.1's denormalised
+  columns, not by fanning out across DOs.
+- **Depends on**: T3.2, T4.2, T8.2.
+
+### T11.2 [BUILD] Structured logging + Workers Observability
+- **Tests first**: logs are queryable by `client_id`, `platform`, and event type;
+  **T2.5's fuzz corpus is re-run against real production-shaped log output** and
+  finds zero secrets.
+- **Depends on**: T2.5, T5.7.
+
+### T11.3 [BUILD] Alerting
+- **Tests first**: synthetic conditions fire each alert — (a) consecutive-failure
+  threshold per client, (b) DLQ depth > 0, (c) **DO duration trending toward the
+  §4.2 budget** (a cost alert, explicitly required by §13, not just a hard-error
+  alert) — each linking a runbook entry.
+- **Depends on**: T11.1, T11.2, T6.1.
+
+### T11.4 [OPS] Cost dashboard and validation
+- **Deliverable**: measured GB-s per active client reported weekly against S0.3's
+  projection, with the pre-committed decision rule (S0.3's 2x / 10x / 0.1x
+  branches) triggering a cadence-ladder or architecture revisit before onboarding
+  more clients. **Not a `[BUILD]` task** — it is a measurement with a decision
+  rule, and v1 mislabelled it; loop-exempt, the written report is the review.
+- **Implements**: §4.2.
+- **Depends on**: T11.3, T3.3.
+
+---
+
+## Phase 12 — Security hardening and launch readiness
+
+All `[OPS]` — drills, reviews, and measurements whose deliverable is a written
+result. Loop-exempt per the preamble; each still produces a document that a human
+reads before launch.
+
+### T12.1 [OPS] Key rotation drill
+- **Deliverable**: rotating the master key re-wraps every client blob to a new
+  `key_id` in staging with zero downtime and zero schema change (T2.6's rotation
+  test run against staging data), documented as a runbook.
+- **Implements**: §10, §12. **Depends on**: T2.6, staging deploy.
+
+### T12.2 [OPS] Threat-model review against §12
+- **Deliverable**: a written review tying each §12 claim to a specific passing
+  test — API Worker cannot unwrap credentials (T2.1/T2.6), no API surface returns
+  credential material (T4.2), audit coverage complete (T7.6), redaction verified
+  against real logs (T11.2).
+- **Depends on**: T11.2, T7.6.
+
+### T12.3 [OPS] Third-party dependency review
+- **Deliverable**: every runtime dependency locked, hashed, and human-reviewed
+  per `CLAUDE.md` §7; a lockfile test asserting `openclaw-weixin` is **absent** —
+  it is a reference read at a pinned commit, never an installed dependency (§3).
+- **Depends on**: T5.7.
+
+### T12.4 [OPS] Load, soak, and failure injection
+- **Deliverable**: **25 clients** (half the 50-client fleet §4.2 prices out, so
+  the run is meaningful without pre-committing the full budget) polling for 24h
+  with no cursor loss, no duplicate deliveries, no unbounded DLQ growth —
+  eviction verified via S0.3's incarnation counter, not assumed; injected
+  mid-flight eviction, D1 errors, and R2 errors each degrade cleanly with a
+  surfaced status.
+- **Depends on**: T11.3, T5.7, T6.3.
+
+### T12.5 [OPS] Launch documentation
+- **Deliverable**: docs covering the §2 constraints, the §12 risk-2 ban exposure
+  and incident process, retention posture (including that archival is deferred),
+  and the OQ5 outcome with its implications for service continuity.
+- **Depends on**: T12.2, T12.4, T8.3.
+
+---
+
+## Phase 13 — Phase-2 platform readiness (post-v1)
+
+Telegram Bot API first (lowest risk; `roster: true`, `history: true`), then
+WhatsApp Cloud API. Each is a new `packages/adapters/*` that must pass T3.1's
+conformance suite **unmodified** — the automated audit of whether C1.3 held.
+Webhook-driven inbound replaces alarm-driven polling, the first real test of the
+§6 boundary. Revisit **OQ-D** here. If the first phase-2 adapter needs interface
+changes, that is information about §6, not just about the new adapter.
+
+---
+
+## 5. Sequencing summary
+
+```
+Week 1   S0.1 ▸ outreach starts ─────────── timebox: 10 business days ──────┐
+         S0.3 ▸ eviction/cost harness   S0.4 ▸ crypto   S0.5 ▸ oauth fit    │
+                        │                      │              │            │
+Week 2   S0.6 decisions │                      │              │            │
+         ══ PHASE 1 CONTRACTS ══ C1.1 C1.2 C1.3* C1.4 C1.5 C1.5b† C1.6      │
+            (hard barrier; *transport annex + †SSE union may be PROVISIONAL,│
+             plan §4; C1.3 certified by its own contract-local stub)        │
+                        │                                                   │
+Week 3-4 Phase 2 ── Phase 3 minus T3.3 (T3.1, T3.2, T3.4) ── Phase 4 slice  │
+         ║ Phase 7 (auth) parallel from wk 3 under S0.5 Branch A only       │
+         (T3.3 deliberately NOT here — see the G1 branch below)             │
+                                                                            │
+   ┌─────────────────── G1 DECISION POINT — end of Week 4 ◀─────────────────┘
+   │   open ──▶ S0.2 fixture recording (≥5 working days lead) ──▶ T5.1
+   │            C1.3 annex + C1.5b go FINAL
+   │            T3.3 (alarm/cadence ladder) starts — Week 5
+   └── shut ──▶ Telegram-first branch (plan §2 table): discard C1.5b, T3.1's
+                pairing machine, T3.3 (never built), Phase 5, T10.2; pull
+                Phase 13 forward
+
+Week 5    T3.3 ── S0.2 (fixtures, ≥5 working days)
+Week 5-8  Phase 5 (T5.1…T5.8) ── Phase 6         ║ Phase 7 continues
+Week 9-10 Phase 8 ── Phase 9 (MCP) ── Phase 10 (UI)
+Week 11+  Phase 11 ── Phase 12
+```
+
+Phase 5 is baselined at Weeks 5–8 (widened from 5–7 in v2.1): S0.2's ≥5-working-
+day lead consumes roughly a third of a three-week window before T5.1 can start,
+and Phase 5 carries eight tasks.
+
+Barriers, in order of how expensive they are to violate:
+1. **Phase 1 FINAL** before any Phase 2+ implementation — with the two
+   PROVISIONAL exceptions and their build-against semantics in plan §4.
+2. **G1** before any Phase 5 task, and before S0.2 touches the live service.
+3. **S0.2 complete ≥5 working days before T5.1** — no fixtures, no TDD for the
+   adapter.
+4. **S0.3's harness written and failing** before T3.3's implementation, and
+   **T3.3 itself after the G1 decision point** — the least transferable work in
+   the plan waits until we know whether it transfers (plan §2).
+5. **A `CLAUDE.md` §5 drift check at the end of every phase**, plus the mandatory
+   one before G1 opens (§14's accuracy is what Phase 5 rests on) and before any
+   staging/prod promotion.
+
+Parallel tracks that do not contend: **auth (Phase 7)** vs **adapter (Phase 5)**
+— they meet at T8.1, and only under S0.5 Branch A. **UI (Phase 10)** can start
+against `MockAdapter` and C1.2 as soon as **T3.1, T3.2, and T7.1** land — not
+"all of Phase 3", since T3.3 is now deferred past G1 and nothing in the UI
+depends on it — provided T10.2 waits for C1.5b FINAL.
+
+## What is deliberately deferred
+
+Message search; multi-client fan-out sends; streaming bot replies
+(`message_state: GENERATING` is parsed in T5.3 but not surfaced); SILK
+transcoding (**OQ-A**); gateway-sent email (**OQ-B**); `allowFrom` management
+(**OQ6**); **message retention and archival** — C1.1 records the D1 size
+threshold as a comment but no archival job exists, and §6 makes WeChat history
+both unbounded and irreplaceable, so this needs a plan before the threshold is
+reached (added to this list in v2 so its absence is on record, not discovered);
+and every phase-2 platform. Each is listed so its absence is a decision on
+record rather than an oversight.

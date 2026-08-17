@@ -1,0 +1,20 @@
+{
+  "seq": 91,
+  "name": "get_qrcode_status-unscanned",
+  "recorded_at": "2026-08-17T13:57:09.716Z",
+  "request": {
+    "method": "GET",
+    "url": "https://ilinkai.weixin.qq.com/ilink/bot/get_qrcode_status?qrcode=%3CREDACTED%3Alen32%3E",
+    "headers": {
+      "iLink-App-Id": "bot",
+      "iLink-App-ClientVersion": "65536"
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "ret": 0,
+      "status": "expired"
+    }
+  }
+}

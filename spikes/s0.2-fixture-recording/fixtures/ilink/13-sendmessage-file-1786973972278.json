@@ -1,0 +1,52 @@
+{
+  "seq": 13,
+  "name": "sendmessage-file-1786973972278",
+  "recorded_at": "2026-08-17T13:39:32.629Z",
+  "request": {
+    "method": "POST",
+    "url": "https://ilinkai.weixin.qq.com/ilink/bot/sendmessage",
+    "headers": {
+      "Content-Type": "application/json",
+      "AuthorizationType": "ilink_bot_token",
+      "Authorization": "<REDACTED>",
+      "X-WECHAT-UIN": "NjU4ODEwODY4",
+      "iLink-App-Id": "bot",
+      "iLink-App-ClientVersion": "65536"
+    },
+    "body": {
+      "msg": {
+        "to_user_id": "<REDACTED:len38>",
+        "context_token": "<REDACTED:len136>",
+        "item_list": [
+          {
+            "type": 4,
+            "file_item": {
+              "media": {
+                "encrypt_query_param": "<REDACTED:len352>",
+                "aes_key": "<REDACTED:len24>"
+              },
+              "file_name": "s02-spike-test.txt",
+              "md5": "9be9c853568209ac941fe81c20fb5f7b",
+              "len": "48"
+            }
+          }
+        ]
+      },
+      "base_info": {
+        "channel_version": "0.0.1-spike",
+        "bot_agent": "chat-gateway-spike/0.0.1"
+      }
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "connection": "keep-alive",
+      "content-length": "34",
+      "content-type": "application/octet-stream"
+    },
+    "body": {
+      "message_id": 7495112084118591000
+    }
+  }
+}

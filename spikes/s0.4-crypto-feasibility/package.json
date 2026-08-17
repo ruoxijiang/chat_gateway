@@ -1,0 +1,17 @@
+{
+  "name": "s0.4-crypto-feasibility-spike",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Throwaway spike (task S0.4): confirms node:crypto AES-128-ECB + MD5 work inside workerd, produces golden vectors for T5.5. Not part of the production build.",
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "gen:vectors": "node scripts/gen-golden-vectors.mjs fixtures/golden-vectors.json",
+    "bench": "vitest run test/memory-cpu.bench.test.ts"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-pool-workers": "^0.21.3",
+    "vitest": "^4.1.10",
+    "wrangler": "^4.123.0"
+  }
+}

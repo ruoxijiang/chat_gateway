@@ -1,0 +1,25 @@
+{
+  "seq": 1,
+  "name": "get_qrcode_status-1786973539755",
+  "recorded_at": "2026-08-17T13:32:49.930Z",
+  "request": {
+    "method": "GET",
+    "url": "https://ilinkai.weixin.qq.com/ilink/bot/get_qrcode_status?qrcode=%3CREDACTED%3Alen32%3E",
+    "headers": {
+      "iLink-App-Id": "bot",
+      "iLink-App-ClientVersion": "65536"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "connection": "keep-alive",
+      "content-length": "25",
+      "content-type": "application/octet-stream"
+    },
+    "body": {
+      "ret": 0,
+      "status": "wait"
+    }
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "seq": 11,
+  "name": "notifystart-1786974641829",
+  "recorded_at": "2026-08-17T13:50:42.315Z",
+  "request": {
+    "method": "POST",
+    "url": "https://ilinkai.weixin.qq.com/ilink/bot/msg/notifystart",
+    "headers": {
+      "Content-Type": "application/json",
+      "AuthorizationType": "ilink_bot_token",
+      "Authorization": "<REDACTED>",
+      "X-WECHAT-UIN": "MzU5MzEzOTAyMA==",
+      "iLink-App-Id": "bot",
+      "iLink-App-ClientVersion": "65536"
+    },
+    "body": {
+      "base_info": {
+        "channel_version": "0.0.1-spike",
+        "bot_agent": "chat-gateway-spike/0.0.1"
+      }
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "connection": "keep-alive",
+      "content-length": "9",
+      "content-type": "application/octet-stream"
+    },
+    "body": {
+      "ret": 0
+    }
+  }
+}
