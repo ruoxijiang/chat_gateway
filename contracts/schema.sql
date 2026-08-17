@@ -1,0 +1,331 @@
+-- Chat Gateway — D1 schema (C1.1)
+-- Status: DRAFT, pending FINAL review per plan §4 / docs/contracts/README.md.
+-- Implements: design-spec.md §5, §7, §10, §12, §13.
+--
+-- Conventions:
+--   - All IDs are TEXT (UUIDv4, generated application-side), except
+--     audit_log.id (INTEGER PRIMARY KEY AUTOINCREMENT — cheap total
+--     ordering for an append-only log; no other reason to prefer it).
+--   - All timestamps are INTEGER, Unix epoch milliseconds (UTC).
+--   - JSON-shaped columns are stored as TEXT (D1/SQLite has no native JSON
+--     type); validate shape at the application layer, not in DDL.
+--   - No DELETE statement anywhere in this file's intended usage touches
+--     messages, contacts_cache, or audit_log (design-spec §2's non-goals /
+--     append-only requirement) — enforced by CI per plan §3.5, not by SQL
+--     itself (SQLite has no per-table DELETE-revoke primitive worth the
+--     complexity at this scale; the CI check is the real enforcement).
+--
+-- D1 size note (verified against developers.cloudflare.com/d1/platform/limits/,
+-- 2026-08-17): a single D1 database is capped at 10 GB (Workers Paid) / 500 MB
+-- (Free); total account storage is capped at 1 TB (Paid) / 5 GB (Free).
+-- Retention/archival policy is deferred (see plan's deferred-items list) —
+-- this schema does not yet implement one. Revisit before `messages` or
+-- `audit_log` approach a meaningful fraction of the 10 GB per-database cap;
+-- WeChat's phase-1 persistence is unbounded (design-spec §6), so this is a
+-- real future constraint, not a hypothetical one.
+
+PRAGMA foreign_keys = ON;
+
+-- ============================================================================
+-- users
+-- ============================================================================
+
+CREATE TABLE users (
+  id            TEXT PRIMARY KEY,
+  email         TEXT NOT NULL UNIQUE,
+  is_admin      INTEGER NOT NULL DEFAULT 0 CHECK (is_admin IN (0, 1)),
+  -- Set true exactly once, by the bootstrap flow that consumes the
+  -- Wrangler-secret admin credential (design-spec §7 "Admin credential").
+  -- After bootstrap, admin auth goes through the normal session/OAuth path
+  -- against this row like any other user — this column is what "admin" means
+  -- from that point on, not the secret itself.
+  created_at    INTEGER NOT NULL,
+  updated_at    INTEGER NOT NULL
+);
+
+-- ============================================================================
+-- clients — one connected platform account (design-spec §5 `Client`)
+-- ============================================================================
+
+CREATE TABLE clients (
+  id                        TEXT PRIMARY KEY,
+  user_id                   TEXT NOT NULL REFERENCES users(id),
+  platform                  TEXT NOT NULL, -- 'wechat' | 'whatsapp' | 'telegram' (phase 2+)
+  status                    TEXT NOT NULL CHECK (
+                               status IN ('pairing', 'connected', 'disconnected', 'needs_reauth')
+                             ),
+
+  -- Encrypted credential blob + rotation support (design-spec §12: "add a
+  -- key_id column so keys can be rotated without a data migration").
+  credential_blob           BLOB,
+  key_id                    TEXT,
+
+  -- WeChat-specific session state (design-spec §5, §14). Nullable / unused
+  -- for non-WeChat platforms — a phase-2 adapter may need its own nullable
+  -- columns here, or a `platform_state` JSON column if the per-platform
+  -- field count grows; not pre-emptively generalised now (YAGNI until a
+  -- second platform is actually built, per plan §2's phase-2 write-off
+  -- table already anticipating most WeChat-shaped columns get dropped for
+  -- other platforms anyway).
+  ilink_bot_id              TEXT,
+  ilink_user_id             TEXT,
+  base_url                  TEXT,
+  get_updates_buf           TEXT,
+
+  -- OQ6: N-capable allow-list (owner-only enforced at the application layer
+  -- in phase 1 — no API mutates this column yet; see design-spec §15 Q6).
+  allow_from                TEXT NOT NULL DEFAULT '[]', -- JSON array of platform user IDs
+
+  -- §13 per-client health — denormalised onto this row (not DO-only)
+  -- specifically so T11.1's "which clients are stuck, and since when?"
+  -- is answerable in one query across all clients, not by fanning out
+  -- across N per-client Durable Objects. The owning client DO is the sole
+  -- writer, updating on every status transition and on a throttled
+  -- interval — never on every poll cycle (that would defeat the point of
+  -- alarm-driven, demand-scaled polling, design-spec §4.1/§4.2).
+  last_successful_poll_at   INTEGER,
+  consecutive_failures      INTEGER NOT NULL DEFAULT 0,
+  last_error_code           TEXT,
+  health_updated_at         INTEGER,
+
+  created_at                INTEGER NOT NULL,
+  updated_at                INTEGER NOT NULL
+);
+
+CREATE INDEX idx_clients_user_id ON clients(user_id);
+CREATE INDEX idx_clients_status ON clients(status);
+
+-- ============================================================================
+-- conversations — 1-1 or group thread, scoped to a client (design-spec §5)
+-- ============================================================================
+
+CREATE TABLE conversations (
+  id             TEXT PRIMARY KEY,
+  client_id      TEXT NOT NULL REFERENCES clients(id),
+  type           TEXT NOT NULL CHECK (type IN ('direct', 'group')),
+  external_id    TEXT NOT NULL, -- WeChat: to_user_id (direct) or group_id (group)
+  context_token  TEXT,          -- WeChat: must carry forward from the last inbound message (§14)
+  display_name   TEXT,
+  participants   TEXT NOT NULL DEFAULT '[]', -- JSON array of contacts_cache.external_id
+
+  created_at     INTEGER NOT NULL,
+  updated_at     INTEGER NOT NULL,
+
+  -- Idempotent upsert-on-discovery: a conversation is first observed via an
+  -- inbound message (design-spec §5), never created by the gateway — this
+  -- constraint is what makes "have we seen this external_id before" a
+  -- single upsert rather than an application-level race.
+  UNIQUE (client_id, external_id)
+);
+
+CREATE INDEX idx_conversations_client_id ON conversations(client_id);
+
+-- ============================================================================
+-- contacts_cache — read-only participant cache, scoped to a client (§5)
+-- ============================================================================
+
+CREATE TABLE contacts_cache (
+  id            TEXT PRIMARY KEY,
+  client_id     TEXT NOT NULL REFERENCES clients(id),
+  external_id   TEXT NOT NULL, -- WeChat: the platform user ID
+  display_name  TEXT,
+
+  created_at    INTEGER NOT NULL,
+  updated_at    INTEGER NOT NULL,
+
+  UNIQUE (client_id, external_id)
+);
+
+CREATE INDEX idx_contacts_cache_client_id ON contacts_cache(client_id);
+
+-- ============================================================================
+-- attachments — R2 object metadata (design-spec §5, §10)
+-- ============================================================================
+
+CREATE TABLE attachments (
+  id             TEXT PRIMARY KEY,
+  client_id      TEXT NOT NULL REFERENCES clients(id),
+  r2_key         TEXT NOT NULL, -- '{clientId}/{attachmentId}' per §10
+  content_type   TEXT NOT NULL,
+  size_bytes     INTEGER NOT NULL,
+  -- Platform CDN reference, if applicable (WeChat: the encrypted download
+  -- param + AES key — encrypted at rest, never returned through the API in
+  -- plaintext; see §12). Stored as an encrypted JSON blob, same key_id
+  -- rotation scheme as clients.credential_blob.
+  platform_ref_blob  BLOB,
+  key_id             TEXT,
+
+  created_at     INTEGER NOT NULL
+);
+
+CREATE INDEX idx_attachments_client_id ON attachments(client_id);
+
+-- ============================================================================
+-- messages — design-spec §5 `Message`. No DELETE path (§2 non-goal).
+-- ============================================================================
+
+CREATE TABLE messages (
+  id               TEXT PRIMARY KEY,
+  conversation_id  TEXT NOT NULL REFERENCES conversations(id),
+  -- Denormalised from conversations.client_id: required by both unique
+  -- constraints below, and referenced directly by several Phase 3+ tasks'
+  -- Tests-first sections (T3.4, T4.3/T4.4) without a join. New in v2 —
+  -- v1 omitted this column while still requiring a constraint that named it,
+  -- which is exactly the class of gap this contract's own review checklist
+  -- (plan C1.1 "Done when" (i)) exists to catch.
+  client_id        TEXT NOT NULL REFERENCES clients(id),
+
+  direction        TEXT NOT NULL CHECK (direction IN ('inbound', 'outbound')),
+  content_type     TEXT NOT NULL, -- 'text' | 'image' | 'file' | 'video' | 'voice'
+  body             TEXT,
+  attachment_id    TEXT REFERENCES attachments(id),
+
+  -- Inbound: the platform's own message ID (WeChat: message_id / msg_id).
+  -- Outbound: NULL until the platform assigns one (if it ever does); the
+  -- durable outbound identity is idempotency_key, not external_id.
+  external_id      TEXT,
+
+  -- Outbound only. Required on every send path (design-spec §6/§12) so
+  -- Queue retries (§10) don't duplicate a send. WeChat's wire equivalent is
+  -- the `client_id` field on WeixinMessage (§14 — confusingly the same word
+  -- as this table's own client_id column, which is the gateway Client, not
+  -- the WeChat wire field; do not conflate the two when implementing the
+  -- adapter's translation layer).
+  idempotency_key  TEXT,
+
+  sent_at          INTEGER NOT NULL,
+  status           TEXT NOT NULL CHECK (status IN ('queued', 'sent', 'delivered', 'failed')),
+
+  created_at       INTEGER NOT NULL,
+
+  -- Outbound dedup (design-spec §5/§12): a retried send with the same
+  -- idempotency_key must not duplicate a message for the same client.
+  -- Partial index (WHERE clause) because idempotency_key is NULL for all
+  -- inbound rows, and NULLs are not equal to each other in a UNIQUE
+  -- constraint anyway — the WHERE clause documents the intent explicitly
+  -- rather than relying on that SQLite behaviour implicitly.
+  UNIQUE (client_id, idempotency_key)
+
+  -- Inbound dedup constraint is declared below as a separate CREATE UNIQUE
+  -- INDEX (SQLite does not support a second table-level UNIQUE(...) WHERE
+  -- clause cleanly inside CREATE TABLE — partial uniqueness always goes
+  -- through CREATE UNIQUE INDEX).
+);
+
+CREATE UNIQUE INDEX idx_messages_client_idempotency
+  ON messages(client_id, idempotency_key)
+  WHERE idempotency_key IS NOT NULL;
+
+-- Inbound dedup (new in v2): T3.4's "exactly once" test requires this.
+-- idempotency_key cannot provide it (inbound messages don't have one) —
+-- external_id (the platform's own message ID) is the inbound equivalent.
+CREATE UNIQUE INDEX idx_messages_client_external
+  ON messages(client_id, external_id)
+  WHERE external_id IS NOT NULL;
+
+CREATE INDEX idx_messages_conversation_sent_at ON messages(conversation_id, sent_at);
+
+-- ============================================================================
+-- OAuth 2.1 authorization server (design-spec §7)
+-- ============================================================================
+
+CREATE TABLE oauth_clients (
+  id             TEXT PRIMARY KEY,
+  name           TEXT NOT NULL,
+  redirect_uris  TEXT NOT NULL, -- JSON array
+  created_at     INTEGER NOT NULL
+);
+
+CREATE TABLE oauth_grants (
+  id              TEXT PRIMARY KEY,
+  oauth_client_id TEXT NOT NULL REFERENCES oauth_clients(id),
+  user_id         TEXT NOT NULL REFERENCES users(id),
+  -- One of: clients:read, messages:read, messages:send, media:write,
+  -- admin:metadata, admin:content (design-spec §7 — deliberately no
+  -- combined read+send scope). A grant may carry more than one scope
+  -- string; stored as a JSON array rather than one row per scope, since
+  -- scopes on a single grant are never queried/joined independently of
+  -- each other.
+  scopes          TEXT NOT NULL, -- JSON array
+  created_at      INTEGER NOT NULL,
+  revoked_at      INTEGER
+);
+
+CREATE INDEX idx_oauth_grants_user_id ON oauth_grants(user_id);
+
+-- The §7 enumerated-Client-ID set, as a real relation — queryable and
+-- individually revocable per client, not a JSON blob on oauth_grants. A
+-- grant does NOT implicitly extend to clients added later (§7); adding a
+-- row here is the only way a grant's reach changes.
+CREATE TABLE oauth_grant_clients (
+  grant_id   TEXT NOT NULL REFERENCES oauth_grants(id),
+  client_id  TEXT NOT NULL REFERENCES clients(id),
+  PRIMARY KEY (grant_id, client_id)
+);
+
+CREATE INDEX idx_oauth_grant_clients_client_id ON oauth_grant_clients(client_id);
+
+-- ============================================================================
+-- audit_log — append-only (design-spec §12). No DELETE path, no UPDATE path.
+-- ============================================================================
+
+CREATE TABLE audit_log (
+  id                INTEGER PRIMARY KEY AUTOINCREMENT,
+  -- Logs BOTH admin admin:content access AND third-party OAuth-client reads
+  -- of message content (design-spec §12 — a compromised OAuth client
+  -- exfiltrating one user's history is the more likely incident, not just
+  -- admin activity).
+  actor_type        TEXT NOT NULL CHECK (actor_type IN ('admin', 'oauth_client')),
+  actor_id          TEXT NOT NULL, -- users.id (admin) or oauth_clients.id
+  -- The specific grant/token instance used for this access (T7.6's "token
+  -- id") — distinct from actor_id (which oauth_client), because the forensic
+  -- question after a suspected leak is "which token", not just "which app".
+  -- Nullable: the admin bootstrap path (§7) has no grant row to reference.
+  grant_id          TEXT REFERENCES oauth_grants(id),
+  action            TEXT NOT NULL, -- e.g. 'admin:content.read', 'messages:read.content'
+  target_user_id    TEXT NOT NULL REFERENCES users(id),
+  target_client_id  TEXT REFERENCES clients(id),
+  conversation_id   TEXT REFERENCES conversations(id),
+  -- Number of messages returned by this access, when the route returns a
+  -- list (T7.6: "a test enumerating every C1.2 route returning message
+  -- bodies... asserting each writes exactly one audit_log row (actor, token
+  -- id, client id, conversation id, count, timestamp)"). NULL for
+  -- non-content actions.
+  message_count     INTEGER,
+  occurred_at       INTEGER NOT NULL
+);
+
+CREATE INDEX idx_audit_log_target_user_id ON audit_log(target_user_id);
+CREATE INDEX idx_audit_log_occurred_at ON audit_log(occurred_at);
+CREATE INDEX idx_audit_log_grant_id ON audit_log(grant_id);
+
+-- ============================================================================
+-- webhook_subscriptions (design-spec §10, §11 — e.g. client.needs_reauth)
+-- ============================================================================
+
+CREATE TABLE webhook_subscriptions (
+  id          TEXT PRIMARY KEY,
+  user_id     TEXT NOT NULL REFERENCES users(id),
+  url         TEXT NOT NULL,
+  secret      TEXT NOT NULL, -- HMAC signing key for the payload (§C1.5)
+  events      TEXT NOT NULL DEFAULT '[]', -- JSON array, e.g. ["message.received","client.needs_reauth"]
+  active      INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+  created_at  INTEGER NOT NULL
+);
+
+CREATE INDEX idx_webhook_subscriptions_user_id ON webhook_subscriptions(user_id);
+
+-- ============================================================================
+-- user_disclosure_acks — design-spec §12 risk-2 acknowledgement (new in v2)
+-- ============================================================================
+
+CREATE TABLE user_disclosure_acks (
+  user_id        TEXT NOT NULL REFERENCES users(id),
+  -- e.g. 'wechat_pairing_risk' — one row per distinct disclosure the user
+  -- has acknowledged, not one row per user (a future disclosure gets its
+  -- own disclosure_key, not a schema change).
+  disclosure_key TEXT NOT NULL,
+  text_version   TEXT NOT NULL, -- which version of the disclosure text was shown
+  acked_at       INTEGER NOT NULL,
+  PRIMARY KEY (user_id, disclosure_key)
+);
