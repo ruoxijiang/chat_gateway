@@ -9,15 +9,24 @@
  * behavior and must never be imported by production code (enforced later by
  * T2.1's architecture test, once the production tree exists).
  *
- * Scripted sequence (deliberately exercises every C1.5b event at least
- * once, in an order a real pairing attempt could plausibly produce):
- *   qr_issued → waiting → scanned → verify_code_required
- *     → [blocks until submitVerifyCode() is called] →
- *   redirecting → qr_refreshing(1) → confirmed
+ * Two scripted sequences, between them deliberately exercising every
+ * C1.5b event at least once — `confirmed` and `failed` are mutually
+ * exclusive terminal events, so no single run can reach both:
+ *
+ *   beginReferencePairing() (success path):
+ *     qr_issued → waiting → scanned → verify_code_required
+ *       → [blocks until submitVerifyCode() is called] →
+ *     redirecting → qr_refreshing(1) → confirmed
+ *
+ *   beginReferencePairingFailure() (failure path):
+ *     qr_issued → waiting → verify_code_required
+ *       → [blocks until submitVerifyCode() is called, any code rejected] →
+ *     failed({ reason: "verify_code_blocked" })
  *
  * This does NOT prove the events are individually well-formed against real
  * traffic — S0.2's fixtures do that. It proves the *interface shape* can
- * carry this sequence, including the blocking step, at all.
+ * carry both sequences, including the blocking step and a non-`confirmed`
+ * terminal event, at all.
  */
 
 import type { PairingSession, BeginPairingOptions } from "./adapter.js";
@@ -86,4 +95,62 @@ export function beginReferencePairing(
   _opts?: BeginPairingOptions,
 ): Promise<PairingSession> {
   return Promise.resolve(new ReferencePairingSession());
+}
+
+/**
+ * The failure-path counterpart to ReferencePairingSession (see file
+ * header). Drives verify_code_required's blocking wait exactly as the
+ * success path does, but every submitted code is rejected, ending in
+ * `failed({ reason: "verify_code_blocked" })` instead of `confirmed` —
+ * proving PairingEventFailed is reachable through the same interface, not
+ * just declared in the union.
+ */
+class ReferencePairingFailureSession implements PairingSession {
+  readonly id = "reference-stub-failure-session";
+
+  private verifyCodeResolver: ((code: string) => void) | undefined;
+  private aborted = false;
+
+  readonly events: AsyncIterable<PairingEvent> = this.makeEventStream();
+
+  submitVerifyCode(code: string): Promise<void> {
+    if (!this.verifyCodeResolver) {
+      return Promise.reject(
+        new Error(
+          "submitVerifyCode called with no verify-code step pending — programmer error, per PairingSession's contract",
+        ),
+      );
+    }
+    const resolve = this.verifyCodeResolver;
+    this.verifyCodeResolver = undefined;
+    resolve(code);
+    return Promise.resolve();
+  }
+
+  abort(): Promise<void> {
+    this.aborted = true;
+    return Promise.resolve();
+  }
+
+  private waitForVerifyCode(): Promise<string> {
+    return new Promise((resolve) => {
+      this.verifyCodeResolver = resolve;
+    });
+  }
+
+  private async *makeEventStream(): AsyncGenerator<PairingEvent> {
+    yield { type: "qr_issued", qrcodeUrl: "https://liteapp.weixin.qq.com/q/reference-stub-failure", expiresAt: Date.now() + 5 * 60_000 };
+    yield { type: "waiting" };
+    yield { type: "verify_code_required", attempt: 1 };
+    await this.waitForVerifyCode();
+    if (!this.aborted) {
+      yield { type: "failed", reason: "verify_code_blocked" };
+    }
+  }
+}
+
+export function beginReferencePairingFailure(
+  _opts?: BeginPairingOptions,
+): Promise<PairingSession> {
+  return Promise.resolve(new ReferencePairingFailureSession());
 }

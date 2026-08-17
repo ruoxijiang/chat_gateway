@@ -487,10 +487,10 @@ export interface components {
             };
         };
         /**
-         * @description One of §7's six scopes. There is no combined read+send scope.
+         * @description One of §7's seven scopes. There is no combined read+send scope.
          * @enum {string}
          */
-        Scope: "clients:read" | "messages:read" | "messages:send" | "media:write" | "admin:metadata" | "admin:content";
+        Scope: "clients:read" | "clients:manage" | "messages:read" | "messages:send" | "media:write" | "admin:metadata" | "admin:content";
         /**
          * @description `clients.platform`. WeChat is phase 1; WhatsApp/Telegram are phase 2 (§6).
          * @enum {string}

@@ -216,7 +216,7 @@ paths:
         affected by the §2 non-goals, which concern chats, messages, and
         contacts.
       security:
-        - oauth2: [clients:read]
+        - oauth2: [clients:manage]
       requestBody:
         required: true
         content:
@@ -295,7 +295,7 @@ paths:
         and messages are **not** deleted — §2 forbids message deletion, and
         the retention/archival policy is deferred (C1.1's D1 size note).
       security:
-        - oauth2: [clients:read]
+        - oauth2: [clients:manage]
       responses:
         '204':
           description: Client disconnected and removed.
@@ -331,7 +331,7 @@ paths:
         wrong code, or `confirmed`/`failed`), exactly as C1.3 specifies for
         `submitVerifyCode`.
       security:
-        - oauth2: [clients:read]
+        - oauth2: [clients:manage]
       requestBody:
         required: true
         content:
@@ -1240,8 +1240,9 @@ components:
           tokenUrl: /token
           refreshUrl: /token
           scopes:
-            clients:read: List clients and their status. No message content.
-            messages:read: Read message content and contacts.
+            clients:read: List clients and their status, and read a client's contacts. No message content.
+            clients:manage: Register/pair, disconnect, and submit a pairing verify-code for a client.
+            messages:read: Read message content.
             messages:send: Send messages and set typing state.
             media:write: Upload media attachments.
             admin:metadata: List users and client status/counts. No message content.
@@ -1502,9 +1503,10 @@ components:
     # ---- §5 entities (field-for-field with contracts/schema.sql) ---------
     Scope:
       type: string
-      description: One of §7's six scopes. There is no combined read+send scope.
+      description: One of §7's seven scopes. There is no combined read+send scope.
       enum:
         - clients:read
+        - clients:manage
         - messages:read
         - messages:send
         - media:write

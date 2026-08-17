@@ -20,7 +20,7 @@
 
 import { describe, it, expect } from "vitest";
 import type { PairingEvent } from "./pairing-events.js";
-import { beginReferencePairing } from "./reference-pairing-stub.js";
+import { beginReferencePairing, beginReferencePairingFailure } from "./reference-pairing-stub.js";
 
 describe("C1.3 — structural non-goal enforcement", () => {
   it("PlatformAdapter has no create/delete/mutate methods (type-level — see adapter.type-check.ts)", () => {
@@ -105,5 +105,32 @@ describe("C1.3 — pairing expressibility (drives every C1.5b event)", () => {
   it("submitVerifyCode() before verify_code_required is a programmer error, not a silent no-op", async () => {
     const session = await beginReferencePairing();
     await expect(session.submitVerifyCode("000000")).rejects.toThrow();
+  });
+
+  it("carries a failure outcome through PairingSession too — confirmed and failed are mutually exclusive terminal events, so this is a separate scripted session from the success-path test above", async () => {
+    const session = await beginReferencePairingFailure();
+    const observed: PairingEvent["type"][] = [];
+
+    const iterator = session.events[Symbol.asyncIterator]();
+
+    for (let i = 0; i < 3; i++) {
+      const { value, done } = await iterator.next();
+      expect(done).toBe(false);
+      observed.push(value!.type);
+    }
+    expect(observed).toEqual(["qr_issued", "waiting", "verify_code_required"]);
+
+    // As in the success-path test above: the generator only reaches
+    // `await waitForVerifyCode()` (and so registers verifyCodeResolver) on
+    // the *next* resume after yielding verify_code_required, not before —
+    // so the pending call must be issued first, then unblocked.
+    const pendingAfterVerify = iterator.next();
+    await session.submitVerifyCode("wrong-code");
+    const { value: failedEvent, done: failedDone } = await pendingAfterVerify;
+    expect(failedDone).toBe(false);
+    expect(failedEvent).toEqual({ type: "failed", reason: "verify_code_blocked" });
+
+    const final = await iterator.next();
+    expect(final.done).toBe(true);
   });
 });

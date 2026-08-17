@@ -223,7 +223,11 @@ export type TypingStatus = 1 | 2; // 1 = typing, 2 = cancel
 // ============================================================================
 
 export interface IlinkTransport extends PlatformTransport {
-  getBotQrcode(botType: string): Promise<GetBotQrcodeResponse>;
+  /** botType is always 3 per design-spec §14 (`bot_type=3`) — the protocol
+   *  has no other observed or documented value, so this is a literal, not
+   *  `string`, to make passing anything else a compile error rather than a
+   *  silent wire-level bug. */
+  getBotQrcode(botType: 3): Promise<GetBotQrcodeResponse>;
   getQrcodeStatus(
     qrcode: string,
     verifyCode?: string,
