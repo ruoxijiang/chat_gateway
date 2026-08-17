@@ -120,8 +120,8 @@ export const ALL_SCOPES = [
 ] as const satisfies readonly Scope[];
 
 // Direction 1: every literal in ALL_SCOPES must be a valid Scope. Already
-// enforced by the `readonly Scope[]` annotation above (a typo there is a
-// compile error), restated here as a named type so both directions are
+// enforced by the `satisfies readonly Scope[]` clause above (a typo there is
+// a compile error), restated here as a named type so both directions are
 // visible next to each other rather than one being "just the array type".
 type _ScopeArrayMembersAreValid = (typeof ALL_SCOPES)[number] extends Scope
   ? true
