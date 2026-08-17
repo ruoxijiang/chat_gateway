@@ -100,19 +100,31 @@ void props.scopes;
 // 4. ROUTE_SCOPE_TABLE rows agree with their own declared registry.
 // ---------------------------------------------------------------------------
 
-type AuthRegistryRow = Extract<RouteScopeEntry, { registry: "auth" }>;
+// `Extract` only narrows over a genuine union. `RouteScopeEntry` (the
+// general interface) is a single object type with a union-typed `registry`
+// field, NOT itself a union — so `Extract<RouteScopeEntry, {registry:...}>`
+// would silently resolve to `never` and make the checks below vacuously
+// true regardless of ROUTE_SCOPE_TABLE's actual content (round-1 C1.4
+// review, 2026-08-18 — caught by mutation-testing an auth-registry row to
+// "oauth2" and finding `tsc` stayed clean). `(typeof ROUTE_SCOPE_TABLE)[number]`
+// is the genuine 23-member union of the `as const satisfies` literal rows,
+// which `Extract` distributes over correctly.
+type TableRow = (typeof ROUTE_SCOPE_TABLE)[number];
+
+type AuthRegistryRow = Extract<TableRow, { registry: "auth" }>;
 type AuthRegistryAuthMode = AuthRegistryRow["auth"];
 // If a future edit accidentally gates an auth-registry row with "oauth2",
 // this assignment stops compiling — auth routes are unauthenticated or
 // session-cookie gated by design (openapi.yaml's own security: [] / :
-// sessionCookie blocks), never bearer-token gated.
+// sessionCookie blocks), never bearer-token gated. Mutation-verified: editing
+// ROUTE_SCOPE_TABLE's `authorize` row to `auth: "oauth2"` turns this red.
 type _AuthRegistryNeverOAuth2 = AuthRegistryAuthMode extends "unauthenticated" | "session"
   ? true
   : never;
 const _authRegistryNeverOAuth2: _AuthRegistryNeverOAuth2 = true;
 void _authRegistryNeverOAuth2;
 
-type StreamingRegistryRow = Extract<RouteScopeEntry, { registry: "streaming" }>;
+type StreamingRegistryRow = Extract<TableRow, { registry: "streaming" }>;
 type _StreamingAcceptsSession = StreamingRegistryRow["auth"] extends "oauth2-or-session"
   ? true
   : never;

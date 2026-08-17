@@ -71,7 +71,13 @@
  *     routes through the wire layer (`client_needs_reauth`,
  *     `capability_unsupported`, `no_pairing_in_progress`, and the DO/adapter
  *     faults folded into `internal_error`) are marked as such, sourced from
- *     `WIRE_TO_API_ERROR_CODE`'s own domain, not redecided here.
+ *     `WIRE_TO_API_ERROR_CODE`'s own domain, not redecided here. Two more
+ *     codes are dual-origin the same way but were missed in an earlier draft
+ *     (round-1 C1.4 review, 2026-08-18): `invalid_request` (also reachable
+ *     via `WireErrorCode` `client_wrong_state`/`malformed`) and `not_found`
+ *     (also via `client_not_found`) — both now disclosed in
+ *     `ERROR_CODE_OWNERSHIP`'s own notes, matching `capability_unsupported`'s
+ *     existing treatment rather than being the two exceptions to it.
  *   - `clients:manage` is treated as a first-class member of the closed
  *     seven-scope set throughout, per the plan's C1.4 DEVIATION note
  *     (already resolved in C1.2/C1.3's round-1 review, 2026-08-17) — no new
@@ -167,18 +173,27 @@ void _scopeArrayIsExhaustive;
 export interface GrantProps {
   /** design-spec §7's enumerated `Client` ID set this grant covers. A grant
    *  does NOT implicitly extend to clients added after issuance — re-consent
-   *  (T7.5) is the only way this array grows. */
+   *  (T7.5) is the only way this array grows. This is the field decision
+   *  0003 actually verified by execution (its spike test injects `clientIds`
+   *  and confirms it survives both a fresh token and a refresh exchange). */
   clientIds: string[];
   /** `users.id` whose clients these are. `ctx.props` is the only place a
    *  protected API-Worker route learns "which gateway user" for a given
    *  request — `workers-oauth-provider`'s resource-server model has no
-   *  separate "current user" concept beyond the grant itself. */
+   *  separate "current user" concept beyond the grant itself. Round-1 C1.4
+   *  review (2026-08-18): unlike `clientIds` above, 0003's spike never
+   *  specifically exercised carrying a second field alongside `clientIds` —
+   *  it establishes `props` as "arbitrary JSON-serializable application
+   *  data" generally, which this field is a reasonable, uncontested
+   *  extension of, not a separately-verified claim. */
   userId: string;
   /** `oauth_grants.id` — the specific grant instance, distinct from the
    *  OAuth client (`oauth_clients.id`, carried separately by the library's
    *  own token machinery). T7.6's audit rows need this (schema.sql
    *  `audit_log.grant_id`, "the forensic question after a suspected leak is
-   *  'which token', not just 'which app'"). */
+   *  'which token', not just 'which app'"). Same caveat as `userId` above:
+   *  an extension of 0003's general `props` finding, not independently
+   *  spike-verified. */
   grantId: string;
 }
 
@@ -347,7 +362,7 @@ export interface ErrorCodeOwnership {
 export const ERROR_CODE_OWNERSHIP: Readonly<Record<ApiErrorCode, ErrorCodeOwnership>> = {
   invalid_request: {
     layer: "router",
-    note: "Request body/query fails schema validation before any handler runs.",
+    note: "Request body/query fails schema validation before any handler runs — also reachable via WIRE_TO_API_ERROR_CODE's WireErrorCode 'client_wrong_state' (a call made while the client is in a state where it's not meaningful, e.g. send during pairing) and 'malformed' (envelope/args failed validation DO-side) when the DO rejects a call the router's own schema check couldn't have caught.",
   },
   invalid_cursor: {
     layer: "route-handler",
@@ -367,7 +382,7 @@ export const ERROR_CODE_OWNERSHIP: Readonly<Record<ApiErrorCode, ErrorCodeOwners
   },
   not_found: {
     layer: "route-handler",
-    note: "Resource lookup miss (unknown client/conversation/user id, or — deliberately — an unobserved-but-syntactically-valid conversation per §2/§8).",
+    note: "Resource lookup miss (unknown client/conversation/user id, or — deliberately — an unobserved-but-syntactically-valid conversation per §2/§8) — also reachable via WIRE_TO_API_ERROR_CODE's WireErrorCode 'client_not_found' when the DO itself has no rehydratable state for the id, rather than the route-handler's own D1 lookup missing.",
   },
   no_pairing_in_progress: {
     layer: "wire",
@@ -514,7 +529,12 @@ export type OperationId = keyof operations;
  * How a route is authenticated/authorized, and with what. `scopes` carries
  * AND semantics (every listed scope is required) — no current C1.2 route
  * needs more than one, but the shape supports it without a breaking change.
- * Empty for every `"unauthenticated"` / `"session"`-only row.
+ * Empty for every `"unauthenticated"` / `"session"`-only row. For the one
+ * `"oauth2-or-session"` row (`streamPairingEvents`), `scopes` applies only
+ * to the oauth2 leg — a request authenticated via the session-cookie leg
+ * instead is not scope-checked at all, matching `openapi.yaml`'s own
+ * `sessionCookie: []` alternative (no scopes attached to that security
+ * requirement).
  */
 export interface RouteScopeEntry {
   operationId: OperationId;
