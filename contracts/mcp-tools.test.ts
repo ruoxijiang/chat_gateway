@@ -164,7 +164,7 @@ function parsePublicOperationIds(source: string): string[] {
     const opIdMatch = line.match(/^\s*operationId:\s*(\S+)\s*$/);
     if (opIdMatch && currentRegistry === "public") {
       ids.push(opIdMatch[1]!);
-      currentRegistry = null; // require x-registry to immediately precede each operationId, mirroring openapi.yaml's own convention
+      currentRegistry = null; // require an x-registry seen since the last operationId (not literally the immediately preceding line — tags: [public] sits between them in every real entry), consumed once per operation so a stale value can't leak into the next one
     }
   }
   return ids;
@@ -179,10 +179,15 @@ describe("C1.6 — TOOLS ∪ MCP_SURFACE_EXCLUSIONS covers every public-registry
   });
 
   it("every public operation is either a tool's endpoint or a documented exclusion — no gaps", () => {
-    const toolEndpoints = new Set(TOOLS.map((t) => t.endpoint));
-    const exclusionIds = new Set(MCP_SURFACE_EXCLUSIONS.map((e) => e.operationId));
+    // Widened to Set<string> explicitly: opId comes from a runtime parse of
+    // openapi.yaml's source text (a plain string with no literal-type
+    // narrowing possible), so membership here must be checked against the
+    // general string type, not the literal unions TOOLS/MCP_SURFACE_EXCLUSIONS
+    // carry at the type level for their own compile-time checks elsewhere.
+    const toolEndpoints = new Set<string>(TOOLS.map((t) => t.endpoint));
+    const exclusionIds = new Set<string>(MCP_SURFACE_EXCLUSIONS.map((e) => e.operationId));
     for (const opId of publicOperationIds) {
-      const covered = toolEndpoints.has(opId as never) || exclusionIds.has(opId);
+      const covered = toolEndpoints.has(opId) || exclusionIds.has(opId);
       expect(covered, `${opId} is neither a TOOLS endpoint nor an MCP_SURFACE_EXCLUSIONS entry`).toBe(
         true,
       );

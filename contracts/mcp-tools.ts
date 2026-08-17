@@ -102,9 +102,14 @@
  *     are not body JSON. An MCP tool call is a single flat JSON object
  *     with no header/body split, so this transport information has to
  *     become a JSON field somewhere or the tool could not construct an
- *     equivalent REST call at all. These two are pinned to the *generated*
- *     parameter type at their declaration site, so they cannot drift from
- *     what C1.2 actually requires.
+ *     equivalent REST call at all. `idempotency_key` IS pinned to the
+ *     *generated* parameter type at its declaration site (round-1 C1.6
+ *     review, 2026-08-18: corrected here — `content_type` is NOT similarly
+ *     pinned, and can't be: `openapi-typescript` emits no generated type
+ *     for `encoding.file.contentType` at all, since multipart encoding
+ *     metadata isn't part of the component/operation type surface. Its
+ *     `application/octet-stream` default is a human-verified match against
+ *     `openapi.yaml`'s own text, not a compile-time-enforced one).
  *   - `upload_media`'s `file` field is a base64 string, not raw bytes,
  *     because MCP tool arguments are JSON. The REST `MediaUploadRequest.
  *     file` is *also* typed `string` in the generated types (multipart
@@ -242,7 +247,6 @@ export interface JsonSchemaObject {
   additionalProperties?: boolean;
   items?: JsonSchemaObject;
   enum?: readonly (string | number | boolean | null)[];
-  const?: string | number | boolean | null;
   format?: string;
   minLength?: number;
   maxLength?: number;
@@ -799,7 +803,7 @@ export interface McpSurfaceExclusion {
  * route landing with neither a tool nor an entry here fails the build
  * rather than silently having no stated MCP disposition.
  */
-export const MCP_SURFACE_EXCLUSIONS: readonly McpSurfaceExclusion[] = [
+export const MCP_SURFACE_EXCLUSIONS = [
   { operationId: "adminListUsers", reason: "admin-surface" },
   { operationId: "adminListUserClients", reason: "admin-surface" },
   { operationId: "adminListUserConversations", reason: "admin-surface" },
@@ -809,7 +813,7 @@ export const MCP_SURFACE_EXCLUSIONS: readonly McpSurfaceExclusion[] = [
   { operationId: "submitVerifyCode", reason: "management-surface" },
   { operationId: "setTyping", reason: "typing-indicator" },
   { operationId: "getClient", reason: "redundant-with-list-tool" },
-] as const;
+] as const satisfies readonly McpSurfaceExclusion[];
 
 // Re-exported so mcp-tools.type-check.ts / mcp-tools.test.ts can pin
 // against the *generated* operation/component shapes without importing
