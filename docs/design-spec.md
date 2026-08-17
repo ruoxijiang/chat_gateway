@@ -384,8 +384,11 @@ GET    /v1/conversations/{id}/messages    paginated history (bounded by adapter 
 POST   /v1/conversations/{id}/messages    send a message (text or attachment ref); requires
                                            an Idempotency-Key header, passed through to the
                                            adapter's sendMessage (§6)
+POST   /v1/conversations/{id}/typing      set the typing indicator on/off; maps to the adapter's
+                                           setTyping, gated by capabilities.typing (§6) — 501 when false
 POST   /v1/media                          upload media, returns attachment ref + R2 key
 GET    /v1/conversations/{id}/contacts    read-only participant list
+GET    /v1/clients/{id}/pairing/events    SSE stream of pairing progress for the §11 state machine
 
 # Admin only
 GET    /v1/admin/users                                       requires admin:metadata
@@ -396,6 +399,35 @@ GET    /v1/admin/users/{id}/clients/{cid}/conversations/{cvid}/messages   requir
 
 No `POST /conversations` (create chat/group), no `DELETE /messages/{id}`,
 no `/contacts` write verbs — matching §2/§6.
+
+**DEVIATION, adopted (C1.2, 2026-08-17):** the two routes marked above —
+`POST /v1/conversations/{id}/typing` and
+`GET /v1/clients/{id}/pairing/events` — are new in this amendment. The
+earlier text of this section listed neither, while §6 declared
+`capabilities.typing: true` for WeChat and §11 required pairing progress
+over SSE, so the surface this section claimed to be "representative" of had
+no way to reach either. What changed: C1.3 resolved the typing asymmetry by
+adding `setTyping(conversationId, on)` to the adapter interface rather than
+deleting the capability (the contract review's explicit choice between the
+two, recorded there), which leaves this endpoint as the only way to reach
+that method from outside the client DO; and §11's pairing state machine —
+a blocking user-entered verify code, up to 3 QR refreshes, a mid-flight
+host redirect, all under a 5-minute TTL — is not representable by polling
+`GET /v1/clients/{id}`, which is why §11 already settled on SSE. Both
+routes land in `contracts/openapi.yaml` (C1.2) in the same change as this
+amendment, per `CLAUDE.md` §4; the SSE payloads are the `PairingEvent`
+union in `contracts/pairing-events.ts` (C1.5b). Neither route weakens §2:
+typing creates no `messages` row and mutates nothing, the SSE stream is
+read-only, and the non-goal check above still holds over the full registry
+(verified mechanically against the OpenAPI document, not by eye).
+
+The route registry itself — request/response bodies, headers, pagination
+cursors, per-route error sets, and JSON Schema for every §5 entity — is
+`contracts/openapi.yaml`, which is authoritative over this section's
+sketch for anything finer-grained than "which routes exist". That file
+carries three explicitly separated registries (public API, auth surfaces,
+streaming surfaces); this section covers the first, §7 the second, §11 the
+third.
 
 **There is no endpoint to originate a conversation** (no "message this
 new external ID"), by design, not omission: per §2, on platforms whose

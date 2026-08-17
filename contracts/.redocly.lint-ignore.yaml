@@ -1,0 +1,15 @@
+# Redocly lint exceptions for contracts/openapi.yaml (C1.2).
+#
+# Exactly one, scoped to a single JSON pointer rather than disabling the
+# rule globally, so it keeps covering every other operation (including ones
+# added later).
+#
+# operation-2xx-response on GET /authorize: the OAuth 2.1 authorization
+# endpoint has no success *response* — success is a 302 back to the client's
+# redirect_uri carrying `code`+`state` (RFC 6749 §4.1.2), and the only
+# non-redirect outcome is the 400 that must NOT be redirected (an
+# invalid/unregistered redirect_uri). Inventing a 200 to satisfy the linter
+# would document a response the endpoint never sends.
+openapi.yaml:
+  operation-2xx-response:
+    - '#/paths/~1authorize/get/responses'
