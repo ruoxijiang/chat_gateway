@@ -241,9 +241,9 @@ CREATE TABLE oauth_grants (
   id              TEXT PRIMARY KEY,
   oauth_client_id TEXT NOT NULL REFERENCES oauth_clients(id),
   user_id         TEXT NOT NULL REFERENCES users(id),
-  -- One of: clients:read, messages:read, messages:send, media:write,
-  -- admin:metadata, admin:content (design-spec §7 — deliberately no
-  -- combined read+send scope). A grant may carry more than one scope
+  -- One of: clients:read, clients:manage, messages:read, messages:send,
+  -- media:write, admin:metadata, admin:content (design-spec §7 —
+  -- deliberately no combined read+send scope). A grant may carry more than one scope
   -- string; stored as a JSON array rather than one row per scope, since
   -- scopes on a single grant are never queried/joined independently of
   -- each other.
