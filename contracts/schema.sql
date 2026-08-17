@@ -196,22 +196,23 @@ CREATE TABLE messages (
   sent_at          INTEGER NOT NULL,
   status           TEXT NOT NULL CHECK (status IN ('queued', 'sent', 'delivered', 'failed')),
 
-  created_at       INTEGER NOT NULL,
+  created_at       INTEGER NOT NULL
 
-  -- Outbound dedup (design-spec §5/§12): a retried send with the same
-  -- idempotency_key must not duplicate a message for the same client.
-  -- Partial index (WHERE clause) because idempotency_key is NULL for all
-  -- inbound rows, and NULLs are not equal to each other in a UNIQUE
-  -- constraint anyway — the WHERE clause documents the intent explicitly
-  -- rather than relying on that SQLite behaviour implicitly.
-  UNIQUE (client_id, idempotency_key)
-
-  -- Inbound dedup constraint is declared below as a separate CREATE UNIQUE
-  -- INDEX (SQLite does not support a second table-level UNIQUE(...) WHERE
-  -- clause cleanly inside CREATE TABLE — partial uniqueness always goes
-  -- through CREATE UNIQUE INDEX).
+  -- Both dedup constraints (outbound: idempotency_key, inbound:
+  -- external_id, below) are declared as separate CREATE UNIQUE INDEX
+  -- statements rather than table-level UNIQUE(...), even though SQLite
+  -- would happily accept idempotency_key's as an inline constraint here —
+  -- an inline UNIQUE(client_id, idempotency_key) would create a second,
+  -- functionally identical autoindex alongside the named one below,
+  -- doubling write-amplification on every insert for no benefit (NULLs are
+  -- already distinct under a plain UNIQUE, so the explicit WHERE clause on
+  -- the named index isn't adding uniqueness semantics the inline form
+  -- lacked — it's there so DEDUP_CONSTRAINTS in wire.ts has a stable name
+  -- to reference, matching the inbound constraint's treatment).
 );
 
+-- Outbound dedup (design-spec §5/§12): a retried send with the same
+-- idempotency_key must not duplicate a message for the same client.
 CREATE UNIQUE INDEX idx_messages_client_idempotency
   ON messages(client_id, idempotency_key)
   WHERE idempotency_key IS NOT NULL;
@@ -307,7 +308,13 @@ CREATE TABLE webhook_subscriptions (
   id          TEXT PRIMARY KEY,
   user_id     TEXT NOT NULL REFERENCES users(id),
   url         TEXT NOT NULL,
-  secret      TEXT NOT NULL, -- HMAC signing key for the payload (§C1.5)
+  -- HMAC signing key for the payload (§C1.5). Plaintext, unlike
+  -- clients.credential_blob / attachments.platform_ref_blob's encrypted
+  -- key_id scheme — §12 doesn't cover this secret explicitly, so this
+  -- isn't a spec contradiction, but it's an inconsistent posture (C1.2/C1.5
+  -- review, 2026-08-17) worth an explicit decision before T2.6/T6.1, not
+  -- an oversight to silently carry forward.
+  secret      TEXT NOT NULL,
   events      TEXT NOT NULL DEFAULT '[]', -- JSON array, e.g. ["message.received","client.needs_reauth"]
   active      INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
   created_at  INTEGER NOT NULL
