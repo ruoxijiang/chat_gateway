@@ -109,7 +109,7 @@ export type Scope = OpenApiComponents["schemas"]["Scope"];
  * one C1.2 doesn't have) — the same technique `openapi.type-check.ts` uses
  * to pin C1.5b's `PairingEvent` union against its own generated wire type.
  */
-export const ALL_SCOPES: readonly Scope[] = [
+export const ALL_SCOPES = [
   "clients:read",
   "clients:manage",
   "messages:read",
@@ -117,7 +117,7 @@ export const ALL_SCOPES: readonly Scope[] = [
   "media:write",
   "admin:metadata",
   "admin:content",
-] as const;
+] as const satisfies readonly Scope[];
 
 // Direction 1: every literal in ALL_SCOPES must be a valid Scope. Already
 // enforced by the `readonly Scope[]` annotation above (a typo there is a
