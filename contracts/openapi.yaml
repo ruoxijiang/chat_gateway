@@ -866,7 +866,7 @@ paths:
           in: query
           required: true
           description: >-
-            Space-delimited subset of the six §7 scopes. There is
+            Space-delimited subset of the seven §7 scopes. There is
             deliberately no scope bundling read and send.
           schema:
             type: string

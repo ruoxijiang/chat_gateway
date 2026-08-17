@@ -125,6 +125,17 @@ describe("C1.3 — pairing expressibility (drives every C1.5b event)", () => {
     // the *next* resume after yielding verify_code_required, not before —
     // so the pending call must be issued first, then unblocked.
     const pendingAfterVerify = iterator.next();
+
+    // Same explicit race as the success-path test: prove the block is real
+    // (not just "the resolver happens to exist") before submitting, rather
+    // than relying on submitVerifyCode()'s own guard to catch a broken
+    // block indirectly via a thrown rejection.
+    const raceResult = await Promise.race([
+      pendingAfterVerify.then(() => "advanced" as const),
+      new Promise<"timed_out">((resolve) => setTimeout(() => resolve("timed_out"), 50)),
+    ]);
+    expect(raceResult).toBe("timed_out");
+
     await session.submitVerifyCode("wrong-code");
     const { value: failedEvent, done: failedDone } = await pendingAfterVerify;
     expect(failedDone).toBe(false);

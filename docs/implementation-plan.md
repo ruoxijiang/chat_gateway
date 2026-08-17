@@ -579,7 +579,14 @@ plan §4. ~1 week; independently reviewable, so parallelisable across people.
   contract that cannot be certified from inside Phase 1 is a broken contract.
 
 ### C1.4 [CONTRACT] Auth, scope, session, and error contracts
-- **Contains**: the six scopes (`clients:read`, `messages:read`, `messages:send`,
+- **DEVIATION, resolved (C1.2/C1.3 round-1 review, 2026-08-17)**: this entry
+  originally listed six scopes. C1.2's route registry needed to gate three
+  mutating client-lifecycle routes (`createClient`, `deleteClient`,
+  `submitVerifyCode`) that had no home in the read-only `clients:read` —
+  design-spec.md §7 now defines a seventh scope, `clients:manage`, for
+  exactly these. C1.4 must treat all seven as the closed set.
+- **Contains**: the seven scopes (`clients:read`, `clients:manage`,
+  `messages:read`, `messages:send`,
   `media:write`, `admin:metadata`, `admin:content`); the token claim/props shape
   carrying the enumerated `Client` ID set (per S0.5's branch); **the
   `SessionProvider` interface** (the **OQ2** seam); the machine-readable error

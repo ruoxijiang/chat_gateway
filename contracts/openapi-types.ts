@@ -1565,7 +1565,7 @@ export interface operations {
                 client_id: string;
                 /** @description Must exactly match one of the client's registered URIs. */
                 redirect_uri: string;
-                /** @description Space-delimited subset of the six §7 scopes. There is deliberately no scope bundling read and send. */
+                /** @description Space-delimited subset of the seven §7 scopes. There is deliberately no scope bundling read and send. */
                 scope: string;
                 /** @description Opaque CSRF value echoed back on redirect. */
                 state?: string;
