@@ -271,9 +271,12 @@ host redirect, and a bounded QR-refresh ladder are all real (confirmed
 live by S0.2), and no return value of `connect()` can represent "waiting
 on user input right now." `contracts/adapter.ts` instead adds
 `beginPairing(opts?): Promise<PairingSession>` as the pairing entry
-point — `PairingSession` exposes `events` (an `AsyncIterable` over
-`contracts/pairing-events.ts`'s `PairingEvent` union, C1.5b),
-`submitVerifyCode(code)`, and `abort()` — and demotes `connect()` to
+point — `PairingSession` exposes `events` (typed `AsyncIterable<unknown>`
+at the interface level, deliberately, so C1.3 stays buildable independent
+of any one platform's concrete union — but assignable to, and in
+practice always, an `AsyncIterable` over `contracts/pairing-events.ts`'s
+`PairingEvent` union, C1.5b), `submitVerifyCode(code)`, and `abort()` —
+and demotes `connect()` to
 restoring an already-paired client from stored credentials after a DO
 eviction (plan §4.1), not the pairing flow itself. It also adds
 `setTyping(conversationId, on): Promise<void>`, satisfying the
@@ -289,12 +292,6 @@ adapter: no method exists for creating/deleting a conversation, deleting
 a message, or mutating a contact, and
 `contracts/adapter.conformance.test.ts` asserts that adding one fails
 compilation for any conforming implementation.
-```
-
-No method exists for creating/deleting a conversation, deleting a
-message, or mutating a contact — the non-goals in §2 are enforced by
-this interface's shape, not by application-layer checks that could be
-bypassed or forgotten in a new adapter.
 
 **WeChat's `capabilities`:** `{ roster: false, history: false, typing:
 true }`.
