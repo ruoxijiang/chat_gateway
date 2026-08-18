@@ -118,3 +118,30 @@ describe("rotation: re-wraps a blob to a new key_id, no schema change", () => {
     expect(rotated.every((r) => r.keyId === "v2")).toBe(true);
   });
 });
+
+describe("parseEnvelope rejects malformed blobs with a clear error (T2.8 coverage: ad hoc-verified during T2.6 review, made permanent here)", () => {
+  it("rejects non-JSON bytes", () => {
+    expect(() => parseEnvelope(new TextEncoder().encode("not json at all"))).toThrow(
+      /not valid JSON/,
+    );
+  });
+
+  it("rejects valid JSON missing a required field", () => {
+    const blob = new TextEncoder().encode(JSON.stringify({ v: 1, wrapIv: "x", wrappedDek: "y", iv: "z" }));
+    expect(() => parseEnvelope(blob)).toThrow(/missing or invalid field/);
+  });
+
+  it("rejects a wrong-typed field", () => {
+    const blob = new TextEncoder().encode(
+      JSON.stringify({ v: 1, wrapIv: 123, wrappedDek: "y", iv: "z", ciphertext: "w" }),
+    );
+    expect(() => parseEnvelope(blob)).toThrow(/missing or invalid field/);
+  });
+
+  it("rejects an unrecognized envelope version", () => {
+    const blob = new TextEncoder().encode(
+      JSON.stringify({ v: 2, wrapIv: "x", wrappedDek: "y", iv: "z", ciphertext: "w" }),
+    );
+    expect(() => parseEnvelope(blob)).toThrow(/missing or invalid field/);
+  });
+});

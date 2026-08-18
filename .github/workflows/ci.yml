@@ -1,0 +1,117 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # T2.8: typecheck → lint → L0+L1 → coverage → contract-drift → deploy
+  # --dry-run. Needs no secrets — `wrangler deploy --dry-run` never contacts
+  # the Cloudflare API (bundles and validates config locally only; verified
+  # during T2.8 by running every combination below without credentials).
+  ci:
+    name: CI
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Enable Corepack (pinned pnpm version, package.json's packageManager field)
+        run: corepack enable
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      # Static checks (console.* outside SafeLogger, hardcoded iLink-App-Id,
+      # forbidden DELETE path — SQL and OpenAPI-level, unaudited content
+      # route, workspace-boundary architecture rules). No dedicated linter
+      # exists in this repo (implementation-plan.md T2.8's correction note)
+      # — these are the same Vitest files `pnpm test` also runs; running them
+      # here too is deliberate, for faster/clearer failure attribution, not
+      # a duplicate check by mistake.
+      - name: Lint (static checks)
+        run: pnpm lint
+
+      - name: Test (L0 + L1, one command per T2.1's consolidation)
+        run: pnpm test
+
+      # plan §3.5: packages/core >=90% lines, ratcheting upward only
+      # (packages/core/vitest.config.ts's coverage.thresholds.autoUpdate).
+      # autoUpdate=false here: CI only ever checks the committed floor, never
+      # silently rewrites it — raising the ratchet is a deliberate local
+      # action, reviewed before it's committed.
+      - name: Coverage thresholds
+        run: pnpm run coverage:check
+
+      # T8.3's router↔OpenAPI check doesn't exist yet (no router before
+      # Phase 4) — this currently covers C1.3's type-level tests (via
+      # contracts' own typecheck, already run above) and T2.4's D1
+      # schema-drift check; add T8.3's check here once it exists, not a
+      # separate stage.
+      - name: Contract drift
+        run: pnpm run contract-drift
+
+      - name: Deploy dry-run (apps/api, apps/mcp, apps/ui × dev/staging/prod)
+        run: |
+          set -e
+          for app in api mcp ui; do
+            for env in dev staging prod; do
+              echo "::group::$app / $env"
+              (cd "apps/$app" && pnpm exec wrangler deploy --dry-run --env "$env")
+              echo "::endgroup::"
+            done
+          done
+
+  # Real deploy to the dev environment on every push to main. Requires
+  # CLOUDFLARE_API_TOKEN (and CLOUDFLARE_ACCOUNT_ID if the token spans more
+  # than one account) as repository secrets — this job fails clearly if
+  # they're not configured rather than silently skipping. Staging/prod are
+  # deliberately not auto-deployed here ("manual promotion beyond",
+  # implementation-plan.md T2.8) — promote via a separate, manually-triggered
+  # workflow_dispatch job once one exists; not added speculatively here.
+  deploy-dev:
+    name: Deploy (dev)
+    needs: ci
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    environment: dev
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Enable Corepack (pinned pnpm version, package.json's packageManager field)
+        run: corepack enable
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Apply D1 migrations (remote, dev)
+        working-directory: apps/api
+        run: pnpm exec wrangler d1 migrations apply chat-gateway-dev --remote --env dev
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
+      - name: Deploy apps/api, apps/mcp, apps/ui (dev)
+        run: |
+          set -e
+          for app in api mcp ui; do
+            (cd "apps/$app" && pnpm exec wrangler deploy --env dev)
+          done
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

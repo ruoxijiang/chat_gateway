@@ -1,6 +1,5 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { scanDirs as scanForHardcodedAppId } from "../scripts/ci-checks/hardcoded-app-id.mjs";
 import {
   bindingNamesFor,
   effectiveCompatibilityDate,
@@ -72,48 +71,27 @@ describe("wrangler bindings-check (fixtures — the red)", () => {
   });
 });
 
-// Catches the three realistic shapes for a hardcoded header value: an
-// object-literal key (`"iLink-App-Id": "bot"`), a `.set()`/tuple call
-// (`.set("iLink-App-Id", "bot")`, `["iLink-App-Id", "bot"]`) — anywhere the
-// header name is immediately followed by `:` or `,` and another string
-// literal, rather than a read of env.ILINK_APP_ID. Widened during T2.2
-// review round 2 (2026-08-18) after the colon-only form was shown to miss
-// both non-colon shapes; see test/fixtures/hardcoded-app-id/ for one fixture
-// per shape proving this isn't vacuous.
-//
-// [ \t]*, not \s*: the gap between the header name and its value is real
-// code, always on one line for all three shapes above — \s* would also
-// match newlines, so it could fire across two unrelated statements (e.g. a
-// comment ending "...iLink-App-Id:" immediately followed by an unrelated
-// string-literal statement on the next line). Same-line-only closes that off
-// without narrowing which real violations get caught (round-2 review).
-const HARDCODED_APP_ID_PATTERN = /iLink-App-Id["'`]?[ \t]*[:,][ \t]*["'`]/i;
-
-function findHardcodedAppIdLiterals(rootDir: string): string[] {
-  if (!existsSync(rootDir)) return [];
-  const hits: string[] = [];
-  for (const entry of readdirSync(rootDir, { recursive: true, withFileTypes: true })) {
-    if (!entry.isFile() || !/\.tsx?$/.test(entry.name)) continue;
-    const path = join(entry.parentPath ?? entry.path, entry.name);
-    if (HARDCODED_APP_ID_PATTERN.test(readFileSync(path, "utf8"))) hits.push(path);
-  }
-  return hits;
-}
-
+// The detector itself (regex, inline-input unit tests) now lives at
+// scripts/ci-checks/hardcoded-app-id.mjs (T2.8) — the CI pipeline and this
+// integration test share one implementation instead of two copies that
+// could silently drift apart. See that file for the pattern's own history
+// (widened in T2.2 review round 2 after the colon-only form missed two real
+// shapes; see test/fixtures/hardcoded-app-id/ for one fixture per shape
+// proving it isn't vacuous).
 describe("no hardcoded iLink-App-Id literal", () => {
   it("real source has zero hits — the app-id must come from env.ILINK_APP_ID", () => {
-    const hits = [
-      ...findHardcodedAppIdLiterals("apps/api/src"),
-      ...findHardcodedAppIdLiterals("apps/mcp/src"),
-      ...findHardcodedAppIdLiterals("apps/ui/src"),
-      ...findHardcodedAppIdLiterals("packages/core/src"),
-    ];
+    const hits = scanForHardcodedAppId([
+      "apps/api/src",
+      "apps/mcp/src",
+      "apps/ui/src",
+      "packages/core/src",
+    ]);
     expect(hits).toEqual([]);
   });
 
   it("the fixture is correctly flagged, in every syntax shape the detector claims to catch", () => {
-    const hits = findHardcodedAppIdLiterals("test/fixtures/hardcoded-app-id");
-    const names = hits.map((h) => h.split("/").pop()).sort();
+    const hits = scanForHardcodedAppId(["test/fixtures/hardcoded-app-id"]);
+    const names = hits.map((h: string) => h.split("/").pop()).sort();
     expect(names).toEqual(["bad-set.ts", "bad-tuple.ts", "bad.ts"]);
   });
 });

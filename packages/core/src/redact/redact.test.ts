@@ -1,5 +1,6 @@
 import fc from "fast-check";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { redactString, redactValue } from "./redact.js";
 import type { LogFields } from "./safe-logger.js";
 import { SafeLogger } from "./safe-logger.js";
 
@@ -138,5 +139,47 @@ describe("negative control: redaction does not black-hole benign content", () =>
   it("does not redact key_id (a rotation version label, not the key material itself)", () => {
     SafeLogger.info("credential decrypted", { key_id: "v3" });
     expect(loggedOutput()).toContain("v3");
+  });
+});
+
+describe("SafeLogger's other three levels (T2.8: coverage found only .info was exercised)", () => {
+  it.each(["debug", "warn", "error"] as const)("%s redacts the same as info", (level) => {
+    SafeLogger[level]("event", { bot_token: "SECRETshouldnotleak12345" });
+    const output = loggedOutput();
+    expect(output).not.toContain("SECRETshouldnotleak12345");
+    expect(output).toContain(`"level":"${level}"`);
+  });
+});
+
+describe("redactString edge cases", () => {
+  it("falls back to the textual key:value regex when a {...}-shaped string isn't valid JSON", () => {
+    // Must actually start with { and end with } to enter the JSON.parse
+    // attempt at all (redact.ts's structural check) — this is malformed
+    // *inside* those braces, exercising the parse-failure catch specifically,
+    // not the separate non-brace-shaped textual-fallback branch.
+    const malformed = '{this is not json: "bot_token": "SECRETmalformed12345"}';
+    const result = redactString(malformed);
+    expect(result).not.toContain("SECRETmalformed12345");
+  });
+
+  it("leaves a URL-shaped substring that fails URL parsing untouched, rather than throwing", () => {
+    // Matches the outer /https?:\/\/\S+/ scan but is malformed enough that
+    // `new URL()` itself rejects it — exercises redact.ts's inner catch.
+    const withBrokenUrl = "see https://[not-a-valid-host for details";
+    expect(() => redactString(withBrokenUrl)).not.toThrow();
+  });
+
+  it("passes non-string, non-object primitives through redactValue unchanged", () => {
+    expect(redactValue(42)).toBe(42);
+    expect(redactValue(true)).toBe(true);
+    expect(redactValue(null)).toBe(null);
+    expect(redactValue(undefined)).toBe(undefined);
+  });
+
+  it("a non-plain object (e.g. a Map) is walked as key/value pairs like anything else object-shaped, not specially preserved", () => {
+    // Documents the flattening quirk redact.ts's header now calls out
+    // explicitly — Map has no *own enumerable* properties, so
+    // Object.entries sees none of its actual contents.
+    expect(redactValue(new Map([["a", 1]]))).toEqual({});
   });
 });

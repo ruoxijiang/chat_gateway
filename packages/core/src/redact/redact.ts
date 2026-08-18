@@ -142,15 +142,21 @@ export function redactString(input: string): string {
   return truncateIfLong(out);
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value) && !(value instanceof Error);
-}
-
 /**
- * Recursively redacts a value for safe logging. Arrays, plain objects,
- * strings, and Error objects (message + cause, recursively — the cause
- * chain is exactly where an un-redacted upstream error payload tends to
- * hide) are all walked; every other type passes through unchanged.
+ * Recursively redacts a value for safe logging. Strings, arrays, and Error
+ * objects (message + cause, recursively — the cause chain is exactly where
+ * an un-redacted upstream error payload tends to hide) get their own
+ * handling; everything else object-shaped is walked as key/value pairs via
+ * Object.entries. LogFields is meant to be JSON-serializable data — a raw
+ * Date/Map/RegExp passed as a field value has no own enumerable properties,
+ * so it would flatten to `{}` here rather than being preserved; not handled
+ * specially since real callers shouldn't be passing those, and adding
+ * special cases for types nothing in this codebase actually logs would be
+ * speculative (T2.8 coverage review: an earlier version of this function had
+ * a passthrough branch for "anything else," but by the point it could run,
+ * null/Array/Error were already excluded above, so it was dead — removed
+ * along with the now-redundant isPlainObject check, rather than writing a
+ * test to force-cover unreachable code).
  */
 export function redactValue(value: unknown): unknown {
   if (typeof value === "string") return redactString(value);
@@ -166,13 +172,9 @@ export function redactValue(value: unknown): unknown {
 
   if (Array.isArray(value)) return value.map((v) => redactValue(v));
 
-  if (isPlainObject(value)) {
-    const out: Record<string, unknown> = {};
-    for (const [key, v] of Object.entries(value)) {
-      out[key] = SENSITIVE_FIELD_PATTERN.test(key) ? REDACTED : redactValue(v);
-    }
-    return out;
+  const out: Record<string, unknown> = {};
+  for (const [key, v] of Object.entries(value)) {
+    out[key] = SENSITIVE_FIELD_PATTERN.test(key) ? REDACTED : redactValue(v);
   }
-
-  return value;
+  return out;
 }

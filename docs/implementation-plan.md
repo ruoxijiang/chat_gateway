@@ -776,6 +776,24 @@ decision for later, not a blocker for provisioning dev/staging/prod now.
   before being closed unmerged.
 - **Depends on**: T2.4, T2.5, T2.7.
 
+**Correction from an earlier draft (T2.8, 2026-08-18):** the "L0 → L1" split
+above implied two separate pipeline stages. T2.1 already made a deliberate
+implementation choice ahead of this task — `pnpm test` aggregates every
+workspace project's L0 *and* L1 Vitest projects into one command/one process
+(vitest.config.ts's `projects` array) — and T2.8 doesn't re-split them back
+apart for CI: the GitHub Actions workflow runs `pnpm test` as one "test (L0 +
+L1)" step, not two. Ephemeral D1 for the L1 projects is what
+`@cloudflare/vitest-pool-workers` already provides per test file (isolated
+Miniflare D1, torn down after); no separate provisioning step was needed.
+"Lint" has no dedicated linter in this repo (T2.1 through T2.7 didn't need
+one — see test/no-bare-console.test.ts's own header) — it's implemented as a
+CI step running the check-script test files specifically
+(test/no-bare-console.test.ts, test/wrangler-config.test.ts,
+test/schema-migration.test.ts, test/unaudited-content-route.test.ts,
+test/architecture.test.ts), which the full `pnpm test` step also runs;
+running them twice is a deliberate, cheap redundancy for faster/clearer CI
+failure attribution, not a mistake.
+
 ---
 
 ## Phase 3 — Client Session Durable Object and the adapter boundary

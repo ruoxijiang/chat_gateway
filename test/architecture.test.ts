@@ -1,7 +1,16 @@
 import { existsSync } from "node:fs";
-import { cruise } from "dependency-cruiser";
+import { cruise, type IFlattenedRuleSet } from "dependency-cruiser";
 import { beforeAll, describe, expect, it } from "vitest";
 import { architectureRuleSet } from "./architecture-rules.mjs";
+
+// architecture-rules.mjs is plain JS (deliberately — see tsconfig.json's
+// "include" comment on why .mjs helpers here aren't strictly typechecked),
+// so TS infers its object literal's widest shape (`severity: string`, a
+// bare `to: { path: string }`) rather than the specific discriminated-union
+// member dependency-cruiser's own types expect. The rule set's actual
+// runtime shape is correct — proven by every test below — this cast exists
+// only to bridge that inference gap, not to paper over a real mismatch.
+const RULE_SET = architectureRuleSet as IFlattenedRuleSet;
 
 // T2.1: workspace-boundary architecture tests. Run the *same* rule set
 // against both the deliberately-violating fixtures (must flag exactly the
@@ -21,7 +30,7 @@ async function violationsIn(dirs: string[]) {
     existing,
     {
       validate: true,
-      ruleSet: architectureRuleSet,
+      ruleSet: RULE_SET,
       outputType: "json",
       doNotFollow: { path: "node_modules" },
       exclude: { path: "node_modules" },

@@ -1,0 +1,23 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"],
+    // allowJs (not checkJs): lets tsc infer types when a *.ts test file
+    // imports a plain .mjs helper (test/architecture-rules.mjs,
+    // scripts/ci-checks/*.mjs, ...) instead of erroring "implicitly has an
+    // any type" on the import itself — without separately re-checking every
+    // line *inside* those .mjs files, which is deliberately out of scope
+    // here (see the "include" comment below).
+    "allowJs": true
+  },
+  // TS files only — deliberately not scripts/**/*.mjs or test/*.mjs
+  // (architecture-rules.mjs, wrangler-config-checks.mjs,
+  // provision-cloudflare-resources.mjs, ci-checks/*.mjs): those are plain JS
+  // by established convention (T2.1/T2.3/T2.8), predating this file, and
+  // retroactively subjecting them to strict typechecking surfaced a large
+  // pile of pre-existing JSDoc/type gaps unrelated to what this file exists
+  // to fix — the T2.7-flagged gap was specifically that root-level *.ts test
+  // files (error-taxonomy-drift.test.ts and friends) had no standing
+  // typecheck coverage at all. That's what this closes.
+  "include": ["test/**/*.ts", "*.ts"]
+}
