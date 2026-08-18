@@ -8,10 +8,12 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 /**
- * Walks rootDirs recursively, running predicate(sourceText) against every
- * .ts/.tsx file, and returns the paths where it returned true.
+ * Walks rootDirs recursively, running predicate(sourceText, path) against
+ * every .ts/.tsx file, and returns the paths where it returned true. The
+ * path argument lets a caller that needs more than a boolean (e.g. which
+ * statements matched) key its own side data without re-reading the file.
  * @param {string[]} rootDirs
- * @param {(sourceText: string) => boolean} predicate
+ * @param {(sourceText: string, path: string) => boolean} predicate
  * @returns {string[]}
  */
 export function scanTsFiles(rootDirs, predicate) {
@@ -21,7 +23,7 @@ export function scanTsFiles(rootDirs, predicate) {
     for (const entry of readdirSync(rootDir, { recursive: true, withFileTypes: true })) {
       if (!entry.isFile() || !/\.tsx?$/.test(entry.name)) continue;
       const path = join(entry.parentPath ?? entry.path, entry.name);
-      if (predicate(readFileSync(path, "utf8"))) hits.push(path);
+      if (predicate(readFileSync(path, "utf8"), path)) hits.push(path);
     }
   }
   return hits;
