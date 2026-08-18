@@ -72,7 +72,15 @@ describe("wrangler bindings-check (fixtures — the red)", () => {
   });
 });
 
-const HARDCODED_APP_ID_PATTERN = /iLink-App-Id["'`]?\s*:\s*["'`]/i;
+// Catches the three realistic shapes for a hardcoded header value: an
+// object-literal key (`"iLink-App-Id": "bot"`), a `.set()`/tuple call
+// (`.set("iLink-App-Id", "bot")`, `["iLink-App-Id", "bot"]`) — anywhere the
+// header name is immediately followed by `:` or `,` and another string
+// literal, rather than a read of env.ILINK_APP_ID. Widened during T2.2
+// review round 2 (2026-08-18) after the colon-only form was shown to miss
+// both non-colon shapes; see test/fixtures/hardcoded-app-id/ for one fixture
+// per shape proving this isn't vacuous.
+const HARDCODED_APP_ID_PATTERN = /iLink-App-Id["'`]?\s*[:,]\s*["'`]/i;
 
 function findHardcodedAppIdLiterals(rootDir: string): string[] {
   if (!existsSync(rootDir)) return [];
@@ -96,9 +104,9 @@ describe("no hardcoded iLink-App-Id literal", () => {
     expect(hits).toEqual([]);
   });
 
-  it("the fixture is correctly flagged — the detector isn't vacuous", () => {
+  it("the fixture is correctly flagged, in every syntax shape the detector claims to catch", () => {
     const hits = findHardcodedAppIdLiterals("test/fixtures/hardcoded-app-id");
-    expect(hits).toHaveLength(1);
-    expect(hits[0]).toMatch(/bad\.ts$/);
+    const names = hits.map((h) => h.split("/").pop()).sort();
+    expect(names).toEqual(["bad-set.ts", "bad-tuple.ts", "bad.ts"]);
   });
 });

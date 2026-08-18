@@ -13,9 +13,11 @@
   // Deliberately no top-level bindings/vars/name-suffix: every environment
   // below is named and self-contained, so nothing is ever deployed via the
   // bare `wrangler deploy` (no --env) — always dev/staging/prod explicitly.
-  // (Resource bindings don't inherit across named environments in Wrangler;
-  // vars/limits/compatibility_date do — T2.2's bindings-check test exists
-  // precisely to catch the former going out of sync.)
+  // (Resource bindings AND vars don't inherit across named Wrangler
+  // environments — only compatibility_date/limits/migrations do (see
+  // developers.cloudflare.com/workers/wrangler/configuration/#non-inheritable-keys).
+  // T2.2's bindings-check test exists precisely to catch the non-inheritable
+  // ones going out of sync across dev/staging/prod.)
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ClientSessionDO"] }],
 
   "env": {
@@ -55,11 +57,13 @@
         {
           "binding": "DB",
           "database_name": "chat-gateway-staging",
+          // TBD — real ID from T2.3's provisioning.
           "database_id": "00000000-0000-0000-0000-000000000000"
         }
       ],
       "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "chat-gateway-media-staging" }],
       "kv_namespaces": [
+        // TBD — real ID from T2.3's provisioning.
         { "binding": "SESSIONS", "id": "00000000000000000000000000000000" }
       ],
       "queues": {
@@ -79,11 +83,13 @@
         {
           "binding": "DB",
           "database_name": "chat-gateway-prod",
+          // TBD — real ID from T2.3's provisioning.
           "database_id": "00000000-0000-0000-0000-000000000000"
         }
       ],
       "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "chat-gateway-media-prod" }],
       "kv_namespaces": [
+        // TBD — real ID from T2.3's provisioning.
         { "binding": "SESSIONS", "id": "00000000000000000000000000000000" }
       ],
       "queues": {

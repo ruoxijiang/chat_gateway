@@ -2,11 +2,17 @@ import { readFileSync } from "node:fs";
 import { parse as parseJsonc } from "jsonc-parser";
 
 // Resource-scoped binding categories: these do NOT inherit from top-level
-// into named environments in Wrangler (confirmed against current Cloudflare
-// docs during T2.2) — unlike vars/limits/compatibility_date, which do. That
-// asymmetry is exactly what the bindings-check test (implementation-plan.md
-// T2.2) exists to guard: a binding declared for one environment and silently
-// missing from another.
+// into named environments in Wrangler. Neither does `vars` — confirmed
+// against current Cloudflare docs (developers.cloudflare.com/workers/wrangler
+// /configuration/#non-inheritable-keys): "As vars is a non-inheritable key,
+// they are not inherited by environments and must be specified for each
+// environment." (Round-2 T2.2 review, 2026-08-18, caught this file
+// previously asserting the opposite for vars — compatibility_date and
+// limits genuinely are inheritable, vars is not, and effectiveVars() below
+// must not merge a hypothetical top-level value in.) This asymmetry is
+// exactly what the bindings-check test (implementation-plan.md T2.2) exists
+// to guard: something declared for one environment and silently missing
+// from another.
 const BINDING_CATEGORIES = [
   { path: ["durable_objects", "bindings"], nameKey: "name" },
   { path: ["d1_databases"], nameKey: "binding" },
@@ -42,6 +48,10 @@ export function effectiveCompatibilityDate(config, envName) {
   return config.env?.[envName]?.compatibility_date ?? config.compatibility_date;
 }
 
+// vars is non-inheritable (see header comment) — no top-level fallback.
+// A top-level `vars` entry with nothing repeating it per-environment would
+// deploy with that var *absent*, not present; merging it in here would hide
+// exactly that bug instead of catching it.
 export function effectiveVars(config, envName) {
-  return { ...(config.vars ?? {}), ...(config.env?.[envName]?.vars ?? {}) };
+  return config.env?.[envName]?.vars ?? {};
 }
