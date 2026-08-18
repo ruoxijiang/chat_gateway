@@ -4,6 +4,7 @@ import { insertClient, insertConversation, insertUser } from "@chat-gateway/core
 import { MockAdapter } from "@chat-gateway/adapter-mock";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { ClientSessionDO } from "@chat-gateway/core";
+import type { InboundEventEnvelope } from "@chat-gateway/contracts/wire";
 
 type DebugState = Awaited<ReturnType<ClientSessionDO["getDebugStateForTesting"]>>;
 
@@ -68,6 +69,23 @@ async function injectMockAdapter(
   await runInDurableObject<ClientSessionDO, void>(stub, (instance) => {
     instance.setAdapterFactoryForTesting(() => new MockAdapter(options));
   });
+}
+
+/** T3.4: `scriptInbound()` delivers synchronously to the DO's registered
+ * onInboundMessage handler, which does real `ctx.storage` I/O
+ * (enqueueInboundEvent → resolveUserId's storage.put). Workers' actor model
+ * scopes I/O objects to the Durable Object whose context is currently
+ * active — calling `adapter.scriptInbound()` directly from the test file's
+ * own top-level context (as opposed to from inside a `runInDurableObject`
+ * callback) throws "Cannot perform I/O on behalf of a different Durable
+ * Object" even though `adapter` is the identical JS object either way
+ * (confirmed empirically: this is what motivated adding this helper). */
+async function scriptInboundInDO(
+  stub: ReturnType<typeof stubFor>,
+  adapter: MockAdapter,
+  messages: Parameters<MockAdapter["scriptInbound"]>[0],
+) {
+  await runInDurableObject<ClientSessionDO, void>(stub, () => adapter.scriptInbound(messages));
 }
 
 beforeEach(() => {
@@ -636,5 +654,228 @@ describe("eviction survival (discard the instance via evictDurableObject, re-ent
     expect(result.ok).toBe(false);
     if (result.ok) throw new Error("unreachable");
     expect(result.error.code).toBe("pairing_session_not_found");
+  });
+});
+
+describe("inbound event production (T3.4: DO producer half of the inbound queue path)", () => {
+  /** A `setQueueForTesting`-shaped fake that records every sent body and
+   * resolves a promise on first send, so a test can `await` delivery
+   * deterministically instead of guessing a setTimeout — enqueueInboundEvent()
+   * is fire-and-forget from the adapter's onInboundMessage callback (same
+   * reasoning as consumePairingEvents' "deliberately not ctx.waitUntil"), so
+   * nothing else signals completion. */
+  function capturingQueue() {
+    const sent: string[] = [];
+    let resolveFirst: (() => void) | undefined;
+    const firstSent = new Promise<void>((resolve) => {
+      resolveFirst = resolve;
+    });
+    return {
+      sent,
+      firstSent,
+      send: (body: string) => {
+        sent.push(body);
+        resolveFirst?.();
+        return Promise.resolve({ metadata: { metrics: { backlogCount: 0, backlogBytes: 0 } } });
+      },
+    };
+  }
+
+  it("a scripted inbound text message is enqueued as a well-formed InboundEventEnvelope", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    const adapter = new MockAdapter();
+    const queue = capturingQueue();
+
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => {
+      instance.setAdapterFactoryForTesting(() => adapter);
+      instance.setQueueForTesting(queue);
+    });
+    await stub.connectClient({ clientId, reason: "user_request" });
+
+    await scriptInboundInDO(stub, adapter, [
+      {
+        conversationExternalId: "wx-conv-99",
+        conversationType: "direct",
+        fromContactExternalId: "wx-user-99",
+        content: { type: "text", text: "hello from wechat" },
+        externalId: "wx-msg-1",
+        contextToken: "ctx-abc",
+        receivedAt: 1_700_000_000_000,
+      },
+    ]);
+    await queue.firstSent;
+
+    expect(queue.sent).toHaveLength(1);
+    const envelope = JSON.parse(queue.sent[0]!) as InboundEventEnvelope;
+    expect(envelope.kind).toBe("inbound_message");
+    expect(envelope.clientId).toBe(clientId);
+    // Resolved via connectClient()'s eager cache (repository row's user_id),
+    // not the beginPairing()-only lazy fallback — see the next test.
+    expect(envelope.userId).toBe(userId);
+    expect(envelope.platform).toBe("wechat");
+    expect(envelope.conversation).toEqual({
+      externalId: "wx-conv-99",
+      type: "direct",
+      participantExternalIds: ["wx-user-99"],
+    });
+    expect(envelope.fromContactExternalId).toBe("wx-user-99");
+    expect(envelope.message).toMatchObject({
+      externalId: "wx-msg-1",
+      contentType: "text",
+      body: "hello from wechat",
+      // No platform timestamp exists on InboundMessage (C1.3) for any
+      // phase-1 adapter — sentAt falls back to receivedAt, per the
+      // envelope's own documented rule (wire.ts).
+      sentAt: 1_700_000_000_000,
+    });
+    expect(envelope.contextToken).toBe("ctx-abc");
+    expect(envelope.receivedAt).toBe(1_700_000_000_000);
+    expect(envelope.producer).toMatchObject({ incarnation: 1, cycle: 0 });
+  });
+
+  it("a second scripted message advances producer.cycle without changing incarnation", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    const adapter = new MockAdapter();
+    const queue = capturingQueue();
+
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => {
+      instance.setAdapterFactoryForTesting(() => adapter);
+      instance.setQueueForTesting(queue);
+    });
+    await stub.connectClient({ clientId, reason: "user_request" });
+
+    await scriptInboundInDO(stub, adapter, [
+      {
+        conversationExternalId: "wx-conv-1",
+        conversationType: "direct",
+        fromContactExternalId: "wx-user-1",
+        content: { type: "text", text: "one" },
+        externalId: "wx-msg-a",
+        receivedAt: 1,
+      },
+      {
+        conversationExternalId: "wx-conv-1",
+        conversationType: "direct",
+        fromContactExternalId: "wx-user-1",
+        content: { type: "text", text: "two" },
+        externalId: "wx-msg-b",
+        receivedAt: 2,
+      },
+    ]);
+    await queue.firstSent;
+    // scriptInbound() awaits each handler dispatch in a loop, but the
+    // handler itself is fire-and-forget — give the second enqueue a moment
+    // to land too.
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    expect(queue.sent).toHaveLength(2);
+    const envelopes = queue.sent.map((body) => JSON.parse(body) as InboundEventEnvelope);
+    expect(envelopes.map((e) => e.producer.incarnation)).toEqual([1, 1]);
+    expect(envelopes.map((e) => e.producer.cycle).sort()).toEqual([0, 1]);
+  });
+
+  it("resolves userId via the lazy D1 fallback when the client was only ever paired, never connectClient()'d", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    const adapter = new MockAdapter({ pairingOutcome: "success" });
+    const queue = capturingQueue();
+
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => {
+      instance.setAdapterFactoryForTesting(() => adapter);
+      instance.setQueueForTesting(queue);
+    });
+
+    const begin = await stub.beginPairing({ clientId, initiatedByUserId: userId });
+    expect(begin.ok).toBe(true);
+    if (!begin.ok) throw new Error("unreachable");
+    const submit = await stub.submitVerifyCode({
+      clientId,
+      pairingSessionId: begin.pairingSessionId,
+      code: "000000",
+    });
+    expect(submit.ok).toBe(true);
+
+    await scriptInboundInDO(stub, adapter, [
+      {
+        conversationExternalId: "wx-conv-lazy",
+        conversationType: "direct",
+        fromContactExternalId: "wx-user-lazy",
+        content: { type: "text", text: "hi" },
+        externalId: "wx-msg-lazy",
+        receivedAt: 5,
+      },
+    ]);
+    await queue.firstSent;
+
+    expect(queue.sent).toHaveLength(1);
+    const envelope = JSON.parse(queue.sent[0]!) as InboundEventEnvelope;
+    expect(envelope.userId).toBe(userId);
+  });
+
+  it("maps non-text (attachment) content into the envelope's attachment field, caption as body", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    const adapter = new MockAdapter();
+    const queue = capturingQueue();
+
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => {
+      instance.setAdapterFactoryForTesting(() => adapter);
+      instance.setQueueForTesting(queue);
+    });
+    await stub.connectClient({ clientId, reason: "user_request" });
+
+    await scriptInboundInDO(stub, adapter, [
+      {
+        conversationExternalId: "wx-conv-media",
+        conversationType: "direct",
+        fromContactExternalId: "wx-user-media",
+        content: {
+          type: "image",
+          attachment: { contentType: "image/png", sizeBytes: 1234 },
+          caption: "look at this",
+        },
+        externalId: "wx-msg-media",
+        receivedAt: 9,
+      },
+    ]);
+    await queue.firstSent;
+
+    const envelope = JSON.parse(queue.sent[0]!) as InboundEventEnvelope;
+    expect(envelope.message.contentType).toBe("image");
+    expect(envelope.message.body).toBe("look at this");
+    expect(envelope.message.attachment).toEqual({ contentType: "image/png", sizeBytes: 1234 });
+  });
+
+  it("a queue.send() failure is caught and logged, not thrown — the DO stays usable afterward", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    const adapter = new MockAdapter();
+
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => {
+      instance.setAdapterFactoryForTesting(() => adapter);
+      instance.setQueueForTesting({
+        send: () => Promise.reject(new Error("simulated queue outage")),
+      });
+    });
+    await stub.connectClient({ clientId, reason: "user_request" });
+
+    await scriptInboundInDO(stub, adapter, [
+      {
+        conversationExternalId: "wx-conv-fail",
+        conversationType: "direct",
+        fromContactExternalId: "wx-user-fail",
+        content: { type: "text", text: "will fail to enqueue" },
+        externalId: "wx-msg-fail",
+        receivedAt: 1,
+      },
+    ]);
+    // No promise to await here (the failure is swallowed internally) — give
+    // the fire-and-forget handler a moment, then prove the DO is unaffected.
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    const health = await stub.getHealth({ clientId });
+    expect(health.ok).toBe(true);
   });
 });

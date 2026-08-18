@@ -46,7 +46,26 @@
       "queues": {
         "producers": [
           { "binding": "INBOUND_QUEUE", "queue": "chat-gateway-inbound-dev" },
+          { "binding": "INBOUND_DLQ", "queue": "chat-gateway-inbound-dlq-dev" },
           { "binding": "OUTBOUND_QUEUE", "queue": "chat-gateway-outbound-dev" }
+        ],
+        // T3.4: our own consumer builds a rich DeadLetterEnvelope (wire.ts)
+        // and routes it to INBOUND_DLQ explicitly for every failure mode it
+        // recognises (malformed/unsupported-version/attempts-exhausted),
+        // then acks the original message — see
+        // apps/api/src/inbound-queue-consumer.ts. `dead_letter_queue` here
+        // is the platform-level backstop for what our code does NOT
+        // recognise (an uncaught exception in the handler itself), not the
+        // primary mechanism — Cloudflare's own automatic DLQ forwarding
+        // carries none of DeadLetterEnvelope's structure (attempts,
+        // stage, decoded payload), so relying on it alone would lose that.
+        "consumers": [
+          {
+            "queue": "chat-gateway-inbound-dev",
+            "max_batch_size": 10,
+            "max_retries": 3,
+            "dead_letter_queue": "chat-gateway-inbound-dlq-dev"
+          }
         ]
       }
     },
@@ -73,7 +92,16 @@
       "queues": {
         "producers": [
           { "binding": "INBOUND_QUEUE", "queue": "chat-gateway-inbound-staging" },
+          { "binding": "INBOUND_DLQ", "queue": "chat-gateway-inbound-dlq-staging" },
           { "binding": "OUTBOUND_QUEUE", "queue": "chat-gateway-outbound-staging" }
+        ],
+        "consumers": [
+          {
+            "queue": "chat-gateway-inbound-staging",
+            "max_batch_size": 10,
+            "max_retries": 3,
+            "dead_letter_queue": "chat-gateway-inbound-dlq-staging"
+          }
         ]
       }
     },
@@ -100,7 +128,16 @@
       "queues": {
         "producers": [
           { "binding": "INBOUND_QUEUE", "queue": "chat-gateway-inbound-prod" },
+          { "binding": "INBOUND_DLQ", "queue": "chat-gateway-inbound-dlq-prod" },
           { "binding": "OUTBOUND_QUEUE", "queue": "chat-gateway-outbound-prod" }
+        ],
+        "consumers": [
+          {
+            "queue": "chat-gateway-inbound-prod",
+            "max_batch_size": 10,
+            "max_retries": 3,
+            "dead_letter_queue": "chat-gateway-inbound-dlq-prod"
+          }
         ]
       }
     }

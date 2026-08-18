@@ -1,0 +1,306 @@
+import { env } from "cloudflare:workers";
+import { createExecutionContext, createMessageBatch, getQueueResult, waitOnExecutionContext } from "cloudflare:test";
+import { insertClient, insertUser } from "@chat-gateway/core";
+import { beforeEach, describe, expect, it } from "vitest";
+import { handleInboundQueueBatch, type InboundQueueConsumerEnv } from "../src/inbound-queue-consumer.js";
+import type { DeadLetterEnvelope, InboundEventEnvelope } from "@chat-gateway/contracts/wire";
+
+// T3.4 "Tests first" (real local Queues [MessageBatch/ack/retry simulation,
+// via cloudflare:test's createMessageBatch/getQueueResult] + real D1): 1,000
+// mock messages across 20 conversations is contracts/wire.queue-
+// sufficiency.test.ts's job (a sim-queue + node:sqlite proof that C1.5's
+// envelope shape is sufficient at all) — this file is the same three
+// assertions against the REAL consumer (handleInboundQueueBatch) and REAL
+// D1, at a scale that keeps a single test run fast rather than
+// re-proving 1,000-message throughput a second time.
+
+let userId: string;
+let clientId: string;
+
+function fakeDlq() {
+  const sent: DeadLetterEnvelope[] = [];
+  return {
+    sent,
+    send: (body: string) => {
+      sent.push(JSON.parse(body) as DeadLetterEnvelope);
+      return Promise.resolve({ metadata: { metrics: { backlogCount: 0, backlogBytes: 0 } } });
+    },
+  };
+}
+
+function testEnv(dlq: ReturnType<typeof fakeDlq>): InboundQueueConsumerEnv {
+  return { DB: env.DB, INBOUND_DLQ: dlq };
+}
+
+function makeEnvelope(index: number, conversationCount: number): InboundEventEnvelope {
+  const conversationIndex = index % conversationCount;
+  const sentAt = 1_760_000_000_000 + index * 1000;
+  return {
+    v: 1,
+    kind: "inbound_message",
+    envelopeId: `env-${index}`,
+    clientId,
+    userId,
+    platform: "wechat",
+    conversation: {
+      externalId: `wx-conv-${conversationIndex}`,
+      type: conversationIndex % 3 === 0 ? "group" : "direct",
+      displayName: `Conversation ${conversationIndex}`,
+      participantExternalIds: [`wx-user-${conversationIndex}`],
+    },
+    fromContactExternalId: `wx-user-${conversationIndex}`,
+    message: {
+      externalId: `wx-msg-${index}`,
+      contentType: "text",
+      body: `message ${index}`,
+      sentAt,
+    },
+    contextToken: `ctx-${conversationIndex}-${index}`,
+    receivedAt: sentAt + 25,
+    producer: { incarnation: 1, cycle: Math.floor(index / 10), producedAt: sentAt + 30 },
+  };
+}
+
+async function runBatch(bodies: string[], dlq: ReturnType<typeof fakeDlq>) {
+  const batch = createMessageBatch<string>(
+    "chat-gateway-inbound-dev",
+    bodies.map((body, i) => ({ id: `q-${i}`, timestamp: new Date(), attempts: 1, body })),
+  );
+  const ctx = createExecutionContext();
+  await handleInboundQueueBatch(batch, testEnv(dlq));
+  await waitOnExecutionContext(ctx);
+  return getQueueResult(batch, ctx);
+}
+
+beforeEach(async () => {
+  userId = crypto.randomUUID();
+  clientId = crypto.randomUUID();
+  const now = Date.now();
+  await insertUser(env.DB, { id: userId, email: `${userId}@example.com`, is_admin: 0, created_at: now, updated_at: now });
+  await insertClient(env.DB, {
+    id: clientId,
+    user_id: userId,
+    platform: "wechat",
+    status: "connected",
+    credential_blob: null,
+    key_id: null,
+    ilink_bot_id: null,
+    ilink_user_id: null,
+    base_url: null,
+    get_updates_buf: null,
+    allow_from: "[]",
+    last_successful_poll_at: null,
+    consecutive_failures: 0,
+    last_error_code: null,
+    health_updated_at: null,
+    created_at: now,
+    updated_at: now,
+  });
+});
+
+describe("handleInboundQueueBatch — exactly-once persistence across a batch", () => {
+  it("100 messages across 5 conversations land exactly once each, deduped by C1.1's UNIQUE(client_id, external_id)", async () => {
+    const MESSAGE_COUNT = 100;
+    const CONVERSATION_COUNT = 5;
+    const envelopes = Array.from({ length: MESSAGE_COUNT }, (_, i) => makeEnvelope(i, CONVERSATION_COUNT));
+
+    // 20 redeliveries: the same platform message, a fresh envelopeId — what
+    // at-least-once queue delivery actually looks like.
+    const redeliveries = Array.from({ length: 20 }, (_, i) => {
+      const source = envelopes[i * 4]!;
+      return { ...source, envelopeId: `${source.envelopeId}-redelivery` };
+    });
+
+    const bodies = [...envelopes, ...redeliveries].map((e) => JSON.stringify(e));
+    // Shuffle (fixed order swap) so redeliveries interleave with fresh
+    // traffic rather than trailing it, matching real unordered delivery.
+    for (let i = bodies.length - 1; i > 0; i--) {
+      const j = (i * 7919) % (i + 1);
+      [bodies[i], bodies[j]] = [bodies[j]!, bodies[i]!];
+    }
+
+    const dlq = fakeDlq();
+    const result = await runBatch(bodies, dlq);
+
+    expect(dlq.sent).toHaveLength(0);
+    expect(result.explicitAcks).toHaveLength(bodies.length);
+    expect(result.retryMessages).toHaveLength(0);
+
+    const messageCount = await env.DB.prepare("SELECT COUNT(*) AS n FROM messages WHERE client_id = ?")
+      .bind(clientId)
+      .first<{ n: number }>();
+    const distinctExternal = await env.DB.prepare(
+      "SELECT COUNT(DISTINCT external_id) AS n FROM messages WHERE client_id = ?",
+    )
+      .bind(clientId)
+      .first<{ n: number }>();
+    expect(messageCount?.n).toBe(MESSAGE_COUNT);
+    expect(distinctExternal?.n).toBe(MESSAGE_COUNT);
+
+    const conversationCount = await env.DB.prepare("SELECT COUNT(*) AS n FROM conversations WHERE client_id = ?")
+      .bind(clientId)
+      .first<{ n: number }>();
+    expect(conversationCount?.n).toBe(CONVERSATION_COUNT);
+
+    const contactCount = await env.DB.prepare("SELECT COUNT(*) AS n FROM contacts_cache WHERE client_id = ?")
+      .bind(clientId)
+      .first<{ n: number }>();
+    expect(contactCount?.n).toBe(CONVERSATION_COUNT);
+  });
+
+  it("leaves each conversation's context_token reflecting its most recent inbound message, under shuffled delivery", async () => {
+    const MESSAGE_COUNT = 40;
+    const CONVERSATION_COUNT = 4;
+    const envelopes = Array.from({ length: MESSAGE_COUNT }, (_, i) => makeEnvelope(i, CONVERSATION_COUNT));
+
+    const expected = new Map<string, { sentAt: number; token: string }>();
+    for (const e of envelopes) {
+      const key = e.conversation.externalId;
+      const current = expected.get(key);
+      if (!current || e.message.sentAt > current.sentAt) {
+        expected.set(key, { sentAt: e.message.sentAt, token: e.contextToken! });
+      }
+    }
+
+    const bodies = envelopes.map((e) => JSON.stringify(e));
+    for (let i = bodies.length - 1; i > 0; i--) {
+      const j = (i * 6151) % (i + 1);
+      [bodies[i], bodies[j]] = [bodies[j]!, bodies[i]!];
+    }
+
+    const dlq = fakeDlq();
+    await runBatch(bodies, dlq);
+
+    const rows = await env.DB.prepare("SELECT external_id, context_token FROM conversations WHERE client_id = ?")
+      .bind(clientId)
+      .all<{ external_id: string; context_token: string | null }>();
+    expect(rows.results).toHaveLength(CONVERSATION_COUNT);
+    for (const row of rows.results) {
+      expect(row.context_token).toBe(expected.get(row.external_id)!.token);
+    }
+  });
+});
+
+describe("handleInboundQueueBatch — poisoned messages reach the DLQ without blocking the queue", () => {
+  it("an undecodable body is DLQ'd at the decode stage and acked, healthy neighbours still persist", async () => {
+    const healthy = makeEnvelope(0, 1);
+    const bodies = [
+      JSON.stringify(healthy),
+      '{"v":1,"kind":"inbound_message","clientId":"not valid json',
+    ];
+
+    const dlq = fakeDlq();
+    const result = await runBatch(bodies, dlq);
+
+    expect(result.explicitAcks).toHaveLength(2);
+    expect(result.retryMessages).toHaveLength(0);
+    expect(dlq.sent).toHaveLength(1);
+    expect(dlq.sent[0]!.stage).toBe("decode");
+    expect(dlq.sent[0]!.failure.code).toBe("malformed");
+    expect(dlq.sent[0]!.failure.retryable).toBe(false);
+    expect(dlq.sent[0]!.payload.decoded).toBeUndefined();
+    expect(atob(dlq.sent[0]!.payload.raw)).toBe(bodies[1]);
+
+    const healthyRow = await env.DB.prepare("SELECT COUNT(*) AS n FROM messages WHERE client_id = ? AND external_id = ?")
+      .bind(clientId, healthy.message.externalId)
+      .first<{ n: number }>();
+    expect(healthyRow?.n).toBe(1);
+  });
+
+  it("a well-formed-JSON but undedupable envelope (no message.externalId) is DLQ'd at the validate stage, never inserted with a NULL external_id", async () => {
+    const malformed: Omit<InboundEventEnvelope, "message"> & { message: Omit<InboundEventEnvelope["message"], "externalId"> } = {
+      v: 1,
+      kind: "inbound_message",
+      envelopeId: "env-poison",
+      clientId,
+      userId,
+      platform: "wechat",
+      conversation: { externalId: "wx-conv-poison", type: "direct" },
+      fromContactExternalId: "wx-user-poison",
+      message: { contentType: "text", body: "no external id", sentAt: 1_760_000_000_000 },
+      receivedAt: 1_760_000_000_000,
+      producer: { incarnation: 1, cycle: 0, producedAt: 1_760_000_000_000 },
+    };
+
+    const dlq = fakeDlq();
+    const result = await runBatch([JSON.stringify(malformed)], dlq);
+
+    expect(result.explicitAcks).toHaveLength(1);
+    expect(dlq.sent).toHaveLength(1);
+    expect(dlq.sent[0]!.stage).toBe("validate");
+    expect(dlq.sent[0]!.payload.decoded).toBeDefined();
+    expect(dlq.sent[0]!.payload.originalEnvelopeId).toBe("env-poison");
+    expect(dlq.sent[0]!.payload.clientId).toBe(clientId);
+
+    const nullExternal = await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM messages WHERE client_id = ? AND external_id IS NULL",
+    )
+      .bind(clientId)
+      .first<{ n: number }>();
+    expect(nullExternal?.n).toBe(0);
+  });
+
+  it("a message that exceeds max attempts without persisting is DLQ'd at the persist stage instead of retried forever", async () => {
+    // clientId with no D1 row at all: the FK on messages.client_id makes
+    // every insert attempt fail, so this exercises the "give up after N
+    // attempts" path deterministically rather than needing to inject a
+    // fault into the DB layer itself.
+    const orphanClientId = crypto.randomUUID();
+    const envelope = makeEnvelope(0, 1);
+    envelope.clientId = orphanClientId;
+
+    const batch = createMessageBatch<string>("chat-gateway-inbound-dev", [
+      { id: "q-1", timestamp: new Date(), attempts: 3, body: JSON.stringify(envelope) },
+    ]);
+    const ctx = createExecutionContext();
+    const dlq = fakeDlq();
+    await handleInboundQueueBatch(batch, testEnv(dlq));
+    await waitOnExecutionContext(ctx);
+    const result = await getQueueResult(batch, ctx);
+
+    expect(result.explicitAcks).toHaveLength(1);
+    expect(result.retryMessages).toHaveLength(0);
+    expect(dlq.sent).toHaveLength(1);
+    expect(dlq.sent[0]!.stage).toBe("persist");
+    expect(dlq.sent[0]!.failure.code).toBe("persistence_failed");
+    expect(dlq.sent[0]!.attempts).toBe(3);
+  });
+
+  it("a message below max attempts that fails to persist is retried, not DLQ'd", async () => {
+    const orphanClientId = crypto.randomUUID();
+    const envelope = makeEnvelope(0, 1);
+    envelope.clientId = orphanClientId;
+
+    const batch = createMessageBatch<string>("chat-gateway-inbound-dev", [
+      { id: "q-1", timestamp: new Date(), attempts: 1, body: JSON.stringify(envelope) },
+    ]);
+    const ctx = createExecutionContext();
+    const dlq = fakeDlq();
+    await handleInboundQueueBatch(batch, testEnv(dlq));
+    await waitOnExecutionContext(ctx);
+    const result = await getQueueResult(batch, ctx);
+
+    expect(result.explicitAcks).toHaveLength(0);
+    expect(result.retryMessages).toHaveLength(1);
+    expect(dlq.sent).toHaveLength(0);
+  });
+});
+
+describe("handleInboundQueueBatch — redelivery dedup is a success, not a failure", () => {
+  it("a redelivered message (fresh envelopeId, same external_id) is acked, not retried or DLQ'd", async () => {
+    const envelope = makeEnvelope(0, 1);
+    const redelivery = { ...envelope, envelopeId: `${envelope.envelopeId}-redelivery` };
+
+    const dlq = fakeDlq();
+    const result = await runBatch([JSON.stringify(envelope), JSON.stringify(redelivery)], dlq);
+
+    expect(result.explicitAcks).toHaveLength(2);
+    expect(result.retryMessages).toHaveLength(0);
+    expect(dlq.sent).toHaveLength(0);
+
+    const row = await env.DB.prepare("SELECT COUNT(*) AS n FROM messages WHERE client_id = ? AND external_id = ?")
+      .bind(clientId, envelope.message.externalId)
+      .first<{ n: number }>();
+    expect(row?.n).toBe(1);
+  });
+});

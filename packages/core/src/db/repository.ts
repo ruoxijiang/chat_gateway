@@ -139,6 +139,104 @@ export async function getConversation(db: D1Database, id: string): Promise<Conve
   return db.prepare("SELECT * FROM conversations WHERE id = ?").bind(id).first<ConversationRow>();
 }
 
+/** T3.4's inbound consumer: a conversation is first observed via an inbound
+ * message, never created by the gateway (design-spec §5) — this is
+ * discovery-by-upsert, not the "creating chats" non-goal (§2), which is
+ * about originating conversations on the *platform*, not synchronizing our
+ * own read-only cache of one the platform already reported. `ON CONFLICT`
+ * targets schema.sql's `UNIQUE (client_id, external_id)`; `RETURNING id`
+ * hands back the existing row's id on a redelivery instead of the fresh one
+ * this call was prepared to insert, which is what makes this callable
+ * unconditionally rather than needing a pre-check SELECT (same reasoning as
+ * `getMessageByIdempotencyKey`'s neighbour, `insertMessage`, for the inbound
+ * dedup path below). `context_token` is deliberately NOT written here — it
+ * has its own guarded update, `updateContextTokenIfNewest`, because a plain
+ * upsert can't apply CONTEXT_TOKEN_RECENCY_RULE's ordering guard. */
+export async function upsertConversationOnObservation(
+  db: D1Database,
+  row: Omit<ConversationRow, "context_token">,
+): Promise<{ id: string }> {
+  const result = await db
+    .prepare(
+      `INSERT INTO conversations (id, client_id, type, external_id, display_name, participants, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(client_id, external_id) DO UPDATE SET
+         display_name = excluded.display_name,
+         participants = excluded.participants,
+         updated_at   = excluded.updated_at
+       RETURNING id`,
+    )
+    .bind(
+      row.id,
+      row.client_id,
+      row.type,
+      row.external_id,
+      row.display_name,
+      row.participants,
+      row.created_at,
+      row.updated_at,
+    )
+    .first<{ id: string }>();
+  // RETURNING always yields exactly one row for an INSERT-or-UPDATE that
+  // targeted a single conflict key; a null here would mean the statement
+  // itself is malformed, not a real "not found" case.
+  if (!result) throw new Error("upsertConversationOnObservation: RETURNING produced no row");
+  return result;
+}
+
+/** T3.4's inbound consumer: contacts_cache is read-only-of-the-platform
+ * (design-spec §5, `insertContact`'s own header comment) — this upsert only
+ * ever refreshes `updated_at` on a re-observation, never `display_name`
+ * (there is currently no inbound field that supplies one; WeChat's
+ * `getUpdates` doesn't return contact display names, only ids), so it
+ * cannot silently rewrite a display name discovered some other way. Not the
+ * §2 "editing contacts" non-goal — same reasoning as
+ * `upsertConversationOnObservation` above. */
+export async function upsertContactOnObservation(
+  db: D1Database,
+  row: Pick<ContactRow, "id" | "client_id" | "external_id" | "created_at" | "updated_at">,
+): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO contacts_cache (id, client_id, external_id, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(client_id, external_id) DO UPDATE SET updated_at = excluded.updated_at`,
+    )
+    .bind(row.id, row.client_id, row.external_id, row.created_at, row.updated_at)
+    .run();
+}
+
+/** `CONTEXT_TOKEN_RECENCY_RULE` (wire.ts), verbatim: guarded so a reordered
+ * or redelivered inbound message can never overwrite a newer one's token
+ * (Cloudflare Queues gives no ordering guarantee). MUST run after the
+ * message insert so the row it compares against is present — see
+ * wire.ts's own worked example. Returns whether the write actually
+ * happened, so a caller can distinguish "applied" from "correctly
+ * suppressed" without a second query. */
+export async function updateContextTokenIfNewest(
+  db: D1Database,
+  conversationId: string,
+  contextToken: string,
+  updatedAt: number,
+  sentAt: number,
+): Promise<boolean> {
+  const result = await db
+    .prepare(
+      `UPDATE conversations
+          SET context_token = ?, updated_at = ?
+        WHERE id = ?
+          AND NOT EXISTS (
+                SELECT 1 FROM messages m
+                 WHERE m.conversation_id = ?
+                   AND m.direction = 'inbound'
+                   AND m.sent_at > ?
+              )`,
+    )
+    .bind(contextToken, updatedAt, conversationId, conversationId, sentAt)
+    .run();
+  return (result.meta?.changes ?? 0) > 0;
+}
+
 export async function insertContact(db: D1Database, row: ContactRow): Promise<void> {
   await db
     .prepare(

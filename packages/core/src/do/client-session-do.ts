@@ -22,6 +22,7 @@ import type {
   ClientStatusState,
   Contact,
   EncryptedBlob,
+  InboundMessage,
   PlatformAdapter,
 } from "@chat-gateway/contracts/adapter";
 import type { PairingEvent } from "@chat-gateway/contracts/pairing-events";
@@ -35,6 +36,7 @@ import type {
   DisconnectArgs,
   DisconnectOk,
   GetHealthOk,
+  InboundEventEnvelope,
   RpcResult,
   SendArgs,
   SendOk,
@@ -46,7 +48,11 @@ import type {
   SubscribePairingOk,
   WireErrorCode,
 } from "@chat-gateway/contracts/wire";
-import { encodePairingStreamLine, forwardSubmitVerifyCode } from "@chat-gateway/contracts/wire";
+import {
+  encodePairingStreamLine,
+  forwardSubmitVerifyCode,
+  WIRE_VERSION,
+} from "@chat-gateway/contracts/wire";
 import {
   getClient,
   getConversation,
@@ -76,6 +82,16 @@ declare global {
   namespace Cloudflare {
     interface Env {
       DB: D1Database;
+      /** T3.4: the DO producer side of the inbound event path (§10). Body
+       *  is a JSON-stringified `InboundEventEnvelope`, sent with
+       *  `contentType: "text"` rather than the default "json" — see
+       *  `enqueueInboundEvent`'s comment for why: `DeadLetterEnvelope.
+       *  payload.raw` (wire.ts) is specified as "the original body bytes",
+       *  which only means something distinct from `JSON.stringify(decoded)`
+       *  if the wire body really is bytes/text, not an already-deserialized
+       *  object Cloudflare's default JSON content type would hand the
+       *  consumer instead. */
+      INBOUND_QUEUE: Queue<string>;
     }
   }
 }
@@ -140,6 +156,12 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
 
   private incarnation = 0;
   private clientId: string | undefined;
+  /** T3.4: denormalised onto every InboundEventEnvelope so the queue
+   * consumer can fan out webhooks without a `clients` lookup (wire.ts's
+   * own comment on `InboundEventEnvelope.userId`). Cached here (and
+   * persisted) rather than re-read from D1 per inbound message — see
+   * `resolveUserId()`. */
+  private userId: string | undefined;
   private status: ClientStatusState = "disconnected";
   private health: HealthState = defaultHealth();
   private pairingSnapshot: PairingSnapshotState | undefined;
@@ -171,6 +193,23 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
         "is a later phase's job (Phase 4/5) — tests must call setAdapterFactoryForTesting() first.",
     );
   };
+  /** T3.4: how many inbound events this incarnation has enqueued so far —
+   * `EnvelopeProducer.cycle`'s stand-in until T3.3's real alarm-driven poll
+   * loop exists to supply an actual poll-cycle number (design-spec §4.1).
+   * Deliberately in-memory only and NOT persisted: `cycle` is documented as
+   * scoped "within that incarnation" (wire.ts), so resetting it to 0 on
+   * every eviction/reincarnation is correct, not a gap — `incarnation`
+   * (which IS persisted) is what disambiguates envelopes across an
+   * eviction, per that same comment. */
+  private inboundEventCycle = 0;
+  /** Test-only override for the real `env.INBOUND_QUEUE` binding — same
+   * seam pattern as `adapterFactory` above (Cloudflare calls `new
+   * ClientSessionDO(ctx, env)` with a fixed signature, so there is no other
+   * way to inject a fake collaborator for a unit test). `Pick<Queue<string>,
+   * "send">` rather than the full `Queue` interface: nothing here needs
+   * `sendBatch`/`metrics`, so a bare `{ send }` object is all
+   * `setQueueForTesting()` needs to accept. */
+  private queueOverride: Pick<Queue<string>, "send"> | undefined;
 
   constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
     super(ctx, env);
@@ -180,6 +219,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
       await ctx.storage.put("incarnation", this.incarnation);
 
       this.clientId = await ctx.storage.get<string>("clientId");
+      this.userId = await ctx.storage.get<string>("userId");
       this.status = (await ctx.storage.get<ClientStatusState>("status")) ?? "disconnected";
       this.health = (await ctx.storage.get<HealthState>("health")) ?? defaultHealth();
       this.pairingSnapshot = await ctx.storage.get<PairingSnapshotState>("pairingSnapshot");
@@ -199,6 +239,12 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
   setAdapterFactoryForTesting(factory: () => PlatformAdapter): void {
     this.adapterFactory = factory;
     this.adapter = undefined;
+  }
+
+  /** T3.4: overrides `env.INBOUND_QUEUE` for a test — see `queueOverride`'s
+   * header. */
+  setQueueForTesting(queue: Pick<Queue<string>, "send">): void {
+    this.queueOverride = queue;
   }
 
   /** Forces a status transition without going through connectClient()'s
@@ -271,8 +317,116 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
   // ==========================================================================
 
   private getOrCreateAdapter(): PlatformAdapter {
-    if (!this.adapter) this.adapter = this.adapterFactory();
+    if (!this.adapter) {
+      this.adapter = this.adapterFactory();
+      // T3.4: wired once per fresh adapter instance, not per RPC call — an
+      // adapter created via connectClient() or beginPairing() may go on to
+      // deliver inbound messages any time afterward (in production, driven
+      // by T3.3's alarm loop; today, whenever the adapter's own transport
+      // decides to), and this is the DO's one persistent subscription to
+      // that stream for as long as this incarnation holds the adapter.
+      this.adapter.onInboundMessage((message) => {
+        void this.enqueueInboundEvent(message);
+      });
+    }
     return this.adapter;
+  }
+
+  /** T3.4: `InboundEventEnvelope.userId` is denormalised onto every
+   * envelope so the queue consumer can fan out webhooks without a
+   * `clients` lookup (wire.ts). Cached after the first resolution — see
+   * the `userId` field's header — because `connectClient()` doesn't run in
+   * every path that precedes an inbound message reaching this DO (a client
+   * confirmed via `beginPairing()`'s pairing flow never calls
+   * connectClient() at all). Returns undefined only if `this.clientId`
+   * itself is unset or D1 has no row for it — both of which are invariant
+   * violations this deep into the RPC surface, not expected traffic. */
+  private async resolveUserId(): Promise<string | undefined> {
+    if (this.userId !== undefined) return this.userId;
+    if (!this.clientId) return undefined;
+    const row = await getClient(this.env.DB, this.clientId);
+    if (!row) return undefined;
+    this.userId = row.user_id;
+    await this.ctx.storage.put("userId", row.user_id);
+    return this.userId;
+  }
+
+  /** T3.4's DO producer half of design-spec §10's inbound event path:
+   * `PlatformAdapter.onInboundMessage` → `InboundEventEnvelope` →
+   * `env.INBOUND_QUEUE`. The consumer half (apps/api's queue handler,
+   * persisting to conversations/messages/contacts_cache) is a separate
+   * Worker — this DO's only job is producing a well-formed envelope. Never
+   * throws: a malformed or unenqueueable inbound message is logged and
+   * dropped rather than crashing the adapter's dispatch loop, which this
+   * runs inside of (`getOrCreateAdapter()`'s onInboundMessage callback is
+   * synchronous and fire-and-forget, same reasoning as
+   * consumePairingEvents' "deliberately not ctx.waitUntil" — an inbound
+   * message is transient, not worth blocking eviction over). */
+  private async enqueueInboundEvent(message: InboundMessage): Promise<void> {
+    if (!this.clientId) {
+      SafeLogger.error("ClientSessionDO: inbound message arrived with no established clientId");
+      return;
+    }
+    const userId = await this.resolveUserId();
+    if (!userId) {
+      SafeLogger.error("ClientSessionDO: inbound message dropped — no user_id resolvable for this client");
+      return;
+    }
+
+    const cycle = this.inboundEventCycle;
+    this.inboundEventCycle += 1;
+
+    const content = message.content;
+    const envelope: InboundEventEnvelope = {
+      v: WIRE_VERSION,
+      kind: "inbound_message",
+      envelopeId: crypto.randomUUID(),
+      clientId: this.clientId,
+      userId,
+      platform: this.getOrCreateAdapter().platform,
+      conversation: {
+        externalId: message.conversationExternalId,
+        type: message.conversationType,
+        participantExternalIds: [message.fromContactExternalId],
+      },
+      fromContactExternalId: message.fromContactExternalId,
+      message: {
+        externalId: message.externalId,
+        contentType: content.type,
+        body: content.type === "text" ? content.text : content.caption,
+        attachment:
+          content.type === "text"
+            ? undefined
+            : {
+                attachmentId: content.attachment.id,
+                contentType: content.attachment.contentType,
+                sizeBytes: content.attachment.sizeBytes,
+                r2Key: content.attachment.r2Key,
+              },
+        // No platform-side timestamp exists on InboundMessage (C1.3) for
+        // any phase-1 adapter — WeChat's getUpdates wire shape
+        // (adapter-wechat-transport.ts WeixinMessageItem) carries none
+        // either — so this always takes envelope.message.sentAt's
+        // documented fallback ("receivedAt otherwise"), never the
+        // "platform's own timestamp" branch. Not a gap: the envelope's own
+        // doc comment anticipates exactly this case.
+        sentAt: message.receivedAt,
+      },
+      contextToken: message.contextToken,
+      receivedAt: message.receivedAt,
+      producer: { incarnation: this.incarnation, cycle, producedAt: Date.now() },
+    };
+
+    try {
+      const queue = this.queueOverride ?? this.env.INBOUND_QUEUE;
+      // contentType: "text", not the default "json" — see the INBOUND_QUEUE
+      // binding's own doc comment (declare global block above) for why.
+      await queue.send(JSON.stringify(envelope), { contentType: "text" });
+    } catch (e) {
+      SafeLogger.error("ClientSessionDO: failed to enqueue inbound event", {
+        detail: detailFromError(e),
+      });
+    }
   }
 
   /** Shared by every RPC: a DO instance, once bound to a clientId, must
@@ -398,6 +552,12 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
         false,
         "client has no stored credentials — pair via beginPairing() first",
       );
+    }
+    // Cheap eager cache — resolveUserId()'s lazy fallback exists for the
+    // beginPairing()-only path, where this D1 read never otherwise happens.
+    if (this.userId === undefined) {
+      this.userId = row.user_id;
+      await this.ctx.storage.put("userId", row.user_id);
     }
 
     const adapter = this.getOrCreateAdapter();
