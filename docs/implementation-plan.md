@@ -715,6 +715,21 @@ this rules out landing on Paid eventually — production-scale usage, especially
 DO duration, plausibly exceeds Free's daily caps — but that's a capacity
 decision for later, not a blocker for provisioning dev/staging/prod now.
 
+**Second correction (2026-08-18, found deploying to a real account):**
+the above is only true for Queues/DOs/D1/R2/KV in isolation. It missed
+`apps/api/wrangler.jsonc`'s `"limits": { "cpu_ms": 5000 }` (S0.4's
+recommendation for the WeChat adapter's media-upload path, design-spec.md
+§14) — `limits.cpu_ms` is itself a Workers Paid-plan-only config key; Free
+plan enforces a fixed CPU cap per invocation with no way to raise it via
+`wrangler.jsonc`, and a real deploy of `apps/api` fails outright with that
+key present on a Free-plan account, regardless of API token scopes. Net
+result: **the Workers Paid plan prerequisite is back**, not because of
+Queues/DOs, but because of this one setting — confirmed against a real
+deploy attempt, not assumed. Decision: keep `cpu_ms: 5000` as-is (it's
+correct forward-looking config for Phase 5, gated behind G1 and not yet
+implemented) and upgrade the account to Workers Paid, rather than stripping
+the setting now and re-adding it later.
+
 ### T2.4 [BUILD] Migrations from `contracts/schema.sql`
 - **Implements contract**: **C1.1**.
 - **Tests first** (L1, real local D1): migrations apply to an empty DB and are
