@@ -15,6 +15,16 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { applyEdits, modify } from "jsonc-parser";
+import {
+  bucketExists,
+  d1ConfigEdit,
+  extractDatabaseId,
+  extractKvId,
+  findD1Database,
+  findKvNamespace,
+  kvConfigEdit,
+  queueExists,
+} from "../test/provision-checks.mjs";
 
 const ENVIRONMENTS = ["dev", "staging", "prod"];
 const API_WRANGLER_CONFIG = "apps/api/wrangler.jsonc";
@@ -49,22 +59,17 @@ const configEdits = [];
   const existingDbs = JSON.parse(wrangler(["d1", "list", "--json"]));
   for (const env of ENVIRONMENTS) {
     const name = `chat-gateway-${env}`;
-    const found = existingDbs.find((db) => db.name === name);
+    const found = findD1Database(existingDbs, name);
     let databaseId;
     if (found) {
       databaseId = found.uuid;
       summary.existing.push(`D1 ${name}`);
     } else {
       const output = wrangler(["d1", "create", name]);
-      const match = output.match(/"database_id":\s*"([^"]+)"/);
-      if (!match) throw new Error(`d1 create ${name}: could not find database_id in output:\n${output}`);
-      databaseId = match[1];
+      databaseId = extractDatabaseId(output);
       summary.created.push(`D1 ${name}`);
     }
-    configEdits.push({
-      jsonPath: ["env", env, "d1_databases", 0, "database_id"],
-      value: databaseId,
-    });
+    configEdits.push(d1ConfigEdit(env, databaseId));
   }
 }
 
@@ -73,7 +78,7 @@ const configEdits = [];
   const existingBuckets = wrangler(["r2", "bucket", "list"]);
   for (const env of ENVIRONMENTS) {
     const name = `chat-gateway-media-${env}`;
-    if (new RegExp(`^name:\\s+${name}$`, "m").test(existingBuckets)) {
+    if (bucketExists(existingBuckets, name)) {
       summary.existing.push(`R2 ${name}`);
     } else {
       wrangler(["r2", "bucket", "create", name]);
@@ -87,22 +92,17 @@ const configEdits = [];
   const existingNamespaces = JSON.parse(wrangler(["kv", "namespace", "list"]));
   for (const env of ENVIRONMENTS) {
     const title = `chat-gateway-sessions-${env}`;
-    const found = existingNamespaces.find((ns) => ns.title === title);
+    const found = findKvNamespace(existingNamespaces, title);
     let id;
     if (found) {
       id = found.id;
       summary.existing.push(`KV ${title}`);
     } else {
       const output = wrangler(["kv", "namespace", "create", title]);
-      const match = output.match(/"id":\s*"([^"]+)"/);
-      if (!match) throw new Error(`kv namespace create ${title}: could not find id in output:\n${output}`);
-      id = match[1];
+      id = extractKvId(output);
       summary.created.push(`KV ${title}`);
     }
-    configEdits.push({
-      jsonPath: ["env", env, "kv_namespaces", 0, "id"],
-      value: id,
-    });
+    configEdits.push(kvConfigEdit(env, id));
   }
 }
 
@@ -112,10 +112,7 @@ const configEdits = [];
   for (const env of ENVIRONMENTS) {
     for (const kind of ["inbound", "inbound-dlq", "outbound", "outbound-dlq"]) {
       const name = `chat-gateway-${kind}-${env}`;
-      // Anchored on the table's cell delimiters, not a bare substring check
-      // (T2.3 review round 1) — "chat-gateway-inbound-dev" must not match
-      // inside a longer name like a hypothetical "...-dev-retry" row.
-      if (new RegExp(`\\u2502\\s*${name}\\s*\\u2502`).test(existingQueues)) {
+      if (queueExists(existingQueues, name)) {
         summary.existing.push(`Queue ${name}`);
       } else {
         wrangler(["queues", "create", name]);
