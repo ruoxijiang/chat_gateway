@@ -502,7 +502,18 @@ possibly `need_verifycode` (block on a **user-entered code shown in
 their WeChat app**, submitted via `POST /v1/clients/{id}/verify-code`)
 → possibly `scaned_but_redirect` (silent host switch, no UI change
 needed) → `expired` (auto-retry up to 3x, surfaced as "refreshing QR")
-→ `confirmed` or `binded_redirect` (treat as success). A 5-minute
+→ `confirmed`, or `binded_redirect` (already paired — surfaced to the
+client DO's caller as a `PairingEventFailed{reason: "already_bound"}`
+event, not `confirmed`; **correction from an earlier draft (Phase 1
+drift check, 2026-08-18)**: this section previously said "treat as
+success," but C1.5b's actual event union
+(`contracts/pairing-events.ts`) folds it into the *failure* union so the
+UI has exactly one failure branch to special-case, not two success
+paths — the underlying WeChat-side outcome is benign (the reference
+client keeps existing credentials, the DO's underlying client is fine),
+but the *event shape* for this specific pairing attempt is `failed`, and
+the UI must render it distinctly from a real failure per
+`pairing-events.ts`'s own documentation of this event). A 5-minute
 overall TTL applies. Plain `GET /v1/clients/{id}` polling from the
 browser can't represent this well — the client DO should expose pairing
 progress over **SSE** (settled choice, not "or a WebSocket" — see §4's
@@ -638,8 +649,14 @@ of one bot instance):
    their WeChat app, resubmit as `&verify_code=`), `verify_code_blocked`,
    `scaned_but_redirect` (switch subsequent polls to `redirect_host`),
    `expired` (re-issue a QR, the reference client caps this at 3
-   refreshes), `binded_redirect` (already paired — treat as success, no
-   new token), `confirmed`.
+   refreshes), `binded_redirect` (already paired — benign at the wire
+   protocol level, no new token needed, the existing credentials are
+   fine), `confirmed`. **Note (Phase 1 drift check, 2026-08-18):** this
+   wire-level benignity does not mean C1.5b's `PairingEvent` union
+   surfaces `binded_redirect` as `confirmed` — see §11's correction
+   above, it is a `failed{reason: "already_bound"}` event instead, so the
+   UI has one failure branch to special-case rather than a second success
+   path.
 3. On `confirmed`: response has `bot_token`, `ilink_bot_id` (this
    client's stable account id), `baseurl` (use for subsequent calls if
    present), `ilink_user_id` (the WeChat user who scanned — the bot
