@@ -1,0 +1,10 @@
+packages:
+  - "packages/*"
+  - "packages/adapters/*"
+  - "apps/*"
+  - "contracts"
+  - "migrations"
+  - "spikes/*"
+allowBuilds:
+  esbuild: true
+  workerd: true

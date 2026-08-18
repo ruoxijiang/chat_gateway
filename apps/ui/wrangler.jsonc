@@ -1,0 +1,15 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "chat-gateway-ui",
+  "main": "src/index.ts",
+  // T2.1 skeleton only — bindings, environments, and the >=2026-08-04 floor
+  // this date must clear are T2.2's job (implementation-plan.md).
+  "compatibility_date": "2026-08-18",
+  "assets": {
+    "directory": "./public",
+    "not_found_handling": "single-page-application",
+    // Scoped to the pairing-events route once it exists (§11); everything
+    // else serves as a plain cached static asset (design-spec.md §4 DEVIATION).
+    "run_worker_first": ["/api/pairing-events"]
+  }
+}

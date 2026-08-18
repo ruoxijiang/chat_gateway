@@ -1,0 +1,14 @@
+{
+  "name": "@chat-gateway/core",
+  "private": true,
+  "type": "module",
+  "version": "0.0.0",
+  "description": "Platform-agnostic domain logic, redaction, and the DO package. apps/api may import this; apps/mcp must not (design-spec.md §4, CLAUDE.md §6).",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  }
+}

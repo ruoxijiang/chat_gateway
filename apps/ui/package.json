@@ -1,0 +1,12 @@
+{
+  "name": "@chat-gateway/ui",
+  "private": true,
+  "type": "module",
+  "version": "0.0.0",
+  "description": "Static assets + pairing SSE endpoint, on Workers static assets, not Pages (design-spec.md §4 DEVIATION, docs/decisions/0002-platform-choices.md).",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "dev": "wrangler dev"
+  }
+}

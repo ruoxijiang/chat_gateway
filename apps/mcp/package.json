@@ -1,0 +1,12 @@
+{
+  "name": "@chat-gateway/mcp",
+  "private": true,
+  "type": "module",
+  "version": "0.0.0",
+  "description": "MCP Worker — thin typed proxy over REST, no business logic (design-spec.md §4, CLAUDE.md §6). Must never depend on @chat-gateway/core.",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "dev": "wrangler dev"
+  }
+}

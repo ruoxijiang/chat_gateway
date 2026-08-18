@@ -1,2 +1,5 @@
 reference/
 node_modules/
+.wrangler/
+dist/
+*.tsbuildinfo

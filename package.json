@@ -1,0 +1,25 @@
+{
+  "name": "chat-gateway",
+  "private": true,
+  "type": "module",
+  "description": "Multi-tenant chat gateway on Cloudflare Workers/Pages/Durable Objects. See docs/design-spec.md and docs/implementation-plan.md.",
+  "engines": {
+    "node": ">=24"
+  },
+  "packageManager": "pnpm@11.22.0",
+  "scripts": {
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "pnpm -r --workspace-concurrency=1 run typecheck",
+    "arch:check": "vitest run test/architecture.test.ts"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-pool-workers": "^0.21.3",
+    "@cloudflare/workers-types": "^5.20260817.1",
+    "@types/node": "^24.13.3",
+    "dependency-cruiser": "^18.2.0",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.10",
+    "wrangler": "^4.123.0"
+  }
+}
