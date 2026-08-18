@@ -10,13 +10,22 @@ export default defineConfig({
       provider: "v8",
       include: ["src/**"],
       // src/index.ts: a pure re-export barrel, nothing to cover.
-      // src/db, src/do: exercised for real, but only via apps/api's L1
-      // (workerd) tests — @vitest/coverage-v8 cannot instrument inside
-      // workerd (Node's inspector Session API isn't implemented there;
-      // confirmed empirically during T2.8, not assumed). Their correctness
-      // is verified by apps/api's own passing test count
-      // (db-constraints.test.ts, db-foreign-keys.test.ts), not this metric.
-      exclude: ["src/**/*.test.ts", "src/index.ts", "src/db/**", "src/do/**"],
+      // src/db/**: every function takes a D1Database and is a thin SQL
+      // wrapper, exercised for real only via apps/api's L1 (workerd) tests
+      // — @vitest/coverage-v8 cannot instrument inside workerd (Node's
+      // inspector Session API isn't implemented there; confirmed
+      // empirically during T2.8, not assumed). Verified by apps/api's own
+      // passing test count (db-constraints.test.ts, db-foreign-keys.test.ts),
+      // not this metric.
+      // src/do/client-session-do.ts specifically (not the whole src/do/**
+      // directory, narrowed in T3.2 once that directory grew beyond the
+      // placeholder DO class): imports cloudflare:workers' DurableObject
+      // and D1Database-typed env, so it has the same workerd-only
+      // instrumentation gap — verified by apps/api/test/client-session-do.test.ts's
+      // own passing count instead. health-throttle.ts and
+      // pairing-registry.ts, also under src/do/, need neither and are
+      // genuinely L0-covered here.
+      exclude: ["src/**/*.test.ts", "src/index.ts", "src/db/**", "src/do/client-session-do.ts"],
       // plan §3.5: "line coverage below 90% in packages/core... ratcheting
       // upward only." autoUpdate is Vitest's own native mechanism for
       // exactly that — bumps this number up in this file when real coverage
@@ -26,7 +35,7 @@ export default defineConfig({
       // number up is a deliberate local/reviewed action, not a side effect
       // of a CI run.
       thresholds: {
-        lines: 98.95,
+        lines: 99.1,
         autoUpdate: true,
       },
     },

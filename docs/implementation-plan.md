@@ -600,12 +600,24 @@ plan §4. ~1 week; independently reviewable, so parallelisable across people.
 
 ### C1.5 [CONTRACT] Internal wire contracts: RPC, queues, webhooks
 - **Contains**:
-  - **Worker → DO RPC**: `connect`, `disconnect`, `send`, `setTyping`,
+  - **Worker → DO RPC**: `connectClient`, `disconnect`, `send`, `setTyping`,
     `getHealth`, `beginPairing`, `submitVerifyCode`, `subscribePairing` — typed
     args and results, including the §13 health triple, **and an explicit
     statement of how the DO forwards `submitVerifyCode`/`subscribePairing` into
     the adapter's `PairingSession`** (v1 put these on the DO with nothing saying
     how they reached the adapter).
+
+    **Correction (T3.2, 2026-08-18):** named `connect` through Phase 1. Renamed
+    to `connectClient` — `DurableObject` (`@cloudflare/workers-types`) reserves
+    a `connect(socket: Socket)` lifecycle hook for the TCP Sockets API on every
+    subclass, so `ClientSessionDO` cannot implement `ClientSessionRpc` with a
+    same-named, incompatibly-signatured `connect` member; confirmed by `tsc`
+    rejecting the override, not assumed. Also fixed in the same task: `SetTypingOk`
+    was `Record<string, never>`, unsatisfiable inside `RpcResult<T>` (`{ok:true}
+    & T` needs `true` to conform to `T`'s index signature, and that signature
+    demanded `never`) — changed to `Record<never, never>`. Neither defect was
+    caught by C1.4/C1.5's FINAL review because no Phase 1 test ever constructed
+    a real value of either type, only used them in type positions.
   - **Queue envelopes**: inbound-event and outbound-send shapes, `idempotency_key`
     propagation (§5/§10), DLQ metadata.
   - **Webhook payloads**: `message.received`, `client.needs_reauth` (§11), HMAC

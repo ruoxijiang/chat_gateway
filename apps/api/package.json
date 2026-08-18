@@ -7,6 +7,9 @@
   "dependencies": {
     "@chat-gateway/core": "workspace:*"
   },
+  "devDependencies": {
+    "@chat-gateway/adapter-mock": "workspace:*"
+  },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

@@ -50,6 +50,10 @@ importers:
       '@chat-gateway/core':
         specifier: workspace:*
         version: link:../../packages/core
+    devDependencies:
+      '@chat-gateway/adapter-mock':
+        specifier: workspace:*
+        version: link:../../packages/adapters/mock
 
   apps/mcp: {}
 

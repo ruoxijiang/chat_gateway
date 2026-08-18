@@ -65,6 +65,54 @@ export async function getClient(db: D1Database, id: string): Promise<ClientRow |
   return db.prepare("SELECT * FROM clients WHERE id = ?").bind(id).first<ClientRow>();
 }
 
+/** §13's throttled write-through (T3.2: "fires on transition and on
+ * interval, not per cycle") — the DO is the sole writer of these columns.
+ * No `status`/credential columns here: those go through their own,
+ * separate update paths (status transitions are a distinct concern from
+ * health telemetry, and credentials never round-trip through the DO's
+ * health-write path at all). */
+export async function updateClientHealth(
+  db: D1Database,
+  id: string,
+  health: Pick<
+    ClientRow,
+    "last_successful_poll_at" | "consecutive_failures" | "last_error_code" | "health_updated_at"
+  >,
+): Promise<void> {
+  await db
+    .prepare(
+      `UPDATE clients SET
+        last_successful_poll_at = ?, consecutive_failures = ?, last_error_code = ?, health_updated_at = ?,
+        updated_at = ?
+      WHERE id = ?`,
+    )
+    .bind(
+      health.last_successful_poll_at,
+      health.consecutive_failures,
+      health.last_error_code,
+      health.health_updated_at,
+      health.health_updated_at,
+      id,
+    )
+    .run();
+}
+
+/** The DO is also the sole writer of `status` (design-spec §4: "the API
+ * Worker never talks to a platform directly; it always routes through the
+ * owning client's DO"), on pairing outcomes, connect/disconnect, and
+ * reauth transitions. */
+export async function updateClientStatus(
+  db: D1Database,
+  id: string,
+  status: ClientRow["status"],
+  updatedAt: number,
+): Promise<void> {
+  await db
+    .prepare("UPDATE clients SET status = ?, updated_at = ? WHERE id = ?")
+    .bind(status, updatedAt, id)
+    .run();
+}
+
 export async function insertConversation(db: D1Database, row: ConversationRow): Promise<void> {
   await db
     .prepare(
@@ -85,6 +133,10 @@ export async function insertConversation(db: D1Database, row: ConversationRow): 
       row.updated_at,
     )
     .run();
+}
+
+export async function getConversation(db: D1Database, id: string): Promise<ConversationRow | null> {
+  return db.prepare("SELECT * FROM conversations WHERE id = ?").bind(id).first<ConversationRow>();
 }
 
 export async function insertContact(db: D1Database, row: ContactRow): Promise<void> {
@@ -145,6 +197,25 @@ export async function getMessage(db: D1Database, id: string): Promise<MessageRow
   return db.prepare("SELECT * FROM messages WHERE id = ?").bind(id).first<MessageRow>();
 }
 // No deleteMessage here (design-spec §2 non-goal, schema.sql's own header).
+
+/** Backs SendOk.deduplicated (C1.5): a repeated `idempotencyKey` for the
+ * same client must return the original row instead of calling
+ * adapter.sendMessage() a second time — unlike inbound dedup (which lets
+ * the UNIQUE constraint discard a duplicate insert after the fact, since a
+ * discarded insert has no side effect), outbound dedup has to happen
+ * *before* the send: calling the adapter again would re-send on the real
+ * platform. A pre-check SELECT is the correct shape here, not a shortcut
+ * around the constraint. */
+export async function getMessageByIdempotencyKey(
+  db: D1Database,
+  clientId: string,
+  idempotencyKey: string,
+): Promise<MessageRow | null> {
+  return db
+    .prepare("SELECT * FROM messages WHERE client_id = ? AND idempotency_key = ?")
+    .bind(clientId, idempotencyKey)
+    .first<MessageRow>();
+}
 
 export async function insertOAuthClient(db: D1Database, row: OAuthClientRow): Promise<void> {
   await db

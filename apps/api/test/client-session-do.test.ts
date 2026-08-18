@@ -1,0 +1,459 @@
+import { env } from "cloudflare:workers";
+import { evictDurableObject, runInDurableObject } from "cloudflare:test";
+import { insertClient, insertConversation, insertUser } from "@chat-gateway/core";
+import { MockAdapter } from "@chat-gateway/adapter-mock";
+import { beforeEach, describe, expect, it } from "vitest";
+import type { ClientSessionDO } from "@chat-gateway/core";
+
+type DebugState = Awaited<ReturnType<ClientSessionDO["getDebugStateForTesting"]>>;
+
+// T3.2 "Tests first": every C1.5 RPC round-trips with contract-shaped
+// args/results; an eviction-simulation test proves credentials, poll
+// cursor, pairing state, health counters, and rate-limit counters survive;
+// getHealth() returns the §13 triple; the throttled health write-through
+// fires on transition and on interval, not per cycle.
+
+let userId: string;
+let clientId: string;
+let conversationId: string;
+
+async function seedClient(overrides: Partial<Parameters<typeof insertClient>[1]> = {}) {
+  const now = Date.now();
+  await insertUser(env.DB, { id: userId, email: `${userId}@example.com`, is_admin: 0, created_at: now, updated_at: now });
+  await insertClient(env.DB, {
+    id: clientId,
+    user_id: userId,
+    platform: "wechat",
+    status: "pairing",
+    credential_blob: new TextEncoder().encode("fake-ciphertext").buffer as ArrayBuffer,
+    key_id: "v1",
+    ilink_bot_id: null,
+    ilink_user_id: null,
+    base_url: null,
+    get_updates_buf: null,
+    allow_from: "[]",
+    last_successful_poll_at: null,
+    consecutive_failures: 0,
+    last_error_code: null,
+    health_updated_at: null,
+    created_at: now,
+    updated_at: now,
+    ...overrides,
+  });
+  await insertConversation(env.DB, {
+    id: conversationId,
+    client_id: clientId,
+    type: "direct",
+    external_id: "wechat-user-1",
+    context_token: "ctx-token-1",
+    display_name: null,
+    participants: "[]",
+    created_at: now,
+    updated_at: now,
+  });
+}
+
+function stubFor(id: string) {
+  return env.CLIENT_SESSION.getByName(id);
+}
+
+/** Injects a fresh MockAdapter into the DO instance the stub currently
+ * addresses. Must be called (again, after any eviction) before an RPC that
+ * needs the adapter — the factory is heap-only by design (T3.2's own
+ * "Test-only surface" header comment). */
+async function injectMockAdapter(
+  stub: ReturnType<typeof stubFor>,
+  options?: ConstructorParameters<typeof MockAdapter>[0],
+) {
+  await runInDurableObject<ClientSessionDO, void>(stub, (instance) => {
+    instance.setAdapterFactoryForTesting(() => new MockAdapter(options));
+  });
+}
+
+beforeEach(() => {
+  userId = crypto.randomUUID();
+  clientId = crypto.randomUUID();
+  conversationId = crypto.randomUUID();
+});
+
+describe("connectClient", () => {
+  it("round-trips: connects a client with stored credentials via the injected adapter", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    await injectMockAdapter(stub);
+
+    const result = await stub.connectClient({ clientId, reason: "user_request" });
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error("unreachable");
+    expect(result.status.state).toBe("connected");
+    expect(result.incarnation).toBe(1);
+  });
+
+  it("client_wrong_state when the client has never been paired (no credential_blob)", async () => {
+    await seedClient({ credential_blob: null, key_id: null });
+    const stub = stubFor(clientId);
+    await injectMockAdapter(stub);
+
+    const result = await stub.connectClient({ clientId, reason: "user_request" });
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("unreachable");
+    expect(result.error.code).toBe("client_wrong_state");
+    expect(result.error.retryable).toBe(false);
+  });
+
+  it("client_not_found for a clientId with no D1 row", async () => {
+    const stub = stubFor(clientId);
+    await injectMockAdapter(stub);
+    const result = await stub.connectClient({ clientId, reason: "user_request" });
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("unreachable");
+    expect(result.error.code).toBe("client_not_found");
+  });
+
+  it("client_not_found when a second clientId is sent to a DO instance already bound to a different one", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    await injectMockAdapter(stub);
+    await stub.connectClient({ clientId, reason: "user_request" });
+
+    const otherClientId = crypto.randomUUID();
+    const result = await stub.connectClient({ clientId: otherClientId, reason: "user_request" });
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("unreachable");
+    expect(result.error.code).toBe("client_not_found");
+  });
+});
+
+describe("disconnect", () => {
+  it("user_removed transitions status to disconnected", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    await injectMockAdapter(stub);
+    await stub.connectClient({ clientId, reason: "user_request" });
+
+    const result = await stub.disconnect({ clientId, reason: "user_removed" });
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error("unreachable");
+    expect(result.status.state).toBe("disconnected");
+  });
+
+  it("idle does not change status — the client stays logically connected (§4.2 cost ladder)", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    await injectMockAdapter(stub);
+    await stub.connectClient({ clientId, reason: "user_request" });
+
+    const result = await stub.disconnect({ clientId, reason: "idle" });
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error("unreachable");
+    expect(result.status.state).toBe("connected");
+  });
+});
+
+describe("send", () => {
+  async function connectedStub() {
+    await seedClient();
+    const stub = stubFor(clientId);
+    await injectMockAdapter(stub);
+    await stub.connectClient({ clientId, reason: "user_request" });
+    return stub;
+  }
+
+  it("round-trips a send against MockAdapter and persists a messages row", async () => {
+    const stub = await connectedStub();
+    const idempotencyKey = crypto.randomUUID();
+    const result = await stub.send({
+      clientId,
+      conversationId,
+      content: { type: "text", text: "hello" },
+      idempotencyKey,
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error("unreachable");
+    expect(result.deduplicated).toBe(false);
+    expect(result.queued).toBe(false);
+    expect(typeof result.messageId).toBe("string");
+  });
+
+  it("deduplicates a repeated idempotencyKey without a second adapter call", async () => {
+    const stub = await connectedStub();
+    const idempotencyKey = crypto.randomUUID();
+    const first = await stub.send({
+      clientId,
+      conversationId,
+      content: { type: "text", text: "hello" },
+      idempotencyKey,
+    });
+    expect(first.ok).toBe(true);
+    const second = await stub.send({
+      clientId,
+      conversationId,
+      content: { type: "text", text: "a different body — must not matter" },
+      idempotencyKey,
+    });
+    expect(second.ok).toBe(true);
+    if (!first.ok || !second.ok) throw new Error("unreachable");
+    expect(second.deduplicated).toBe(true);
+    expect(second.messageId).toBe(first.messageId);
+  });
+
+  it("client_needs_reauth fails fast rather than holding for the cooldown (§11)", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    await injectMockAdapter(stub);
+    // Establish clientId via a real connectClient() first (needs_reauth is
+    // reached from an already-connected state in reality, via T3.3's poll
+    // loop — never via connectClient() itself, which MockAdapter always
+    // resolves to "connected").
+    await stub.connectClient({ clientId, reason: "user_request" });
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => instance.setStatusForTesting("needs_reauth"));
+
+    const result = await stub.send({
+      clientId,
+      conversationId,
+      content: { type: "text", text: "hi" },
+      idempotencyKey: crypto.randomUUID(),
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("unreachable");
+    expect(result.error.code).toBe("client_needs_reauth");
+  });
+});
+
+describe("setTyping", () => {
+  it("capability_unsupported (501 at the API edge) when capabilities.typing is false, never a silent success", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    await injectMockAdapter(stub, { capabilities: { typing: false } });
+    await stub.connectClient({ clientId, reason: "user_request" });
+
+    const result = await stub.setTyping({ clientId, conversationId, on: true });
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("unreachable");
+    expect(result.error.code).toBe("capability_unsupported");
+  });
+
+  it("round-trips successfully when capabilities.typing is true", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    await injectMockAdapter(stub, { capabilities: { typing: true } });
+    await stub.connectClient({ clientId, reason: "user_request" });
+
+    const result = await stub.setTyping({ clientId, conversationId, on: true });
+    expect(result.ok).toBe(true);
+  });
+});
+
+describe("getHealth", () => {
+  it("returns the §13 triple (status, last-poll/failure telemetry, incarnation)", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    await injectMockAdapter(stub);
+    await stub.connectClient({ clientId, reason: "user_request" });
+
+    const result = await stub.getHealth({ clientId });
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error("unreachable");
+    expect(result.health).toMatchObject({
+      clientId,
+      status: "connected",
+      consecutiveFailures: 0,
+      incarnation: 1,
+    });
+  });
+});
+
+describe("beginPairing / submitVerifyCode / subscribePairing", () => {
+  it("round-trips the full success sequence including the blocking verify-code wait", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    await injectMockAdapter(stub, { pairingOutcome: "success" });
+
+    const begin = await stub.beginPairing({ clientId, initiatedByUserId: userId });
+    expect(begin.ok).toBe(true);
+    if (!begin.ok) throw new Error("unreachable");
+    expect(typeof begin.pairingSessionId).toBe("string");
+
+    const sub1 = await stub.subscribePairing({ clientId, pairingSessionId: begin.pairingSessionId });
+    expect(sub1.ok).toBe(true);
+    if (!sub1.ok) throw new Error("unreachable");
+    // NOT asserted as exactly "qr_issued": the DO's background consumer
+    // (consumePairingEvents) can race ahead of this RPC round-trip and
+    // advance past it before subscribePairing() is even called — realistic
+    // and expected (design-spec §11's resume model: "whichever... best
+    // describes where the pairing session currently is," not a frozen
+    // first frame). Only "defined, and a real C1.5b event type" is
+    // guaranteed.
+    expect(sub1.snapshot).toBeDefined();
+
+    // Drain the live stream in the background while driving the code
+    // submission — the DO's own consumePairingEvents() is what advances
+    // the session forward regardless of whether anyone reads this stream.
+    // One read() is not guaranteed to align with one encodePairingStreamLine()
+    // enqueue (PAIRING_STREAM_FRAMING is ndjson-utf8-lf, not length-prefixed),
+    // so this buffers and splits on '\n' rather than assuming 1 read = 1 line.
+    let buffered = "";
+    const lines: string[] = [];
+    const reader = sub1.events.getReader();
+    const decoder = new TextDecoder();
+    const drain = (async () => {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffered += decoder.decode(value, { stream: true });
+        let newlineIndex: number;
+        while ((newlineIndex = buffered.indexOf("\n")) !== -1) {
+          lines.push(buffered.slice(0, newlineIndex));
+          buffered = buffered.slice(newlineIndex + 1);
+        }
+      }
+    })();
+
+    // Give the background consumer a moment to reach verify_code_required.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const submit = await stub.submitVerifyCode({
+      clientId,
+      pairingSessionId: begin.pairingSessionId,
+      code: "000000",
+    });
+    expect(submit.ok).toBe(true);
+
+    await drain;
+    const events = lines.map((line) => JSON.parse(line) as { type: string });
+    expect(events[events.length - 1]?.type).toBe("confirmed");
+
+    const health = await stub.getHealth({ clientId });
+    expect(health.ok).toBe(true);
+    if (!health.ok) throw new Error("unreachable");
+    expect(health.health.status).toBe("connected");
+  });
+
+  it("submitVerifyCode is pairing_session_not_found for an unknown handle", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    await injectMockAdapter(stub);
+    await stub.connectClient({ clientId, reason: "user_request" });
+
+    const result = await stub.submitVerifyCode({ clientId, pairingSessionId: "does-not-exist", code: "000000" });
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("unreachable");
+    expect(result.error.code).toBe("pairing_session_not_found");
+  });
+});
+
+describe("listContactsLive", () => {
+  it("capability_unsupported when capabilities.roster is false (WeChat's real default)", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    await injectMockAdapter(stub); // WeChat defaults: roster false
+    await stub.connectClient({ clientId, reason: "user_request" });
+
+    const result = await stub.listContactsLive({ clientId, conversationId });
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("unreachable");
+    expect(result.error.code).toBe("capability_unsupported");
+  });
+});
+
+describe("health write-through throttle (T3.2: fires on transition and on interval, not per cycle)", () => {
+  it("a status transition (pairing -> connected via connectClient) writes health/status through to D1 immediately", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    await injectMockAdapter(stub);
+    await stub.connectClient({ clientId, reason: "user_request" });
+
+    const row = await env.DB.prepare("SELECT status, health_updated_at FROM clients WHERE id = ?")
+      .bind(clientId)
+      .first<{ status: string; health_updated_at: number | null }>();
+    expect(row?.status).toBe("connected");
+    expect(row?.health_updated_at).not.toBeNull();
+  });
+
+  it("recordHealthEventForTesting with no status change does not write through before the interval elapses", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    await injectMockAdapter(stub);
+    await stub.connectClient({ clientId, reason: "user_request" }); // establishes clientId + first write-through
+
+    const afterConnect = await env.DB.prepare("SELECT consecutive_failures FROM clients WHERE id = ?")
+      .bind(clientId)
+      .first<{ consecutive_failures: number }>();
+    expect(afterConnect?.consecutive_failures).toBe(0);
+
+    await runInDurableObject<ClientSessionDO, void>(stub, async (instance) => {
+      await instance.recordHealthEventForTesting({ success: false, errorCode: "-14" });
+    });
+
+    // DO storage reflects it immediately (proven by the eviction test below);
+    // D1 does not, because no status change occurred and the interval has
+    // not elapsed.
+    const stillStale = await env.DB.prepare("SELECT consecutive_failures FROM clients WHERE id = ?")
+      .bind(clientId)
+      .first<{ consecutive_failures: number }>();
+    expect(stillStale?.consecutive_failures).toBe(0);
+  });
+});
+
+describe("eviction survival (discard the instance via evictDurableObject, re-enter)", () => {
+  it("credentials, poll cursor, pairing state, health counters, and rate-limit counters all survive", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    await injectMockAdapter(stub);
+
+    await stub.connectClient({ clientId, reason: "user_request" });
+    await runInDurableObject<ClientSessionDO, void>(stub, async (instance) => {
+      await instance.setPollCursorForTesting("cursor-abc-123");
+      await instance.setRateLimitCountersForTesting({ windowStart: 1_000, count: 7 });
+      await instance.recordHealthEventForTesting({ success: false, errorCode: "-14" });
+    });
+
+    const before = await runInDurableObject<ClientSessionDO, DebugState>(stub, (instance) => instance.getDebugStateForTesting());
+    expect(before.incarnation).toBe(1);
+
+    await evictDurableObject(stub);
+
+    // Fresh incarnation — re-inject the (heap-only) adapter factory before
+    // any RPC that would need it; connectClient() proves credentials are
+    // still reachable and usable post-eviction (D1-backed, not DO-storage
+    // cached — see client-session-do.ts's own header on this).
+    await injectMockAdapter(stub);
+    const reconnect = await stub.connectClient({ clientId, reason: "rehydrate" });
+    expect(reconnect.ok).toBe(true);
+    if (!reconnect.ok) throw new Error("unreachable");
+    expect(reconnect.incarnation).toBe(2);
+
+    const after = await runInDurableObject<ClientSessionDO, DebugState>(stub, (instance) => instance.getDebugStateForTesting());
+    expect(after.incarnation).toBe(2);
+    expect(after.pollCursor).toBe("cursor-abc-123");
+    expect(after.rateLimitCounters).toEqual({ windowStart: 1_000, count: 7 });
+    expect(after.health.consecutiveFailures).toBe(1);
+    expect(after.health.lastErrorCode).toBe("-14");
+  });
+
+  it("pairing state (the serialisable snapshot, not the live PairingSession — see wire.ts's own header) survives eviction mid-pairing", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    await injectMockAdapter(stub, { pairingOutcome: "success" });
+
+    const begin = await stub.beginPairing({ clientId, initiatedByUserId: userId });
+    expect(begin.ok).toBe(true);
+    if (!begin.ok) throw new Error("unreachable");
+
+    await evictDurableObject(stub);
+
+    const after = await runInDurableObject<ClientSessionDO, DebugState>(stub, (instance) => instance.getDebugStateForTesting());
+    expect(after.pairingSnapshot?.pairingSessionId).toBe(begin.pairingSessionId);
+
+    // The live PairingSession itself does NOT survive (heap-only, by
+    // design) — a post-eviction submitVerifyCode() against the same handle
+    // is pairing_session_not_found, not a resumed session.
+    const result = await stub.submitVerifyCode({
+      clientId,
+      pairingSessionId: begin.pairingSessionId,
+      code: "000000",
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("unreachable");
+    expect(result.error.code).toBe("pairing_session_not_found");
+  });
+});

@@ -204,11 +204,23 @@ export type RpcResult<T> = ({ ok: true } & T) | { ok: false; error: WireError };
  * direction. Note what `ConnectArgs` does *not* contain: no `EncryptedBlob`,
  * no key id, no bot token. design-spec §12 requires decrypt capability to be
  * scoped to the owning client's DO rather than the general API Worker; if
- * the Worker had to pass the blob in to `connect()`, the Worker would need
- * read access to it and that scoping would be fiction. The DO loads its own
- * row from D1 (or its own storage) and decrypts internally. T4.2's "no
+ * the Worker had to pass the blob in to `connectClient()`, the Worker would
+ * need read access to it and that scoping would be fiction. The DO loads its
+ * own row from D1 (or its own storage) and decrypts internally. T4.2's "no
  * credential material in any response field" test is the API-side half of
  * the same rule; this seam is the other half.
+ *
+ * **Correction (T3.2, found implementing `ClientSessionDO`):** this RPC was
+ * originally named `connect` on `ClientSessionRpc`, matching `ConnectArgs`/
+ * `ConnectOk`'s own naming. `@cloudflare/workers-types`' `DurableObject` base
+ * class reserves `connect?(socket: Socket): void | Promise<void>` for the
+ * TCP Sockets API — an unrelated, incompatible lifecycle hook every DO
+ * subclass inherits. A class implementing `ClientSessionRpc` while extending
+ * `DurableObject` cannot declare a `connect` member with `ConnectArgs`'
+ * signature; `tsc` rejects the override outright (confirmed empirically, not
+ * assumed). Renamed the RPC method to `connectClient` below — `ConnectArgs`/
+ * `ConnectOk`/`ConnectOptions`-shaped type names are unaffected, only the
+ * `ClientSessionRpc` member and its forwarding tie-in change.
  */
 export interface ConnectArgs {
   /** Gateway `clients.id`. Redundant with the DO's own identity (the DO is
@@ -238,7 +250,7 @@ export interface DisconnectArgs {
   /** `user_removed` is terminal (the client row goes to `disconnected` and
    *  the alarm is cancelled); `idle` is the §4.2 cost ladder shutting a
    *  demand-scaled client down and is expected to be followed by a later
-   *  `connect({ reason: "interest_registered" })`. */
+   *  `connectClient({ reason: "interest_registered" })`. */
   reason: "user_removed" | "idle" | "shutdown";
 }
 
@@ -298,7 +310,21 @@ export interface SetTypingArgs {
   on: boolean;
 }
 
-export type SetTypingOk = Record<string, never>;
+/**
+ * **Correction (T3.2, found implementing `ClientSessionDO`):** was
+ * `Record<string, never>`. That type is unsatisfiable inside `RpcResult<T>`
+ * — `({ ok: true } & T)` requires `ok`'s value (`true`) to also conform to
+ * `T`'s index signature, and `Record<string, never>`'s signature demands
+ * every string-keyed value be `never`; `true` is not `never`. No object
+ * literal can ever satisfy `RpcResult<SetTypingOk>`'s success branch,
+ * confirmed empirically (`tsc` rejects `{ ok: true } satisfies
+ * RpcResult<SetTypingOk>`) — not caught by C1.4/C1.5's FINAL review because
+ * nothing in Phase 1 ever constructed a real value of this type, only used
+ * it in type positions. `Record<never, never>` (empty key type, not empty
+ * value type) is the fix: same "no extra fields" intent, no index-signature
+ * conflict with `ok`.
+ */
+export type SetTypingOk = Record<never, never>;
 
 /**
  * §13's per-client health, as one RPC. Field-for-field the `clients` health
@@ -445,7 +471,10 @@ export const PAIRING_STREAM_FRAMING = "ndjson-utf8-lf" as const;
  * list exactly, deleting this method costs nothing today.
  */
 export interface ClientSessionRpc {
-  connect(args: ConnectArgs): Promise<RpcResult<ConnectOk>>;
+  /** Named `connectClient`, not `connect` — see the correction note on
+   *  `ConnectArgs` above: `connect` collides with `DurableObject`'s own
+   *  reserved TCP-socket lifecycle hook. */
+  connectClient(args: ConnectArgs): Promise<RpcResult<ConnectOk>>;
   disconnect(args: DisconnectArgs): Promise<RpcResult<DisconnectOk>>;
   send(args: SendArgs): Promise<RpcResult<SendOk>>;
   setTyping(args: SetTypingArgs): Promise<RpcResult<SetTypingOk>>;
