@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { cruise } from "dependency-cruiser";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { architectureRuleSet } from "./architecture-rules.mjs";
 
 // T2.1: workspace-boundary architecture tests. Run the *same* rule set
@@ -14,6 +14,8 @@ const RESOLVE_OPTIONS = {
 };
 
 async function violationsIn(dirs: string[]) {
+  // Re-checked on every run, so a directory a later task creates (e.g.
+  // migrations/ in T2.4) is picked up automatically without touching this file.
   const existing = dirs.filter((dir) => existsSync(dir));
   const result = await cruise(
     existing,
@@ -31,29 +33,31 @@ async function violationsIn(dirs: string[]) {
 }
 
 describe("workspace import boundaries (fixtures — the red)", () => {
-  it("flags apps/api importing the decrypt path", async () => {
-    const violations = await violationsIn(["test/fixtures/arch-violations"]);
+  let violations: Awaited<ReturnType<typeof violationsIn>>;
+
+  beforeAll(async () => {
+    violations = await violationsIn(["test/fixtures/arch-violations"]);
+  });
+
+  it("flags apps/api importing the decrypt path", () => {
     const hit = violations.filter((v) => v.rule.name === "no-api-decrypt-path");
     expect(hit).toHaveLength(1);
     expect(hit[0]?.from).toMatch(/apps\/api\/bad-decrypt-import\.ts$/);
   });
 
-  it("flags apps/mcp importing domain logic", async () => {
-    const violations = await violationsIn(["test/fixtures/arch-violations"]);
+  it("flags apps/mcp importing domain logic", () => {
     const hit = violations.filter((v) => v.rule.name === "no-mcp-domain-logic");
     expect(hit).toHaveLength(1);
     expect(hit[0]?.from).toMatch(/apps\/mcp\/bad-domain-import\.ts$/);
   });
 
-  it("flags production code importing a spike", async () => {
-    const violations = await violationsIn(["test/fixtures/arch-violations"]);
+  it("flags production code importing a spike", () => {
     const hit = violations.filter((v) => v.rule.name === "no-spikes-import");
     expect(hit).toHaveLength(1);
     expect(hit[0]?.from).toMatch(/packages\/adapters\/mock\/bad-spike-import\.ts$/);
   });
 
-  it("plants exactly one violation per rule — no accidental extra red", async () => {
-    const violations = await violationsIn(["test/fixtures/arch-violations"]);
+  it("plants exactly one violation per rule — no accidental extra red", () => {
     expect(violations).toHaveLength(3);
   });
 });
