@@ -11,7 +11,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "pnpm -r --workspace-concurrency=1 run typecheck",
-    "arch:check": "vitest run test/architecture.test.ts"
+    "arch:check": "vitest run test/architecture.test.ts",
+    "provision": "node scripts/provision-cloudflare-resources.mjs"
   },
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "^0.21.3",

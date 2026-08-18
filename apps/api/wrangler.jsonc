@@ -31,14 +31,14 @@
         {
           "binding": "DB",
           "database_name": "chat-gateway-dev",
-          // TBD — real ID from T2.3's provisioning.
-          "database_id": "00000000-0000-0000-0000-000000000000"
+          // Provisioned by scripts/provision-cloudflare-resources.mjs (T2.3).
+          "database_id": "4e0cd646-b4ee-4eda-a5eb-55b98557f328"
         }
       ],
       "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "chat-gateway-media-dev" }],
       "kv_namespaces": [
-        // TBD — real ID from T2.3's provisioning.
-        { "binding": "SESSIONS", "id": "00000000000000000000000000000000" }
+        // Provisioned by scripts/provision-cloudflare-resources.mjs (T2.3).
+        { "binding": "SESSIONS", "id": "86b355c43a6f41c48a521f14877e13d8" }
       ],
       "queues": {
         "producers": [
@@ -57,14 +57,14 @@
         {
           "binding": "DB",
           "database_name": "chat-gateway-staging",
-          // TBD — real ID from T2.3's provisioning.
-          "database_id": "00000000-0000-0000-0000-000000000000"
+          // Provisioned by scripts/provision-cloudflare-resources.mjs (T2.3).
+          "database_id": "85a935c5-68b6-46ca-aeb8-75ff629e3459"
         }
       ],
       "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "chat-gateway-media-staging" }],
       "kv_namespaces": [
-        // TBD — real ID from T2.3's provisioning.
-        { "binding": "SESSIONS", "id": "00000000000000000000000000000000" }
+        // Provisioned by scripts/provision-cloudflare-resources.mjs (T2.3).
+        { "binding": "SESSIONS", "id": "7235dd6a885344829ce150f403e11c91" }
       ],
       "queues": {
         "producers": [
@@ -83,14 +83,14 @@
         {
           "binding": "DB",
           "database_name": "chat-gateway-prod",
-          // TBD — real ID from T2.3's provisioning.
-          "database_id": "00000000-0000-0000-0000-000000000000"
+          // Provisioned by scripts/provision-cloudflare-resources.mjs (T2.3).
+          "database_id": "83b52334-be2c-4bf4-925d-01b657619699"
         }
       ],
       "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "chat-gateway-media-prod" }],
       "kv_namespaces": [
-        // TBD — real ID from T2.3's provisioning.
-        { "binding": "SESSIONS", "id": "00000000000000000000000000000000" }
+        // Provisioned by scripts/provision-cloudflare-resources.mjs (T2.3).
+        { "binding": "SESSIONS", "id": "d28fbf7231f648488a571e7d2f212d6d" }
       ],
       "queues": {
         "producers": [
