@@ -76,8 +76,17 @@ action.
 
 All automated checks (typecheck, 92/92 tests, `redocly lint`, schema
 apply, fence parity on both docs) reproduced clean before and after these
-fixes. The `auth.ts` code change (item 3) reopens C1.4 a second time —
-tracked in its own row above, pending a confirmatory review round.
+fixes. The `auth.ts` code change (item 3) reopened C1.4 a second time.
+**Confirmed (2026-08-18)**: independent review verified the decision itself
+(cross-checked design-spec §7/§8/§12 and `openapi.yaml` directly — the
+widening is correct and, after it, `CONTENT_ROUTES_REQUIRING_AUDIT` exactly
+equals every `admin:content` + the one `messages:read` route in
+`ROUTE_SCOPE_TABLE`, not just the one route the drift check named), the new
+test's non-redundancy, and that no other consumer needed updating. One
+non-blocking stale-comment finding (schema.sql/`AuditLogRow.message_count`
+still said "NULL for non-content actions," no longer accurate once an
+audited-but-non-message-returning route existed) fixed in a follow-up
+commit. **Phase 1 drift check closed — all items resolved.**
 
 Per `CLAUDE.md` §5, Phase 1 as a whole is now eligible for the project's
 phase-end drift check (re-reading `design-spec.md`/`implementation-plan.md`
