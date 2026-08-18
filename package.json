@@ -15,6 +15,8 @@
     "provision": "node scripts/provision-cloudflare-resources.mjs"
   },
   "devDependencies": {
+    "@chat-gateway/core": "workspace:*",
+    "@chat-gateway/contracts": "workspace:*",
     "@cloudflare/vitest-pool-workers": "^0.21.3",
     "@cloudflare/workers-types": "^5.20260817.1",
     "@types/node": "^24.13.3",

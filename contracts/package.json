@@ -2,7 +2,15 @@
   "name": "@chat-gateway/contracts",
   "private": true,
   "type": "module",
-  "description": "Phase 1 interface contracts (C1.1-C1.6). Reviewable artifacts, not production code — see docs/implementation-plan.md Phase 1 and CLAUDE.md.",
+  "description": "Phase 1 interface contracts (C1.1-C1.6). Reviewable artifacts, not production code in their own right — but Phase 2+ implementation tasks import specific contract exports directly (never re-typed/duplicated), starting with T2.7's use of auth.ts's ApiErrorCode/ERROR_CODE_OWNERSHIP. See docs/implementation-plan.md Phase 1 and CLAUDE.md.",
+  "exports": {
+    "./auth": "./auth.ts",
+    "./wire": "./wire.ts",
+    "./adapter": "./adapter.ts",
+    "./openapi-types": "./openapi-types.ts",
+    "./pairing-events": "./pairing-events.ts",
+    "./mcp-tools": "./mcp-tools.ts"
+  },
   "engines": {
     "//": "wire.queue-sufficiency.test.ts loads contracts/schema.sql through node:sqlite (DatabaseSync), which needs Node >= 22.5; verified on v24.14.1. Vitest 3 also refuses to run on the older Node this machine has as its system default.",
     "node": ">=24"

@@ -24,3 +24,5 @@ export * from "./redact/index.js";
 export * from "./crypto/encrypt.js";
 export * from "./crypto/key-ring.js";
 export type { EnvelopeBlob } from "./crypto/envelope-format.js";
+
+export * from "./errors/taxonomy.js";

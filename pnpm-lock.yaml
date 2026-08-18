@@ -8,6 +8,12 @@ importers:
 
   .:
     devDependencies:
+      '@chat-gateway/contracts':
+        specifier: workspace:*
+        version: link:contracts
+      '@chat-gateway/core':
+        specifier: workspace:*
+        version: link:packages/core
       '@cloudflare/vitest-pool-workers':
         specifier: ^0.21.3
         version: 0.21.3(@cloudflare/workers-types@5.20260817.1)(@vitest/runner@4.1.10)(@vitest/snapshot@4.1.10)(vitest@4.1.10(@types/node@24.13.3)(vite@7.3.6(@types/node@24.13.3)))
@@ -64,7 +70,11 @@ importers:
         specifier: ^3.1.0
         version: 3.2.7(@types/node@24.13.3)(supports-color@10.2.2)
 
-  packages/core: {}
+  packages/core:
+    dependencies:
+      '@chat-gateway/contracts':
+        specifier: workspace:*
+        version: link:../../contracts
 
   spikes/s0.3-do-eviction:
     devDependencies:
