@@ -1,0 +1,2404 @@
+# Chat Gateway — the full route registry (C1.2)
+# Status: DRAFT, pending FINAL review per plan §4 / docs/contracts/README.md.
+# Implements: design-spec.md §8, §5, §2, §6, §11.
+#
+# This document is THREE explicitly separated registries in one file, per
+# implementation-plan.md C1.2 (v2). The separation is load-bearing, not
+# cosmetic: T4.1's "no route outside C1.2" guard has to be able to say
+# "this route is a public API route" without that assertion being weakened
+# the moment auth or SSE lands. Every operation therefore carries an
+# `x-registry` discriminator (`public` | `auth` | `streaming`) in addition
+# to its tag, so the guard can partition mechanically rather than by
+# path-prefix heuristics.
+#
+#   1. public    — every design-spec §8 endpoint (incl. the §8 admin block),
+#                  plus POST /v1/conversations/{id}/typing (see DEVIATION).
+#   2. auth      — /authorize, /token, /register, /login, /logout, /consent.
+#   3. streaming — GET /v1/clients/{id}/pairing/events (SSE).
+#
+# DEVIATION (per CLAUDE.md §4 — the doc amendment lands with this contract,
+# not after it): design-spec §8 listed neither the pairing SSE route nor a
+# typing endpoint, yet §11 requires SSE pairing progress and §6 declares
+# `capabilities.typing: true` for WeChat (and C1.3 added the `setTyping`
+# method to satisfy it). Both routes are added here and design-spec.md §8
+# has been amended in the same change to list them, with its own DEVIATION
+# note.
+#
+# Conventions, and why:
+#   - Wire field names are **snake_case and mirror contracts/schema.sql
+#     column names exactly**, so an entity schema here can be diffed against
+#     the DDL by eye. contracts/adapter.ts is camelCase; that is an internal
+#     boundary (Worker ↔ DO ↔ adapter), not this wire. The one deliberate
+#     exception is the streaming registry, whose payloads are the
+#     contracts/pairing-events.ts (C1.5b) union verbatim — camelCase
+#     included — because the UI consumes that TypeScript union directly and
+#     a rename here would silently fork the two.
+#   - Timestamps are integer Unix epoch **milliseconds** (schema.sql's
+#     convention), never RFC 3339 strings.
+#   - schema.sql's INTEGER 0/1 boolean columns are `boolean` on the wire.
+#   - Entity schemas set `additionalProperties: false`: a column added to
+#     D1 does not become a public field by accident.
+#   - Columns deliberately NOT serialized anywhere: `clients.credential_blob`,
+#     `clients.key_id`, `clients.get_updates_buf`, `clients.base_url`,
+#     `conversations.context_token`, `attachments.platform_ref_blob`,
+#     `attachments.key_id`, `webhook_subscriptions.secret`. The first two and
+#     the last three are credential material (§12: never returned through the
+#     API in any form); the rest are internal transport/threading state with
+#     no consumer outside the owning Durable Object.
+#   - Error `code` values are the provisional machine-readable taxonomy.
+#     C1.4 depends on C1.2 (not the reverse) and must adopt this enum as-is
+#     or amend this file in the same change.
+
+openapi: 3.1.0
+
+info:
+  title: Chat Gateway API
+  version: 0.1.0-contract
+  summary: Multi-tenant chat gateway — public API, auth, and streaming registries.
+  description: |
+    The REST surface of the chat gateway (`docs/design-spec.md` §8), as a
+    Phase 1 interface contract. No implementation may start until this
+    document is FINAL (`docs/implementation-plan.md` Phase 1).
+
+    ## Structural non-goals (§2), enforced here
+
+    The gateway is a conduit over *existing* conversations and contacts, not
+    a chat-management tool. The following are **structurally absent** from
+    this document, and their absence is a reviewable acceptance criterion of
+    C1.2 — not a lint rule that can be relaxed later:
+
+    - no `POST /v1/conversations` (create a chat/group),
+    - no `DELETE /v1/messages/{id}` (or any message delete path),
+    - no write verb (`POST`/`PUT`/`PATCH`/`DELETE`) on any `/contacts` path.
+
+    The adapter interface (`contracts/adapter.ts`, §6) has no method that
+    could serve such a route either, so this is enforced twice, at two
+    layers, on purpose.
+
+    ## No conversation origination (§2/§8)
+
+    There is no endpoint to start a conversation with a new external
+    identity. `POST /v1/conversations/{id}/messages` only ever replies
+    within a conversation the gateway has already observed inbound. On
+    platforms whose adapter reports `capabilities.roster: false` (WeChat
+    today) there is no roster to reach anyone else through. A caller that
+    attempts to address an unknown conversation gets a `404 not_found`; a
+    caller that attempts to address a *syntactically valid but unobserved*
+    external id gets `422 conversation_origination_unsupported` carrying
+    that prose, rather than an opaque 4xx (§2's explicit requirement).
+
+    ## Capability-gated routes (§6)
+
+    `capabilities` is per-adapter (`{ roster, history, typing }`). Routes
+    that require a capability the client's adapter does not have return
+    `501 capability_unsupported` — a clean, machine-readable "this platform
+    cannot do that", never a fake success.
+  license:
+    name: MIT
+    identifier: MIT
+  contact:
+    name: Chat Gateway maintainers
+    url: https://github.com/ruoxijiang/chat_gateway
+
+servers:
+  - url: https://chat-gateway-api-{environment}.workers.dev
+    description: >-
+      The API Worker (`chat-gateway-api`), which hosts the public and
+      streaming registries and the OAuth authorization-server endpoints
+      (§7). Environments are those fixed by S0.6.
+    variables:
+      environment:
+        default: dev
+        enum: [dev, staging, prod]
+        description: Deployment environment.
+
+tags:
+  - name: public
+    description: >-
+      Registry 1 — the public API (design-spec §8), including the admin
+      block. Every operation is OAuth-token authenticated and scope-gated
+      (§7); the route→scope table is C1.4's deliverable and must cover every
+      operation here.
+  - name: auth
+    description: >-
+      Registry 2 — auth surfaces (Phase 7). The OAuth 2.1 authorization
+      server (`/authorize`, `/token`, `/register`) on the API Worker, and
+      the human session surfaces (`/login`, `/logout`, `/consent`) on the UI
+      Worker. All are unauthenticated by design or session-authenticated,
+      never OAuth-token authenticated.
+  - name: streaming
+    description: >-
+      Registry 3 — streaming surfaces (Phase 10). Server-Sent Events only;
+      no WebSocket upgrade anywhere (design-spec §11's settled choice).
+
+security:
+  - oauth2: []
+
+x-registries:
+  public:
+    description: design-spec §8's REST surface plus the typing DEVIATION.
+    tag: public
+  auth:
+    description: OAuth 2.1 authorization server + UI session surfaces.
+    tag: auth
+  streaming:
+    description: SSE pairing progress.
+    tag: streaming
+
+x-non-goals-guard:
+  description: >-
+    Machine-readable form of design-spec §2, for T4.1's route guard. A route
+    matching any pattern below is a spec violation, not a feature; adding one
+    requires amending design-spec §2 first (CLAUDE.md §4/§6).
+  forbidden:
+    - method: POST
+      path: /v1/conversations
+      reason: creating a chat/group is a §2 non-goal.
+    - method: DELETE
+      path_pattern: ^/v1/messages(/.*)?$
+      reason: deleting messages is a §2 non-goal.
+    - method_pattern: ^(POST|PUT|PATCH|DELETE)$
+      path_pattern: /contacts
+      reason: adding/editing/deleting contacts is a §2 non-goal.
+
+paths:
+  # ==========================================================================
+  # REGISTRY 1 — PUBLIC API (design-spec §8)
+  # ==========================================================================
+
+  /v1/clients:
+    get:
+      x-registry: public
+      tags: [public]
+      operationId: listClients
+      summary: List the caller's clients
+      description: >-
+        Lists the connected platform accounts (§5 `Client`) the caller's
+        grant covers. A grant is scoped to an enumerated set of client IDs
+        (§7), so this never returns a client the grant does not name — not
+        even one the same user owns.
+      security:
+        - oauth2: [clients:read]
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: A page of clients.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClientPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    post:
+      x-registry: public
+      tags: [public]
+      operationId: createClient
+      summary: Register a new client and start pairing
+      description: >-
+        Creates a `Client` row in `pairing` state and asks its Durable
+        Object to call the adapter's `beginPairing()` (C1.3). Pairing itself
+        is interactive and multi-step (§11) and is **not** driven by this
+        response — subscribe to the SSE stream named by the `Location`
+        header (streaming registry) for progress.
+
+
+        This creates a gateway client, not a conversation: it is not
+        affected by the §2 non-goals, which concern chats, messages, and
+        contacts.
+      security:
+        - oauth2: [clients:manage]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateClientRequest'
+      responses:
+        '201':
+          description: >-
+            Client created, `status` is `pairing`. Pairing has begun; watch
+            the SSE stream for the outcome.
+          headers:
+            Location:
+              description: >-
+                Absolute path of the pairing SSE stream for this client
+                (`/v1/clients/{id}/pairing/events`).
+              required: true
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Client'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /v1/clients/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ClientId'
+    get:
+      x-registry: public
+      tags: [public]
+      operationId: getClient
+      summary: Get a client's status and connection state
+      description: >-
+        Returns platform, connection state, and the §13 health triple
+        (`last_successful_poll_at`, `consecutive_failures`,
+        `last_error_code`). Never returns credential material (§12) — the
+        `credential_blob`/`key_id` columns have no wire representation
+        anywhere in this document.
+      security:
+        - oauth2: [clients:read]
+      responses:
+        '200':
+          description: The client.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Client'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    delete:
+      x-registry: public
+      tags: [public]
+      operationId: deleteClient
+      summary: Disconnect and remove a client
+      description: >-
+        Calls the adapter's `disconnect()`, destroys the credential blob,
+        and stops the client's alarm loop (§4.1). Persisted conversations
+        and messages are **not** deleted — §2 forbids message deletion, and
+        the retention/archival policy is deferred (C1.1's D1 size note).
+      security:
+        - oauth2: [clients:manage]
+      responses:
+        '204':
+          description: Client disconnected and removed.
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /v1/clients/{id}/verify-code:
+    parameters:
+      - $ref: '#/components/parameters/ClientId'
+    post:
+      x-registry: public
+      tags: [public]
+      operationId: submitVerifyCode
+      summary: Submit a pairing verify-code
+      description: >-
+        Satisfies the §11/§14 `need_verifycode` step: the user reads a code
+        in their WeChat app and types it back. Forwards to the live
+        `PairingSession.submitVerifyCode()` (C1.3) held by the client's
+        Durable Object.
+
+
+        Returns `202` once the code has been handed to the platform — **not**
+        the pairing outcome. The outcome arrives only on the SSE stream
+        (another `verify_code_required` with an incremented `attempt` on a
+        wrong code, or `confirmed`/`failed`), exactly as C1.3 specifies for
+        `submitVerifyCode`.
+      security:
+        - oauth2: [clients:manage]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VerifyCodeRequest'
+      responses:
+        '202':
+          description: Code accepted for submission; watch the SSE stream.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/NoPairingInProgress'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /v1/clients/{id}/conversations:
+    parameters:
+      - $ref: '#/components/parameters/ClientId'
+    get:
+      x-registry: public
+      tags: [public]
+      operationId: listConversations
+      summary: List a client's conversations
+      description: >-
+        Read-through cache. For an adapter with `capabilities.roster: false`
+        (WeChat) this is served **entirely** from the gateway's own cache,
+        populated as messages arrive (§6) — there is no live roster query to
+        make, so a conversation the gateway has never observed inbound
+        simply does not exist here.
+
+
+        `refresh=true` requests a live upstream roster query and therefore
+        returns `501 capability_unsupported` when `capabilities.roster` is
+        false.
+      security:
+        - oauth2: [clients:read]
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+        - name: refresh
+          in: query
+          required: false
+          description: >-
+            Force a live upstream roster query before answering. Requires
+            `capabilities.roster: true`.
+          schema:
+            type: boolean
+            default: false
+      responses:
+        '200':
+          description: A page of conversations.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConversationPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '501':
+          $ref: '#/components/responses/CapabilityUnsupported'
+
+  /v1/conversations/{id}/messages:
+    parameters:
+      - $ref: '#/components/parameters/ConversationId'
+    get:
+      x-registry: public
+      tags: [public]
+      operationId: listMessages
+      summary: Paginated message history
+      description: >-
+        History is bounded by adapter capabilities (§6). For an adapter with
+        `capabilities.history: false` (WeChat) this returns only what the
+        gateway itself has persisted since the conversation was first
+        observed — `getUpdates` is a forward-only cursor with no
+        "messages before X" endpoint at all, so nothing earlier can be
+        backfilled, ever. That is a platform fact, not a gateway limitation,
+        and it is reported in `history_complete` rather than by silently
+        returning a short page.
+
+
+        Ordered newest-first by `sent_at`. Every response that returns
+        message bodies writes exactly one `audit_log` row (§12/C1.1).
+      security:
+        - oauth2: [messages:read]
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: A page of messages.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessagePage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    post:
+      x-registry: public
+      tags: [public]
+      operationId: sendMessage
+      summary: Send a message into an already-observed conversation
+      description: >-
+        Replies within `{id}`, which the gateway must already have observed
+        (§2/§8 — there is no way to originate a conversation). Maps to the
+        adapter's `sendMessage(conversationId, content, idempotencyKey)`;
+        the conversation's `context_token` is threaded by the Durable Object
+        from the last inbound message, never supplied by the caller.
+
+
+        Accepted sends are enqueued (§10), so the success status is `202`
+        and the returned `Message.status` is `queued`. `Idempotency-Key` is
+        **required**, not optional: the outbound queue retries, and retries
+        reuse the key (§5/§6/§10). Replaying the same key with the same body
+        returns the same `Message` and does not send twice; replaying it
+        with a *different* body is `409 idempotency_key_conflict`.
+
+
+        A caption on an attachment is a caller convenience: the adapter
+        splits it into a separate text message where the platform requires
+        that (WeChat, §6).
+      security:
+        - oauth2: [messages:send]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SendMessageRequest'
+      responses:
+        '202':
+          description: >-
+            Send accepted and enqueued. `status` is `queued`; delivery is
+            reported later via the `message.received`/status webhooks (C1.5)
+            or by re-reading the message.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/IdempotencyConflict'
+        '422':
+          $ref: '#/components/responses/CannotOriginate'
+        '423':
+          $ref: '#/components/responses/ClientNeedsReauth'
+        '428':
+          $ref: '#/components/responses/IdempotencyKeyRequired'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /v1/conversations/{id}/typing:
+    parameters:
+      - $ref: '#/components/parameters/ConversationId'
+    post:
+      x-registry: public
+      tags: [public]
+      operationId: setTyping
+      summary: Set the typing indicator on or off
+      description: >-
+        **DEVIATION from design-spec §8 (added by C1.2, spec amended in the
+        same change).** §8 listed no typing endpoint even though §6 declares
+        `capabilities.typing: true` for WeChat; C1.3 resolved that asymmetry
+        by adding `setTyping(conversationId, on)` to the adapter rather than
+        deleting the capability, which leaves this endpoint as the only way
+        to reach it from outside the DO.
+
+
+        Maps 1:1 to the adapter's `setTyping`. Returns `501
+        capability_unsupported` when the client's adapter reports
+        `capabilities.typing: false` — this route is the reason that 501
+        exists as a first-class error (§6).
+
+
+        Not a message send: it creates no `messages` row, is not queued, and
+        therefore takes no `Idempotency-Key` (there is nothing to
+        deduplicate — a repeated `on: true` is the same state, not a second
+        effect). §9's MCP tool list deliberately omits typing; that
+        asymmetry is documented in C1.6.
+      security:
+        - oauth2: [messages:send]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TypingRequest'
+      responses:
+        '204':
+          description: Typing state applied.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '423':
+          $ref: '#/components/responses/ClientNeedsReauth'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '501':
+          $ref: '#/components/responses/CapabilityUnsupported'
+
+  /v1/conversations/{id}/contacts:
+    parameters:
+      - $ref: '#/components/parameters/ConversationId'
+    get:
+      x-registry: public
+      tags: [public]
+      operationId: listContacts
+      summary: Read-only participant list
+      description: >-
+        The cached participants of a conversation (§5 `Contact` — a
+        read-only cache, no create/edit/delete). This path has exactly one
+        verb, and by §2 it always will: there is no `POST`/`PUT`/`PATCH`/
+        `DELETE` on any `/contacts` path in this document, and no adapter
+        method that could serve one.
+      security:
+        - oauth2: [clients:read]
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: A page of contacts.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ContactPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /v1/media:
+    post:
+      x-registry: public
+      tags: [public]
+      operationId: uploadMedia
+      summary: Upload media, returning an attachment ref and R2 key
+      description: >-
+        Buffers the upload, persists it to R2 under `{client_id}/{id}` (§10)
+        and returns the `Attachment` row. The returned `id` is what a
+        subsequent send passes as `content.attachment_id`.
+
+
+        Multipart rather than a presigned direct-to-R2 PUT because WeChat's
+        `getUploadUrl` requires plaintext *and* AES-128-ECB ciphertext size
+        + MD5 computed before the request (§10/§14), so outbound media must
+        pass through the Worker/DO regardless. The part's own `Content-Type`
+        becomes the adapter's `mime` argument
+        (`uploadMedia(bytes, mime)`, C1.3), defaulting to
+        `application/octet-stream`.
+
+
+        Hard maximum 10 MiB per attachment (S0.4's recommendation, well
+        under the DO memory ceiling); larger uploads are `413`.
+      security:
+        - oauth2: [media:write]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/MediaUploadRequest'
+            encoding:
+              file:
+                contentType: application/octet-stream
+      responses:
+        '201':
+          description: Attachment stored.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Attachment'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  # ----- §8 admin block -------------------------------------------------
+  # Split scopes per §7: admin:metadata never implies admin:content, so a
+  # routine admin session holds no standing access to message bodies.
+
+  /v1/admin/users:
+    get:
+      x-registry: public
+      tags: [public]
+      operationId: adminListUsers
+      summary: List all users (admin)
+      description: Requires `admin:metadata`. Returns no message content.
+      security:
+        - oauth2: [admin:metadata]
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: A page of users.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /v1/admin/users/{id}/clients:
+    parameters:
+      - $ref: '#/components/parameters/UserId'
+    get:
+      x-registry: public
+      tags: [public]
+      operationId: adminListUserClients
+      summary: List one user's clients (admin)
+      description: >-
+        Requires `admin:metadata`. This is the query behind §11's admin UI
+        and T11.1's "which clients are stuck, and since when?" — answered
+        from the denormalised health columns on `clients` (C1.1), not by
+        fanning out across per-client Durable Objects.
+      security:
+        - oauth2: [admin:metadata]
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: A page of that user's clients.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClientPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /v1/admin/users/{id}/clients/{cid}/conversations:
+    parameters:
+      - $ref: '#/components/parameters/UserId'
+      - $ref: '#/components/parameters/AdminClientId'
+    get:
+      x-registry: public
+      tags: [public]
+      operationId: adminListUserConversations
+      summary: List another user's conversations (admin)
+      description: >-
+        Requires `admin:content` — conversation `display_name`/participants
+        are already private material, so this sits on the content side of
+        §7's split, matching §8. Writes an `audit_log` row (§12).
+      security:
+        - oauth2: [admin:content]
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: A page of conversations.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConversationPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /v1/admin/users/{id}/clients/{cid}/conversations/{cvid}/messages:
+    parameters:
+      - $ref: '#/components/parameters/UserId'
+      - $ref: '#/components/parameters/AdminClientId'
+      - $ref: '#/components/parameters/AdminConversationId'
+    get:
+      x-registry: public
+      tags: [public]
+      operationId: adminListUserMessages
+      summary: Read another user's message bodies (admin)
+      description: >-
+        Requires `admin:content`, the deliberately separate and
+        higher-risk half of §7's admin split. Writes exactly one `audit_log`
+        row per call, carrying actor, grant/token id, client id,
+        conversation id, and message count (C1.1 `audit_log`, T7.6).
+      security:
+        - oauth2: [admin:content]
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: A page of messages.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessagePage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  # ==========================================================================
+  # REGISTRY 2 — AUTH SURFACES (design-spec §7; Phase 7)
+  # ==========================================================================
+
+  /authorize:
+    get:
+      x-registry: auth
+      tags: [auth]
+      operationId: authorize
+      summary: OAuth 2.1 authorization endpoint
+      description: >-
+        Authorization-code + PKCE only (OAuth 2.1 — no implicit, no
+        password grant). Unauthenticated by design: it redirects to
+        `/login` when there is no session, then to `/consent`, which is
+        where §7's per-client-ID grant selection actually happens ("access
+        these two clients", never "access this account").
+      security: []
+      parameters:
+        - name: response_type
+          in: query
+          required: true
+          description: Must be `code`.
+          schema:
+            type: string
+            enum: [code]
+        - name: client_id
+          in: query
+          required: true
+          description: The registered OAuth client's id.
+          schema:
+            type: string
+        - name: redirect_uri
+          in: query
+          required: true
+          description: Must exactly match one of the client's registered URIs.
+          schema:
+            type: string
+            format: uri
+        - name: scope
+          in: query
+          required: true
+          description: >-
+            Space-delimited subset of the seven §7 scopes. There is
+            deliberately no scope bundling read and send.
+          schema:
+            type: string
+        - name: state
+          in: query
+          required: false
+          description: Opaque CSRF value echoed back on redirect.
+          schema:
+            type: string
+        - name: code_challenge
+          in: query
+          required: true
+          description: PKCE challenge (required — PKCE is not optional here).
+          schema:
+            type: string
+        - name: code_challenge_method
+          in: query
+          required: true
+          description: Must be `S256`; `plain` is rejected.
+          schema:
+            type: string
+            enum: [S256]
+      responses:
+        '302':
+          description: >-
+            Redirect to `/login`, `/consent`, or back to `redirect_uri` with
+            `code`+`state` (or with `error` per RFC 6749 §4.1.2.1).
+          headers:
+            Location:
+              description: The redirect target.
+              required: true
+              schema:
+                type: string
+                format: uri
+        '400':
+          description: >-
+            Malformed request, or an invalid/unregistered `redirect_uri` —
+            the one case that must NOT redirect the error back.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthError'
+
+  /token:
+    post:
+      x-registry: auth
+      tags: [auth]
+      operationId: token
+      summary: OAuth 2.1 token endpoint
+      description: >-
+        Exchanges an authorization code (with `code_verifier`) or a refresh
+        token for an access token. Tokens carry the §7 scope string **and**
+        the enumerated set of `Client` IDs the grant covers; the MCP Worker
+        forwards these unchanged and never mints or inspects them.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/TokenRequest'
+      responses:
+        '200':
+          description: Token issued.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '400':
+          description: RFC 6749 token error (`invalid_grant`, `invalid_request`, …).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthError'
+        '401':
+          description: Client authentication failed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthError'
+
+  /register:
+    post:
+      x-registry: auth
+      tags: [auth]
+      operationId: registerOAuthClient
+      summary: OAuth dynamic client registration (RFC 7591)
+      description: >-
+        Registers a third-party **application** as an OAuth client. This is
+        not human signup — gateway accounts are created by the §7 admin
+        bootstrap and by the UI, and `/login` below is the human surface.
+        The name comes from `workers-oauth-provider`'s endpoint layout (§7),
+        which is what the API Worker mounts.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClientRegistrationRequest'
+      responses:
+        '201':
+          description: Client registered.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthClient'
+        '400':
+          description: Invalid registration metadata (RFC 7591 §3.2.2).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthError'
+
+  /login:
+    post:
+      x-registry: auth
+      tags: [auth]
+      operationId: login
+      summary: Gateway login (human session)
+      description: >-
+        §7 auth layer 1 — humans logging in to manage their own clients. The
+        credential mechanism itself is the **OQ2** seam (C1.4's
+        `SessionProvider`): email+password is the assumed default, and this
+        request body is what an upstream IdP would replace. Sets an
+        HttpOnly, Secure, SameSite session cookie.
+
+
+        Hosted by the UI Worker (`chat-gateway-ui`), not the API Worker.
+      security: []
+      servers:
+        - url: https://chat-gateway-ui-{environment}.workers.dev
+          description: The UI Worker's `run_worker_first` session routes.
+          variables:
+            environment:
+              default: dev
+              enum: [dev, staging, prod]
+              description: Deployment environment.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '204':
+          description: Logged in; session cookie set.
+          headers:
+            Set-Cookie:
+              description: >-
+                `cg_session=…; HttpOnly; Secure; SameSite=Lax; Path=/`.
+              required: true
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /logout:
+    post:
+      x-registry: auth
+      tags: [auth]
+      operationId: logout
+      summary: End the gateway session
+      description: >-
+        Invalidates the session server-side (KV session cache, §10) and
+        clears the cookie. Idempotent: logging out without a session is
+        still `204`, so a stale tab cannot get stuck. Hosted by the UI
+        Worker.
+      security:
+        - sessionCookie: []
+      servers:
+        - url: https://chat-gateway-ui-{environment}.workers.dev
+          description: The UI Worker's `run_worker_first` session routes.
+          variables:
+            environment:
+              default: dev
+              enum: [dev, staging, prod]
+              description: Deployment environment.
+      responses:
+        '204':
+          description: Session ended (or there was none).
+          headers:
+            Set-Cookie:
+              description: Expired session cookie.
+              required: true
+              schema:
+                type: string
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /consent:
+    servers:
+      - url: https://chat-gateway-ui-{environment}.workers.dev
+        description: The UI Worker's `run_worker_first` session routes.
+        variables:
+          environment:
+            default: dev
+            enum: [dev, staging, prod]
+            description: Deployment environment.
+    get:
+      x-registry: auth
+      tags: [auth]
+      operationId: getConsentRequest
+      summary: Fetch a pending consent request
+      description: >-
+        Renders §7's consent screen: which app, which scopes, and — the part
+        that matters — **which specific clients** are being granted. A grant
+        never implicitly extends to clients the user adds later, so the
+        screen must enumerate them at that granularity, and this response is
+        what it enumerates from.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: consent_id
+          in: query
+          required: true
+          description: Opaque id issued by `/authorize`.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The pending consent request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConsentRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+    post:
+      x-registry: auth
+      tags: [auth]
+      operationId: decideConsent
+      summary: Approve or deny a consent request
+      description: >-
+        On approval, creates the `Grant` plus its `oauth_grant_clients` rows
+        (C1.1) for exactly the client IDs the user selected, and returns the
+        URL the UI should navigate to (the `/authorize` continuation
+        carrying `code`+`state`). On denial, `redirect_to` carries
+        `error=access_denied` and no grant is created.
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConsentDecision'
+      responses:
+        '200':
+          description: Decision recorded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConsentResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  # ==========================================================================
+  # REGISTRY 3 — STREAMING SURFACES (design-spec §11; Phase 10)
+  # ==========================================================================
+
+  /v1/clients/{id}/pairing/events:
+    parameters:
+      - $ref: '#/components/parameters/ClientId'
+    get:
+      x-registry: streaming
+      tags: [streaming]
+      operationId: streamPairingEvents
+      summary: Pairing progress as Server-Sent Events
+      description: >-
+        **DEVIATION from design-spec §8 (added by C1.2, spec amended in the
+        same change).** §8 listed no streaming route, but §11's pairing is a
+        multi-step interactive state machine (QR → wait → scanned → optional
+        blocking verify-code → optional silent redirect → up to 3 QR
+        refreshes → confirmed/failed, under a 5-minute TTL) that plain
+        `GET /v1/clients/{id}` polling cannot represent. SSE is the settled
+        choice, not "SSE or a WebSocket".
+
+
+        **Payloads are the C1.5b `PairingEvent` union verbatim**
+        (`contracts/pairing-events.ts`), camelCase included. Each SSE frame
+        sets `event:` to the event's own `type` value and `data:` to one
+        JSON-encoded `PairingEvent`. No `id:` field is emitted — see resume
+        semantics below.
+
+
+        **Resume**: there is no `Last-Event-ID` model. Pairing is short-lived
+        (≤5 min) and single-attempt-per-client, so on reconnect the DO
+        replays the **current state only**, as a single event (most commonly
+        `waiting`, or `qr_issued` with a fresh `expiresAt`), never the
+        history.
+
+
+        **Close conditions**: the DO closes the stream after `confirmed` or
+        `failed` (both terminal), or when the pairing TTL elapses
+        server-side regardless of client activity. That second condition is
+        a cost control, not just UX: S0.3 confirmed a held SSE response
+        bills wall-clock in full and disqualifies hibernation (§4.2).
+
+
+        **Auth**: accepts either an OAuth token or the UI session cookie.
+        The cookie alternative is not laziness — `EventSource` cannot set an
+        `Authorization` header, and this stream's primary consumer is the
+        §11 pairing UI.
+      security:
+        - oauth2: [clients:read]
+        - sessionCookie: []
+      responses:
+        '200':
+          description: >-
+            An SSE stream of `PairingEvent`s. Terminates after `confirmed`
+            or `failed`, or at the 5-minute pairing TTL.
+          headers:
+            Cache-Control:
+              description: Always `no-store`.
+              required: true
+              schema:
+                type: string
+            Content-Type:
+              description: Always `text/event-stream`.
+              required: true
+              schema:
+                type: string
+          content:
+            text/event-stream:
+              schema:
+                $ref: '#/components/schemas/PairingEvent'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/NoPairingInProgress'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+components:
+  securitySchemes:
+    oauth2:
+      type: oauth2
+      description: >-
+        The gateway is itself the OAuth 2.1 authorization server (§7,
+        `workers-oauth-provider` on the API Worker). Tokens carry a scope
+        string plus an enumerated set of `Client` IDs; both are enforced on
+        every public-registry route. C1.4 owns the authoritative
+        route→scope table and must cover every operation in all three
+        registries (auth routes marked "unauthenticated by design").
+      flows:
+        authorizationCode:
+          authorizationUrl: /authorize
+          tokenUrl: /token
+          refreshUrl: /token
+          scopes:
+            clients:read: List clients and their status, and read a client's contacts. No message content.
+            clients:manage: Register/pair, disconnect, and submit a pairing verify-code for a client.
+            messages:read: Read message content.
+            messages:send: Send messages and set typing state.
+            media:write: Upload media attachments.
+            admin:metadata: List users and client status/counts. No message content.
+            admin:content: Read another user's message bodies. Always audit-logged.
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: cg_session
+      description: >-
+        §7 auth layer 1 — the human UI session. Valid only on the auth
+        registry's UI-Worker routes and on the pairing SSE stream (where
+        `EventSource` cannot send an `Authorization` header). Never accepted
+        on a public-registry route: the two auth layers do not interchange.
+
+  parameters:
+    ClientId:
+      name: id
+      in: path
+      required: true
+      description: Gateway `Client` id (`clients.id`).
+      schema:
+        type: string
+        format: uuid
+    ConversationId:
+      name: id
+      in: path
+      required: true
+      description: >-
+        Gateway `Conversation` id (`conversations.id`) — never a platform
+        `external_id`. The gateway must already have observed this
+        conversation inbound (§2).
+      schema:
+        type: string
+        format: uuid
+    UserId:
+      name: id
+      in: path
+      required: true
+      description: Gateway `User` id (`users.id`).
+      schema:
+        type: string
+        format: uuid
+    AdminClientId:
+      name: cid
+      in: path
+      required: true
+      description: Gateway `Client` id, in the admin routes' nested form.
+      schema:
+        type: string
+        format: uuid
+    AdminConversationId:
+      name: cvid
+      in: path
+      required: true
+      description: Gateway `Conversation` id, in the admin routes' nested form.
+      schema:
+        type: string
+        format: uuid
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      description: >-
+        Opaque forward cursor from a previous page's `next_cursor`. Never
+        construct one by hand; an unparseable value is `400 invalid_cursor`,
+        not a silent reset to page 1.
+      schema:
+        type: string
+    Limit:
+      name: limit
+      in: query
+      required: false
+      description: Maximum items in the page.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 50
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: >-
+        **Required on every send.** Caller-generated, unique per logical
+        send, ≤255 chars; persisted to `messages.idempotency_key` and
+        unique-constrained per client (`UNIQUE(client_id, idempotency_key)`,
+        C1.1). Outbound-queue retries reuse it (§5/§6/§10) — without it a
+        retry duplicates the message on the platform. Absent ⇒ `428`, not a
+        server-generated substitute.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 255
+
+  responses:
+    BadRequest:
+      description: Malformed request, or an unparseable pagination cursor.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unauthenticated:
+      description: Missing, malformed, or expired credentials.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Forbidden:
+      description: >-
+        Authenticated, but the token's scope or its enumerated client-ID set
+        does not cover this resource (§7). Insufficient scope and
+        out-of-grant client both land here, distinguished by `code`.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: >-
+        No such resource, or one outside the caller's grant. Deliberately
+        indistinguishable from "exists but not yours" on nested reads.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NoPairingInProgress:
+      description: >-
+        No live `PairingSession` for this client — nothing to submit a
+        verify-code to, and nothing to stream. Start one with
+        `POST /v1/clients`.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    IdempotencyConflict:
+      description: >-
+        This `Idempotency-Key` was already used by this client with a
+        *different* request body. Replaying the identical body instead
+        returns the original `202` and its `Message`.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    IdempotencyKeyRequired:
+      description: >-
+        `Idempotency-Key` header missing on a send. The gateway will not
+        substitute a generated key: a retry that arrives without the
+        caller's own key cannot be deduplicated (§5/§10).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    CannotOriginate:
+      description: >-
+        The request tried to reach an identity the gateway has never
+        observed inbound. Per §2 this is a permanent product constraint, not
+        a transient failure, and carries prose saying so — API consumers
+        must see it stated plainly, not discover it as an opaque 4xx.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    ClientNeedsReauth:
+      description: >-
+        The client is in `needs_reauth` (WeChat `errcode -14`, §11/§14) and
+        all platform calls are paused for the cooldown. Sends fail fast here
+        rather than silently holding for an hour; `details.retry_after_ms`
+        carries the remaining cooldown. Re-pair via `POST /v1/clients`.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    PayloadTooLarge:
+      description: Attachment exceeds the 10 MiB hard maximum (§14/S0.4).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    UnsupportedMediaType:
+      description: The platform cannot carry this content type.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    RateLimited:
+      description: >-
+        Per-client rate limit exceeded (counters live in DO storage / the
+        Rate Limiting binding, §10). `details.retry_after_ms` is advisory.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    CapabilityUnsupported:
+      description: >-
+        The client's adapter does not have the capability this route needs
+        (§6's `capabilities` record). A clean, machine-readable "this
+        platform cannot do that" — `details.capability` names which one —
+        instead of an adapter faking a method it cannot implement.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    InternalError:
+      description: Unexpected server error. Never carries platform or credential detail.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+
+  schemas:
+    # ---- errors ----------------------------------------------------------
+    ErrorCode:
+      type: string
+      description: >-
+        Provisional machine-readable error taxonomy. C1.4 depends on C1.2
+        and must adopt this enum verbatim or amend this file in the same
+        change; `capability_unsupported` (§6) and
+        `conversation_origination_unsupported` (§2/§8) are named explicitly
+        by C1.4's own "Contains" list and must not be renamed.
+      enum:
+        - invalid_request
+        - invalid_cursor
+        - unauthenticated
+        - insufficient_scope
+        - client_not_in_grant
+        - not_found
+        - no_pairing_in_progress
+        - idempotency_key_required
+        - idempotency_key_conflict
+        - conversation_origination_unsupported
+        - client_needs_reauth
+        - payload_too_large
+        - unsupported_media_type
+        - rate_limited
+        - capability_unsupported
+        - internal_error
+    Error:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message]
+          properties:
+            code:
+              $ref: '#/components/schemas/ErrorCode'
+            message:
+              type: string
+              description: Human-readable, safe to surface to an end user.
+            details:
+              type: [object, 'null']
+              additionalProperties: true
+              description: >-
+                Optional structured context, e.g. `{"capability": "typing"}`
+                on a 501 or `{"retry_after_ms": 3540000}` on a 423/429.
+
+    # ---- §5 entities (field-for-field with contracts/schema.sql) ---------
+    Scope:
+      type: string
+      description: One of §7's seven scopes. There is no combined read+send scope.
+      enum:
+        - clients:read
+        - clients:manage
+        - messages:read
+        - messages:send
+        - media:write
+        - admin:metadata
+        - admin:content
+
+    Platform:
+      type: string
+      description: >-
+        `clients.platform`. WeChat is phase 1; WhatsApp/Telegram are phase 2
+        (§6).
+      enum: [wechat, whatsapp, telegram]
+
+    ClientState:
+      type: string
+      description: >-
+        `clients.status`. `pairing` is the generalised state §6 requires —
+        it is part of the shared enum, not a WeChat-only special case.
+      enum: [pairing, connected, disconnected, needs_reauth]
+
+    ClientCapabilities:
+      type: object
+      additionalProperties: false
+      description: >-
+        The adapter's §6 `capabilities` record, surfaced so a caller can
+        tell "this platform can't" from "this call failed" *before* making
+        it. Not a D1 column — read from the adapter at request time. WeChat:
+        `{ roster: false, history: false, typing: true }`.
+      required: [roster, history, typing]
+      properties:
+        roster:
+          type: boolean
+          description: Can list conversations/contacts live, vs. cache-only.
+        history:
+          type: boolean
+          description: Can fetch messages older than the gateway's own cache.
+        typing:
+          type: boolean
+          description: Supports `POST /v1/conversations/{id}/typing`.
+
+    User:
+      type: object
+      additionalProperties: false
+      description: '`users` (§5 `User`).'
+      required: [id, email, is_admin, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        is_admin:
+          type: boolean
+          description: '`users.is_admin` — D1 INTEGER 0/1, boolean on the wire.'
+        created_at:
+          type: integer
+          format: int64
+          description: Epoch ms.
+        updated_at:
+          type: integer
+          format: int64
+          description: Epoch ms.
+
+    Client:
+      type: object
+      additionalProperties: false
+      description: >-
+        `clients` (§5 `Client`). `credential_blob`, `key_id`,
+        `get_updates_buf`, and `base_url` are intentionally absent: the
+        first two are credential material (§12 — never returned through the
+        API in any form), the other two are internal poll/transport state
+        with no consumer outside the owning DO.
+      required:
+        - id
+        - user_id
+        - platform
+        - status
+        - allow_from
+        - consecutive_failures
+        - capabilities
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+          format: uuid
+        platform:
+          $ref: '#/components/schemas/Platform'
+        status:
+          $ref: '#/components/schemas/ClientState'
+        ilink_bot_id:
+          type: [string, 'null']
+          description: WeChat only; null on other platforms and before pairing.
+        ilink_user_id:
+          type: [string, 'null']
+          description: WeChat only — the owning WeChat account.
+        allow_from:
+          type: array
+          description: >-
+            `clients.allow_from`, stored as a JSON array in D1. N-capable
+            per the **OQ6** hedge; no route in this document mutates it in
+            phase 1.
+          items:
+            type: string
+        last_successful_poll_at:
+          type: [integer, 'null']
+          format: int64
+          description: '§13 health. Epoch ms; null before the first successful poll.'
+        consecutive_failures:
+          type: integer
+          minimum: 0
+          description: '§13 health.'
+        last_error_code:
+          type: [string, 'null']
+          description: '§13 health, e.g. WeChat `-14`.'
+        health_updated_at:
+          type: [integer, 'null']
+          format: int64
+          description: >-
+            Epoch ms. Written on status transition and on a throttled
+            interval — never per poll cycle (§4.1/§4.2), so a stale value is
+            expected and is not itself a fault signal.
+        capabilities:
+          $ref: '#/components/schemas/ClientCapabilities'
+        created_at:
+          type: integer
+          format: int64
+        updated_at:
+          type: integer
+          format: int64
+
+    Conversation:
+      type: object
+      additionalProperties: false
+      description: >-
+        `conversations` (§5 `Conversation`). Discovered from the platform,
+        never created by the gateway. `context_token` is deliberately not
+        exposed: it is reply-threading state the DO carries forward from the
+        last inbound message, and a caller has no use for it (nor any
+        endpoint that accepts it).
+      required:
+        - id
+        - client_id
+        - type
+        - external_id
+        - participants
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        client_id:
+          type: string
+          format: uuid
+        type:
+          type: string
+          enum: [direct, group]
+        external_id:
+          type: string
+          description: 'Platform identifier (WeChat: `to_user_id` or `group_id`).'
+        display_name:
+          type: [string, 'null']
+        participants:
+          type: array
+          description: '`contacts_cache.external_id` values, not gateway contact ids.'
+          items:
+            type: string
+        created_at:
+          type: integer
+          format: int64
+        updated_at:
+          type: integer
+          format: int64
+
+    Contact:
+      type: object
+      additionalProperties: false
+      description: '`contacts_cache` (§5 `Contact`) — a read-only cache.'
+      required: [id, client_id, external_id, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        client_id:
+          type: string
+          format: uuid
+        external_id:
+          type: string
+        display_name:
+          type: [string, 'null']
+        created_at:
+          type: integer
+          format: int64
+        updated_at:
+          type: integer
+          format: int64
+
+    Message:
+      type: object
+      additionalProperties: false
+      description: >-
+        `messages` (§5 `Message`). No delete path exists anywhere in this
+        document (§2).
+      required:
+        - id
+        - conversation_id
+        - client_id
+        - direction
+        - content_type
+        - sent_at
+        - status
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        conversation_id:
+          type: string
+          format: uuid
+        client_id:
+          type: string
+          format: uuid
+          description: >-
+            Denormalised from the conversation; the gateway `Client`, not
+            WeChat's wire-level `client_id` field (which is this row's
+            `idempotency_key`). Do not conflate the two.
+        direction:
+          type: string
+          enum: [inbound, outbound]
+        content_type:
+          type: string
+          enum: [text, image, file, video, voice]
+        body:
+          type: [string, 'null']
+          description: Text body; null for attachment messages.
+        attachment_id:
+          type: [string, 'null']
+          format: uuid
+          description: '`attachments.id`; null for text messages.'
+        external_id:
+          type: [string, 'null']
+          description: >-
+            Platform message id. Present on inbound (and used for inbound
+            dedup); null on outbound until the platform assigns one, which
+            it may never do — the durable outbound identity is
+            `idempotency_key`.
+        idempotency_key:
+          type: [string, 'null']
+          description: Outbound only; null on every inbound row.
+        sent_at:
+          type: integer
+          format: int64
+        status:
+          type: string
+          enum: [queued, sent, delivered, failed]
+        created_at:
+          type: integer
+          format: int64
+
+    Attachment:
+      type: object
+      additionalProperties: false
+      description: >-
+        `attachments` (§5 `Attachment`). `platform_ref_blob`/`key_id` are
+        absent: the platform CDN reference is encrypted at rest and never
+        returned in plaintext (§12).
+      required: [id, client_id, r2_key, content_type, size_bytes, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        client_id:
+          type: string
+          format: uuid
+        r2_key:
+          type: string
+          description: '`{client_id}/{id}` per §10.'
+        content_type:
+          type: string
+        size_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 10485760
+          description: 10 MiB hard maximum (§14/S0.4).
+        created_at:
+          type: integer
+          format: int64
+
+    OAuthClient:
+      type: object
+      additionalProperties: false
+      description: '`oauth_clients` (§5 `OAuthClient`).'
+      required: [id, name, redirect_uris, created_at]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        redirect_uris:
+          type: array
+          description: '`oauth_clients.redirect_uris`, a JSON array in D1.'
+          items:
+            type: string
+            format: uri
+        created_at:
+          type: integer
+          format: int64
+
+    Grant:
+      type: object
+      additionalProperties: false
+      description: >-
+        `oauth_grants` joined to `oauth_grant_clients` (§5 `Grant`, §7).
+        `client_ids` is the enumerated set the grant covers — a relation in
+        D1 precisely so it stays queryable and individually revocable, and
+        so a grant never silently extends to clients added later.
+      required: [id, oauth_client_id, user_id, scopes, client_ids, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        oauth_client_id:
+          type: string
+        user_id:
+          type: string
+          format: uuid
+        scopes:
+          type: array
+          items:
+            $ref: '#/components/schemas/Scope'
+        client_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+        created_at:
+          type: integer
+          format: int64
+        revoked_at:
+          type: [integer, 'null']
+          format: int64
+
+    # ---- pagination ------------------------------------------------------
+    PageMeta:
+      type: object
+      additionalProperties: false
+      description: >-
+        Cursor pagination. Opaque forward cursors only — no offsets, no
+        total counts (both are expensive and meaningless against a live
+        stream of inbound messages).
+      required: [has_more]
+      properties:
+        next_cursor:
+          type: [string, 'null']
+          description: Pass as `cursor` for the next page; null on the last page.
+        has_more:
+          type: boolean
+
+    ClientPage:
+      type: object
+      additionalProperties: false
+      required: [data, has_more]
+      allOf:
+        - $ref: '#/components/schemas/PageMeta'
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Client'
+        next_cursor:
+          type: [string, 'null']
+        has_more:
+          type: boolean
+
+    ConversationPage:
+      type: object
+      additionalProperties: false
+      required: [data, has_more]
+      allOf:
+        - $ref: '#/components/schemas/PageMeta'
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Conversation'
+        next_cursor:
+          type: [string, 'null']
+        has_more:
+          type: boolean
+
+    ContactPage:
+      type: object
+      additionalProperties: false
+      required: [data, has_more]
+      allOf:
+        - $ref: '#/components/schemas/PageMeta'
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Contact'
+        next_cursor:
+          type: [string, 'null']
+        has_more:
+          type: boolean
+
+    UserPage:
+      type: object
+      additionalProperties: false
+      required: [data, has_more]
+      allOf:
+        - $ref: '#/components/schemas/PageMeta'
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/User'
+        next_cursor:
+          type: [string, 'null']
+        has_more:
+          type: boolean
+
+    MessagePage:
+      type: object
+      additionalProperties: false
+      required: [data, has_more, history_complete]
+      allOf:
+        - $ref: '#/components/schemas/PageMeta'
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Message'
+        next_cursor:
+          type: [string, 'null']
+        has_more:
+          type: boolean
+        history_complete:
+          type: boolean
+          description: >-
+            True when this page reaches the true beginning of the
+            conversation. **False with `has_more: false` is a legitimate,
+            expected combination** for an adapter with
+            `capabilities.history: false`: the gateway has reached the start
+            of what it persisted, and nothing older is retrievable from the
+            platform at all (§6 — for WeChat, if the gateway didn't persist
+            it, that history does not exist). Without this flag a caller
+            cannot tell "conversation started here" from "our cache starts
+            here".
+
+    # ---- request bodies --------------------------------------------------
+    CreateClientRequest:
+      type: object
+      additionalProperties: false
+      required: [platform]
+      properties:
+        platform:
+          $ref: '#/components/schemas/Platform'
+        label:
+          type: string
+          maxLength: 128
+          description: Optional human label for the UI, e.g. "Alice's WeChat".
+
+    VerifyCodeRequest:
+      type: object
+      additionalProperties: false
+      required: [code]
+      properties:
+        code:
+          type: string
+          minLength: 1
+          maxLength: 32
+          description: The code WeChat displayed in the user's app (§11/§14).
+
+    TextContentInput:
+      type: object
+      additionalProperties: false
+      required: [type, text]
+      description: Maps to `TextContent` in contracts/adapter.ts.
+      properties:
+        type:
+          type: string
+          enum: [text]
+        text:
+          type: string
+          minLength: 1
+
+    AttachmentContentInput:
+      type: object
+      additionalProperties: false
+      required: [type, attachment_id]
+      description: >-
+        Maps to `AttachmentContent` in contracts/adapter.ts. The wire
+        carries `attachment_id` (an `attachments.id` from `POST /v1/media`);
+        the Worker resolves it to the adapter's `AttachmentRef`.
+      properties:
+        type:
+          type: string
+          enum: [image, file, video, voice]
+        attachment_id:
+          type: string
+          format: uuid
+        caption:
+          type: string
+          description: >-
+            Optional. On platforms that cannot attach a caption to a media
+            item (WeChat, §6) the adapter sends it as a **separate text
+            message** — the caller does not have to know that or construct
+            two sends.
+
+    SendMessageRequest:
+      type: object
+      additionalProperties: false
+      required: [content]
+      properties:
+        content:
+          description: Maps to the adapter's `OutboundContent` (C1.3).
+          oneOf:
+            - $ref: '#/components/schemas/TextContentInput'
+            - $ref: '#/components/schemas/AttachmentContentInput'
+          discriminator:
+            propertyName: type
+            mapping:
+              text: '#/components/schemas/TextContentInput'
+              image: '#/components/schemas/AttachmentContentInput'
+              file: '#/components/schemas/AttachmentContentInput'
+              video: '#/components/schemas/AttachmentContentInput'
+              voice: '#/components/schemas/AttachmentContentInput'
+
+    TypingRequest:
+      type: object
+      additionalProperties: false
+      required: [on]
+      properties:
+        on:
+          type: boolean
+          description: Maps to `setTyping(conversationId, on)` (C1.3).
+
+    MediaUploadRequest:
+      type: object
+      additionalProperties: false
+      required: [client_id, file]
+      properties:
+        client_id:
+          type: string
+          format: uuid
+          description: >-
+            Required: attachments are scoped to a client
+            (`attachments.client_id`, and the R2 key is `{client_id}/{id}`),
+            and the upload is performed by that client's adapter.
+        file:
+          type: string
+          format: binary
+          description: The bytes. The part's own `Content-Type` becomes the adapter's `mime`.
+
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      description: >-
+        The **OQ2** seam's default shape (email + password). An upstream IdP
+        replaces this body wholesale via C1.4's `SessionProvider`; that is
+        why it is deliberately minimal.
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          format: password
+          minLength: 8
+
+    ClientRegistrationRequest:
+      type: object
+      additionalProperties: false
+      required: [client_name, redirect_uris]
+      description: RFC 7591 client metadata subset the gateway accepts.
+      properties:
+        client_name:
+          type: string
+        redirect_uris:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            format: uri
+        grant_types:
+          type: array
+          description: Authorization-code and refresh-token only (OAuth 2.1).
+          items:
+            type: string
+            enum: [authorization_code, refresh_token]
+        token_endpoint_auth_method:
+          type: string
+          enum: [none, client_secret_basic, client_secret_post]
+
+    TokenRequest:
+      type: object
+      description: >-
+        RFC 6749 token request, form-encoded. `code`+`code_verifier` for the
+        authorization-code grant; `refresh_token` for a refresh.
+      required: [grant_type, client_id]
+      properties:
+        grant_type:
+          type: string
+          enum: [authorization_code, refresh_token]
+        client_id:
+          type: string
+        code:
+          type: string
+        redirect_uri:
+          type: string
+          format: uri
+        code_verifier:
+          type: string
+          description: PKCE verifier; required for `authorization_code`.
+        refresh_token:
+          type: string
+        client_secret:
+          type: string
+
+    TokenResponse:
+      type: object
+      additionalProperties: false
+      required: [access_token, token_type, expires_in, scope]
+      properties:
+        access_token:
+          type: string
+        token_type:
+          type: string
+          enum: [Bearer]
+        expires_in:
+          type: integer
+          description: Seconds (RFC 6749's unit — not this API's epoch-ms convention).
+        refresh_token:
+          type: string
+        scope:
+          type: string
+          description: Space-delimited granted scopes; may be narrower than requested.
+
+    OAuthError:
+      type: object
+      additionalProperties: false
+      description: >-
+        RFC 6749 §5.2 error shape. Deliberately **not** this API's `Error`
+        envelope: OAuth clients and libraries parse the RFC shape, and
+        wrapping it would break them.
+      required: [error]
+      properties:
+        error:
+          type: string
+        error_description:
+          type: string
+        error_uri:
+          type: string
+          format: uri
+
+    ConsentRequest:
+      type: object
+      additionalProperties: false
+      description: >-
+        What §7's consent screen renders. `selectable_clients` is the point:
+        the user grants named clients, not "this account".
+      required: [consent_id, oauth_client, requested_scopes, selectable_clients]
+      properties:
+        consent_id:
+          type: string
+        oauth_client:
+          $ref: '#/components/schemas/OAuthClient'
+        requested_scopes:
+          type: array
+          items:
+            $ref: '#/components/schemas/Scope'
+        selectable_clients:
+          type: array
+          description: >-
+            The user's clients, each individually grantable. A previously
+            granted client is pre-selected; a client added since the last
+            grant is not, and requires fresh consent (§7).
+          items:
+            $ref: '#/components/schemas/Client'
+
+    ConsentDecision:
+      type: object
+      additionalProperties: false
+      required: [consent_id, approved]
+      properties:
+        consent_id:
+          type: string
+        approved:
+          type: boolean
+        client_ids:
+          type: array
+          description: >-
+            The clients the user is granting. Required and non-empty when
+            `approved` is true; ignored on denial. An empty list on approval
+            is `400` — a grant covering nothing is a bug, not a preference.
+          items:
+            type: string
+            format: uuid
+        scopes:
+          type: array
+          description: >-
+            Optional narrowing of `requested_scopes`. Anything not listed is
+            not granted; a scope not originally requested is `400`.
+          items:
+            $ref: '#/components/schemas/Scope'
+
+    ConsentResult:
+      type: object
+      additionalProperties: false
+      required: [redirect_to]
+      properties:
+        redirect_to:
+          type: string
+          format: uri
+          description: >-
+            Where the UI navigates next — the `/authorize` continuation
+            carrying `code`+`state`, or the client's `redirect_uri` with
+            `error=access_denied` on denial.
+        grant:
+          $ref: '#/components/schemas/Grant'
+
+    # ---- streaming payloads (contracts/pairing-events.ts, C1.5b) ---------
+    # camelCase is intentional here and only here: these are the C1.5b
+    # TypeScript union verbatim, consumed directly by the UI's pairing
+    # state machine. Renaming to snake_case would fork the two.
+
+    PairingEventQrIssued:
+      type: object
+      additionalProperties: false
+      description: A QR has been issued and awaits a scan. Observed live (S0.2).
+      required: [type, qrcodeUrl, expiresAt]
+      properties:
+        type:
+          type: string
+          enum: [qr_issued]
+        qrcodeUrl:
+          type: string
+          format: uri
+          description: >-
+            The WeChat-openable link (a `liteapp.weixin.qq.com` URL, not a
+            base64 image — S0.2 confirmed).
+        expiresAt:
+          type: integer
+          format: int64
+          description: >-
+            Epoch ms, **best-effort**: the QR's real expiry was observed but
+            not precisely measured, so this drives a countdown, not a timer
+            the DO also trusts.
+
+    PairingEventWaiting:
+      type: object
+      additionalProperties: false
+      description: >-
+        No status change on this long-poll cycle. Emitted so the stream does
+        not go silent. Observed live (S0.2).
+      required: [type]
+      properties:
+        type:
+          type: string
+          enum: [waiting]
+
+    PairingEventScanned:
+      type: object
+      additionalProperties: false
+      description: Scanned, not yet confirmed in the app. Observed live (S0.2).
+      required: [type]
+      properties:
+        type:
+          type: string
+          enum: [scanned]
+
+    PairingEventVerifyCodeRequired:
+      type: object
+      additionalProperties: false
+      description: >-
+        The user must type back a code WeChat displayed. A genuinely
+        BLOCKING step: the DO holds the poll open until
+        `POST /v1/clients/{id}/verify-code` arrives.
+
+
+        PROVENANCE: **not observed by S0.2** — transcribed from §14 / the
+        reference client. Adapter paths for this event stay `@unvalidated`
+        until a real occurrence is captured.
+      required: [type, attempt]
+      properties:
+        type:
+          type: string
+          enum: [verify_code_required]
+        attempt:
+          type: integer
+          minimum: 1
+          description: 1-based count of prior failed submissions in this session.
+
+    PairingEventRedirecting:
+      type: object
+      additionalProperties: false
+      description: >-
+        A silent host/IDC switch happened mid-poll (§14
+        `scaned_but_redirect`). Requires no UI change — it exists so the
+        base-URL switch is observable. PROVENANCE: not observed by S0.2,
+        `@unvalidated`.
+      required: [type]
+      properties:
+        type:
+          type: string
+          enum: [redirecting]
+
+    PairingEventQrRefreshing:
+      type: object
+      additionalProperties: false
+      description: >-
+        The QR expired unscanned and is being replaced. Capped at 3 (the
+        reference client's `MAX_QR_REFRESH_COUNT`) — a 4th expiry is
+        `failed`, not a fourth refresh. Attempt 1 observed live (S0.2);
+        attempts 2–3 transcribed.
+      required: [type, attempt, newQrcodeUrl]
+      properties:
+        type:
+          type: string
+          enum: [qr_refreshing]
+        attempt:
+          type: integer
+          enum: [1, 2, 3]
+        newQrcodeUrl:
+          type: string
+          format: uri
+
+    PairingEventConfirmed:
+      type: object
+      additionalProperties: false
+      description: >-
+        Terminal success; the DO closes the stream after this frame.
+        Carries **no** bot token or credential of any kind (§12) — the UI's
+        next action is a plain `GET /v1/clients/{id}`. Observed live (S0.2).
+      required: [type]
+      properties:
+        type:
+          type: string
+          enum: [confirmed]
+
+    PairingEventFailed:
+      type: object
+      additionalProperties: false
+      description: >-
+        Terminal failure; the DO closes the stream. One failure branch for
+        the UI to render rather than one per cause. Note `already_bound` is
+        not a server-side failure at all — it means this pairing already
+        exists and the underlying client is fine — so the UI must render it
+        distinctly ("you're already connected", not "something went wrong").
+      required: [type, reason]
+      properties:
+        type:
+          type: string
+          enum: [failed]
+        reason:
+          type: string
+          enum:
+            - expired_max_retries
+            - verify_code_blocked
+            - already_bound
+            - timeout
+            - network_error
+
+    PairingEvent:
+      description: >-
+        The C1.5b union. One JSON-encoded value per SSE `data:` frame, with
+        `event:` set to the same `type` string.
+      oneOf:
+        - $ref: '#/components/schemas/PairingEventQrIssued'
+        - $ref: '#/components/schemas/PairingEventWaiting'
+        - $ref: '#/components/schemas/PairingEventScanned'
+        - $ref: '#/components/schemas/PairingEventVerifyCodeRequired'
+        - $ref: '#/components/schemas/PairingEventRedirecting'
+        - $ref: '#/components/schemas/PairingEventQrRefreshing'
+        - $ref: '#/components/schemas/PairingEventConfirmed'
+        - $ref: '#/components/schemas/PairingEventFailed'
+      discriminator:
+        propertyName: type
+        mapping:
+          qr_issued: '#/components/schemas/PairingEventQrIssued'
+          waiting: '#/components/schemas/PairingEventWaiting'
+          scanned: '#/components/schemas/PairingEventScanned'
+          verify_code_required: '#/components/schemas/PairingEventVerifyCodeRequired'
+          redirecting: '#/components/schemas/PairingEventRedirecting'
+          qr_refreshing: '#/components/schemas/PairingEventQrRefreshing'
+          confirmed: '#/components/schemas/PairingEventConfirmed'
+          failed: '#/components/schemas/PairingEventFailed'

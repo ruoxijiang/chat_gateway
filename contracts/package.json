@@ -1,0 +1,24 @@
+{
+  "name": "@chat-gateway/contracts",
+  "private": true,
+  "type": "module",
+  "description": "Phase 1 interface contracts (C1.1-C1.6). Reviewable artifacts, not production code — see docs/implementation-plan.md Phase 1 and CLAUDE.md.",
+  "engines": {
+    "//": "wire.queue-sufficiency.test.ts loads contracts/schema.sql through node:sqlite (DatabaseSync), which needs Node >= 22.5; verified on v24.14.1. Vitest 3 also refuses to run on the older Node this machine has as its system default.",
+    "node": ">=24"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "openapi:lint": "redocly lint openapi.yaml",
+    "openapi:types": "openapi-typescript openapi.yaml -o openapi-types.ts",
+    "openapi:verify": "npm run openapi:lint && npm run openapi:types && npm run typecheck"
+  },
+  "devDependencies": {
+    "@redocly/cli": "^2.46.1",
+    "@types/node": "^24.13.3",
+    "openapi-typescript": "^7.13.0",
+    "typescript": "^5.8.0",
+    "vitest": "^3.1.0"
+  }
+}

@@ -253,51 +253,45 @@ This is high enough to shape the design, not just a footnote:
 | `Contact` | Read-only cache of a platform contact/participant, scoped to a `Client`. No create/edit/delete. |
 | `Message` | Belongs to a `Conversation`. `direction` (inbound/outbound), `content_type` (text/image/file/...), `body` or `attachment_id`, `external_id`, `idempotency_key` (caller- or adapter-supplied; required so outbound-queue retries (§10) don't duplicate a send — WeChat has a matching `client_id` field on the wire for this), `sent_at`, `status` (queued/sent/delivered/failed). No delete. |
 | `Attachment` | Metadata pointing at an R2 object (media blob) plus platform CDN reference if applicable. |
-| `OAuthClient` / `Grant` / `Token` | Standard OAuth 2.1 authorization-server entities. `Grant` is scoped to an explicit set of `Client` IDs (not blanket "all of this user's clients," including ones added later — see §7) plus a scope string (`clients:read`, `messages:read`, `messages:send`, `media:write`, `admin:metadata`, or `admin:content`). |
+| `OAuthClient` / `Grant` / `Token` | Standard OAuth 2.1 authorization-server entities. `Grant` is scoped to an explicit set of `Client` IDs (not blanket "all of this user's clients," including ones added later — see §7) plus a scope string (`clients:read`, `clients:manage`, `messages:read`, `messages:send`, `media:write`, `admin:metadata`, or `admin:content`). |
 
 ## 6. Adapter interface (the WeChat/WhatsApp/Telegram boundary)
 
 Every platform integration implements the same interface, run inside
-that client's Durable Object:
+that client's Durable Object.
 
-```ts
-interface PlatformAdapter {
-  /** What this adapter can actually do — the REST/MCP layer turns an
-   *  unsupported capability into a clean 501, instead of every adapter
-   *  faking a method it can't really implement. */
-  readonly capabilities: {
-    roster: boolean;       // can list conversations/contacts live, vs. cache-only
-    history: boolean;      // can fetch messages older than the cache
-    typing: boolean;
-  };
+**Correction from an earlier draft (C1.3, 2026-08-17):** the sketch this
+section used to inline here is superseded by `contracts/adapter.ts`,
+which is now authoritative for this interface. What the old sketch said:
+`connect(credentials): Promise<ClientStatus>` was the pairing entry
+point, and there was no `setTyping` despite `capabilities.typing` being
+declared. What's actually true: `connect()` cannot express §11's
+interactive pairing — a blocking user-entered verify code, a mid-flight
+host redirect, and a bounded QR-refresh ladder are all real (confirmed
+live by S0.2), and no return value of `connect()` can represent "waiting
+on user input right now." `contracts/adapter.ts` instead adds
+`beginPairing(opts?): Promise<PairingSession>` as the pairing entry
+point — `PairingSession` exposes `events` (typed `AsyncIterable<unknown>`
+at the interface level, deliberately, so C1.3 stays buildable independent
+of any one platform's concrete union — but assignable to, and in
+practice always, an `AsyncIterable` over `contracts/pairing-events.ts`'s
+`PairingEvent` union, C1.5b), `submitVerifyCode(code)`, and `abort()` —
+and demotes `connect()` to
+restoring an already-paired client from stored credentials after a DO
+eviction (plan §4.1), not the pairing flow itself. It also adds
+`setTyping(conversationId, on): Promise<void>`, satisfying the
+capability flag that previously had no matching method. Evidence: the
+v0.1 spec review and the v2→v2.1 plan revision both independently flagged
+`connect()`'s original signature as unimplementable for the same reason
+`sendMessage`'s once was; `contracts/adapter.ts`'s file header records
+both.
 
-  connect(credentials: EncryptedBlob): Promise<ClientStatus>;
-  disconnect(): Promise<void>;
-
-  // Reads (no create/edit/delete side effects on the platform)
-  listConversations(): Promise<Conversation[]>;
-  listContacts(conversationId: string): Promise<Contact[]>;
-  fetchHistory(conversationId: string, cursor?: string): Promise<Message[]>;
-
-  // Writes — sending only. idempotencyKey is required: the outbound
-  // Queue (§10) retries on failure, and a send must be safe to repeat.
-  sendMessage(
-    conversationId: string,
-    content: OutboundContent,
-    idempotencyKey: string,
-  ): Promise<MessageReceipt>;
-  uploadMedia(bytes: ReadableStream, mime: string): Promise<AttachmentRef>;
-
-  // Inbound events pushed to the DO by the platform connection
-  onInboundMessage(handler: (msg: InboundMessage) => void): void;
-  onStatusChange(handler: (status: ClientStatus) => void): void;
-}
-```
-
-No method exists for creating/deleting a conversation, deleting a
-message, or mutating a contact — the non-goals in §2 are enforced by
-this interface's shape, not by application-layer checks that could be
-bypassed or forgotten in a new adapter.
+The non-goals in §2 are still enforced by this interface's shape, not by
+application-layer checks that could be bypassed or forgotten in a new
+adapter: no method exists for creating/deleting a conversation, deleting
+a message, or mutating a contact, and
+`contracts/adapter.conformance.test.ts` asserts that adding one fails
+compilation for any conforming implementation.
 
 **WeChat's `capabilities`:** `{ roster: false, history: false, typing:
 true }`.
@@ -320,9 +314,11 @@ true }`.
   reference client logs a warning on every send made without one.
   Outbound media is **one `MessageItem` per request**; a caption goes as
   a separate text message, not attached to the media item.
-- `connect()` is the QR pairing flow (§11, §14); its `ClientStatus` needs
-  the `pairing` state (QR issued, awaiting scan/verify-code) generalized
-  into the shared `ClientStatus` enum, not a WeChat-only special case.
+- `beginPairing()` (not `connect()`, see the correction above) is the QR
+  pairing flow (§11, §14); its `PairingSession.events` need the `pairing`
+  progress states (QR issued, awaiting scan/verify-code, redirecting,
+  confirmed/failed) generalized into the shared `PairingEvent` union
+  (C1.5b), not a WeChat-only special case.
 
 WhatsApp (Cloud API) and Telegram (Bot API) both have stable, documented,
 official APIs with real roster and history endpoints (`{ roster: true,
@@ -341,12 +337,24 @@ Two distinct auth layers — do not conflate them:
    authorization server (`workers-oauth-provider` on the API Worker).
    Third-party apps register as OAuth clients, run an authorization-
    code + PKCE flow, and receive tokens carrying:
-   - a scope string, one or more of: `clients:read` (list/status only,
-     no message content), `messages:read`, `messages:send`,
-     `media:write`, or the admin-only `admin:metadata` /
-     `admin:content` (see below) — deliberately no single scope that
-     bundles read + send, so a token that can read history can't
-     necessarily also send as that user;
+   - a scope string, one or more of: `clients:read` (list/status/contacts
+     only, no message content), `clients:manage` (pair, disconnect, and
+     submit a pairing verify-code — mutating client-lifecycle actions,
+     kept separate from `clients:read` so a token that can merely list a
+     user's clients can't also disconnect one or complete a pairing),
+     `messages:read`, `messages:send`, `media:write`, or the admin-only
+     `admin:metadata` / `admin:content` (see below) — deliberately no
+     single scope that bundles read + send, so a token that can read
+     history can't necessarily also send as that user;
+
+     **Correction from an earlier draft (C1.2, 2026-08-17):** `clients:manage`
+     is new. C1.2's route registry needed to gate `POST /v1/clients`
+     (register/pair), `DELETE /v1/clients/{id}` (disconnect), and
+     `POST /v1/clients/{id}/verify-code` (submit a pairing code), and this
+     section's original six-scope list had nothing for them — `clients:read`
+     is explicitly read-only ("list/status only"), so gating mutations
+     behind it would have been a silent scope-widening bug. This adds the
+     seventh scope rather than repurpose an existing one.
    - an explicit, enumerated set of `Client` IDs the grant covers. A
      grant does **not** implicitly extend to clients the user adds
      later — re-consent is required, surfaced in the UI's consent
@@ -384,8 +392,11 @@ GET    /v1/conversations/{id}/messages    paginated history (bounded by adapter 
 POST   /v1/conversations/{id}/messages    send a message (text or attachment ref); requires
                                            an Idempotency-Key header, passed through to the
                                            adapter's sendMessage (§6)
+POST   /v1/conversations/{id}/typing      set the typing indicator on/off; maps to the adapter's
+                                           setTyping, gated by capabilities.typing (§6) — 501 when false
 POST   /v1/media                          upload media, returns attachment ref + R2 key
 GET    /v1/conversations/{id}/contacts    read-only participant list
+GET    /v1/clients/{id}/pairing/events    SSE stream of pairing progress for the §11 state machine
 
 # Admin only
 GET    /v1/admin/users                                       requires admin:metadata
@@ -396,6 +407,35 @@ GET    /v1/admin/users/{id}/clients/{cid}/conversations/{cvid}/messages   requir
 
 No `POST /conversations` (create chat/group), no `DELETE /messages/{id}`,
 no `/contacts` write verbs — matching §2/§6.
+
+**DEVIATION, adopted (C1.2, 2026-08-17):** the two routes marked above —
+`POST /v1/conversations/{id}/typing` and
+`GET /v1/clients/{id}/pairing/events` — are new in this amendment. The
+earlier text of this section listed neither, while §6 declared
+`capabilities.typing: true` for WeChat and §11 required pairing progress
+over SSE, so the surface this section claimed to be "representative" of had
+no way to reach either. What changed: C1.3 resolved the typing asymmetry by
+adding `setTyping(conversationId, on)` to the adapter interface rather than
+deleting the capability (the contract review's explicit choice between the
+two, recorded there), which leaves this endpoint as the only way to reach
+that method from outside the client DO; and §11's pairing state machine —
+a blocking user-entered verify code, up to 3 QR refreshes, a mid-flight
+host redirect, all under a 5-minute TTL — is not representable by polling
+`GET /v1/clients/{id}`, which is why §11 already settled on SSE. Both
+routes land in `contracts/openapi.yaml` (C1.2) in the same change as this
+amendment, per `CLAUDE.md` §4; the SSE payloads are the `PairingEvent`
+union in `contracts/pairing-events.ts` (C1.5b). Neither route weakens §2:
+typing creates no `messages` row and mutates nothing, the SSE stream is
+read-only, and the non-goal check above still holds over the full registry
+(verified mechanically against the OpenAPI document, not by eye).
+
+The route registry itself — request/response bodies, headers, pagination
+cursors, per-route error sets, and JSON Schema for every §5 entity — is
+`contracts/openapi.yaml`, which is authoritative over this section's
+sketch for anything finer-grained than "which routes exist". That file
+carries three explicitly separated registries (public API, auth surfaces,
+streaming surfaces); this section covers the first, §7 the second, §11 the
+third.
 
 **There is no endpoint to originate a conversation** (no "message this
 new external ID"), by design, not omission: per §2, on platforms whose
@@ -462,7 +502,18 @@ possibly `need_verifycode` (block on a **user-entered code shown in
 their WeChat app**, submitted via `POST /v1/clients/{id}/verify-code`)
 → possibly `scaned_but_redirect` (silent host switch, no UI change
 needed) → `expired` (auto-retry up to 3x, surfaced as "refreshing QR")
-→ `confirmed` or `binded_redirect` (treat as success). A 5-minute
+→ `confirmed`, or `binded_redirect` (already paired — surfaced to the
+client DO's caller as a `PairingEventFailed{reason: "already_bound"}`
+event, not `confirmed`; **correction from an earlier draft (Phase 1
+drift check, 2026-08-18)**: this section previously said "treat as
+success," but C1.5b's actual event union
+(`contracts/pairing-events.ts`) folds it into the *failure* union so the
+UI has exactly one failure branch to special-case, not two success
+paths — the underlying WeChat-side outcome is benign (the reference
+client keeps existing credentials, the DO's underlying client is fine),
+but the *event shape* for this specific pairing attempt is `failed`, and
+the UI must render it distinctly from a real failure per
+`pairing-events.ts`'s own documentation of this event). A 5-minute
 overall TTL applies. Plain `GET /v1/clients/{id}` polling from the
 browser can't represent this well — the client DO should expose pairing
 progress over **SSE** (settled choice, not "or a WebSocket" — see §4's
@@ -598,8 +649,14 @@ of one bot instance):
    their WeChat app, resubmit as `&verify_code=`), `verify_code_blocked`,
    `scaned_but_redirect` (switch subsequent polls to `redirect_host`),
    `expired` (re-issue a QR, the reference client caps this at 3
-   refreshes), `binded_redirect` (already paired — treat as success, no
-   new token), `confirmed`.
+   refreshes), `binded_redirect` (already paired — benign at the wire
+   protocol level, no new token needed, the existing credentials are
+   fine), `confirmed`. **Note (Phase 1 drift check, 2026-08-18):** this
+   wire-level benignity does not mean C1.5b's `PairingEvent` union
+   surfaces `binded_redirect` as `confirmed` — see §11's correction
+   above, it is a `failed{reason: "already_bound"}` event instead, so the
+   UI has one failure branch to special-case rather than a second success
+   path.
 3. On `confirmed`: response has `bot_token`, `ilink_bot_id` (this
    client's stable account id), `baseurl` (use for subsequent calls if
    present), `ilink_user_id` (the WeChat user who scanned — the bot
