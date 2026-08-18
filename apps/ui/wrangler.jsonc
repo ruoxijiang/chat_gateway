@@ -2,8 +2,8 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "chat-gateway-ui",
   "main": "src/index.ts",
-  // T2.1 skeleton only — bindings, environments, and the >=2026-08-04 floor
-  // this date must clear are T2.2's job (implementation-plan.md).
+  // Set this to today's date when bumping. T2.2's bindings-check test fails
+  // below 2026-08-04 (implementation-plan.md T2.2).
   "compatibility_date": "2026-08-18",
   "assets": {
     "directory": "./public",
@@ -11,5 +11,13 @@
     // Scoped to the pairing-events route once it exists (§11); everything
     // else serves as a plain cached static asset (design-spec.md §4 DEVIATION).
     "run_worker_first": ["/api/pairing-events"]
+  },
+
+  // No storage bindings yet. Named environments kept for deploy-naming
+  // consistency with the other two Workers (docs/decisions/0002 environments).
+  "env": {
+    "dev": { "name": "chat-gateway-ui-dev" },
+    "staging": { "name": "chat-gateway-ui-staging" },
+    "prod": { "name": "chat-gateway-ui-prod" }
   }
 }

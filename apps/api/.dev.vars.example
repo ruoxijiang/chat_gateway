@@ -1,0 +1,8 @@
+# Copy to .dev.vars (gitignored) for local `wrangler dev`. Real values go
+# through `wrangler secret put <NAME> --env <dev|staging|prod>` for deployed
+# environments — never committed (CLAUDE.md §6, §8).
+
+# Envelope-encryption master key (§12) that wraps each client's per-client
+# data key. Versioned via clients.key_id (C1.1) for rotation without a data
+# migration. Generate with e.g. `openssl rand -base64 32`. T2.6 consumes this.
+MASTER_KEY=

@@ -2,7 +2,17 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "chat-gateway-mcp",
   "main": "src/index.ts",
-  // T2.1 skeleton only — bindings, environments, and the >=2026-08-04 floor
-  // this date must clear are T2.2's job (implementation-plan.md).
-  "compatibility_date": "2026-08-18"
+  // Set this to today's date when bumping. T2.2's bindings-check test fails
+  // below 2026-08-04 (implementation-plan.md T2.2).
+  "compatibility_date": "2026-08-18",
+
+  // No bindings yet — this Worker holds no business logic and no storage
+  // access (design-spec.md §4, CLAUDE.md §6); T9.2 adds whatever it needs to
+  // reach the API Worker. Named environments kept for deploy-naming
+  // consistency with the other two Workers (docs/decisions/0002 environments).
+  "env": {
+    "dev": { "name": "chat-gateway-mcp-dev" },
+    "staging": { "name": "chat-gateway-mcp-staging" },
+    "prod": { "name": "chat-gateway-mcp-prod" }
+  }
 }

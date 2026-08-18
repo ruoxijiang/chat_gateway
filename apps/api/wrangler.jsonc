@@ -2,7 +2,96 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "chat-gateway-api",
   "main": "src/index.ts",
-  // T2.1 skeleton only — bindings, environments, and the >=2026-08-04 floor
-  // this date must clear are T2.2's job (implementation-plan.md).
-  "compatibility_date": "2026-08-18"
+  // Set this to today's date when bumping. T2.2's bindings-check test fails
+  // below 2026-08-04 (implementation-plan.md T2.2).
+  "compatibility_date": "2026-08-18",
+  // Whole-Worker-script setting (not per-route/per-DO-method) — S0.4's
+  // recommendation for the crypto/media-upload path (§14), which shares this
+  // isolate. See spikes/s0.4-crypto-feasibility/README.md "Recommendations".
+  "limits": { "cpu_ms": 5000 },
+
+  // Deliberately no top-level bindings/vars/name-suffix: every environment
+  // below is named and self-contained, so nothing is ever deployed via the
+  // bare `wrangler deploy` (no --env) — always dev/staging/prod explicitly.
+  // (Resource bindings don't inherit across named environments in Wrangler;
+  // vars/limits/compatibility_date do — T2.2's bindings-check test exists
+  // precisely to catch the former going out of sync.)
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ClientSessionDO"] }],
+
+  "env": {
+    "dev": {
+      "name": "chat-gateway-api-dev",
+      "vars": { "ILINK_APP_ID": "bot" },
+      "durable_objects": {
+        "bindings": [{ "name": "CLIENT_SESSION", "class_name": "ClientSessionDO" }]
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "chat-gateway-dev",
+          // TBD — real ID from T2.3's provisioning.
+          "database_id": "00000000-0000-0000-0000-000000000000"
+        }
+      ],
+      "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "chat-gateway-media-dev" }],
+      "kv_namespaces": [
+        // TBD — real ID from T2.3's provisioning.
+        { "binding": "SESSIONS", "id": "00000000000000000000000000000000" }
+      ],
+      "queues": {
+        "producers": [
+          { "binding": "INBOUND_QUEUE", "queue": "chat-gateway-inbound-dev" },
+          { "binding": "OUTBOUND_QUEUE", "queue": "chat-gateway-outbound-dev" }
+        ]
+      }
+    },
+    "staging": {
+      "name": "chat-gateway-api-staging",
+      "vars": { "ILINK_APP_ID": "bot" },
+      "durable_objects": {
+        "bindings": [{ "name": "CLIENT_SESSION", "class_name": "ClientSessionDO" }]
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "chat-gateway-staging",
+          "database_id": "00000000-0000-0000-0000-000000000000"
+        }
+      ],
+      "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "chat-gateway-media-staging" }],
+      "kv_namespaces": [
+        { "binding": "SESSIONS", "id": "00000000000000000000000000000000" }
+      ],
+      "queues": {
+        "producers": [
+          { "binding": "INBOUND_QUEUE", "queue": "chat-gateway-inbound-staging" },
+          { "binding": "OUTBOUND_QUEUE", "queue": "chat-gateway-outbound-staging" }
+        ]
+      }
+    },
+    "prod": {
+      "name": "chat-gateway-api-prod",
+      "vars": { "ILINK_APP_ID": "bot" },
+      "durable_objects": {
+        "bindings": [{ "name": "CLIENT_SESSION", "class_name": "ClientSessionDO" }]
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "chat-gateway-prod",
+          "database_id": "00000000-0000-0000-0000-000000000000"
+        }
+      ],
+      "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "chat-gateway-media-prod" }],
+      "kv_namespaces": [
+        { "binding": "SESSIONS", "id": "00000000000000000000000000000000" }
+      ],
+      "queues": {
+        "producers": [
+          { "binding": "INBOUND_QUEUE", "queue": "chat-gateway-inbound-prod" },
+          { "binding": "OUTBOUND_QUEUE", "queue": "chat-gateway-outbound-prod" }
+        ]
+      }
+    }
+  }
 }

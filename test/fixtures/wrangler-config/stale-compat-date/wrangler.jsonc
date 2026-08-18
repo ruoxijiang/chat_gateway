@@ -1,0 +1,9 @@
+{
+  // VIOLATION (planted): compatibility_date is below T2.2's 2026-08-04 floor.
+  "name": "fixture-stale-compat-date",
+  "main": "src/index.ts",
+  "compatibility_date": "2020-01-01",
+  "env": {
+    "dev": {}
+  }
+}

@@ -1,0 +1,14 @@
+{
+  // VIOLATION (planted): env.staging is missing the SESSIONS KV binding that
+  // env.dev has. Resource bindings don't inherit across named environments
+  // in Wrangler, so this would silently break in staging.
+  "name": "fixture-missing-binding",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-08-18",
+  "env": {
+    "dev": {
+      "kv_namespaces": [{ "binding": "SESSIONS", "id": "dev-id" }]
+    },
+    "staging": {}
+  }
+}

@@ -8,7 +8,9 @@ export default defineConfig({
   },
   plugins: [
     cloudflareTest({
-      wrangler: { configPath: "./wrangler.jsonc" },
+      // No top-level bindings (every environment is named and explicit —
+      // see wrangler.jsonc's header comment); tests run against dev.
+      wrangler: { configPath: "./wrangler.jsonc", environment: "dev" },
     }),
   ],
 });
