@@ -38,6 +38,47 @@ operations in C1.2's three registries, with the auth registry's rows marked
 `auth: "unauthenticated"` / `auth: "session"` rather than gated by any scope
 — which in turn unblocked C1.6, needing both C1.2 and C1.4.
 
+## Phase 1 drift check (2026-08-18)
+
+Per `CLAUDE.md` §5, run once all six contracts landed: re-read every spec
+section/plan task Phase 1 claimed to implement against what was actually
+built, and checked cross-contract consistency now that the full set exists
+together — a different failure mode than the per-commit reviews above,
+which each checked one contract in isolation. Result: **did not pass
+cleanly on first pass** — three doc-must-change items, all now resolved:
+
+1. **`design-spec.md` §11/§14 said `binded_redirect` maps to "confirmed"
+   (success)** — C1.5b's actual `PairingEvent` union folds it into
+   `failed{reason: "already_bound"}` instead. Implementation-revealed, never
+   fed back per `CLAUDE.md` §4. Fixed.
+2. **`implementation-plan.md`'s C1.5b "Done when" and T10.2 both named "the
+   UI's state-machine test written at C1.5b"** as an existing artifact —
+   it never existed and couldn't (no UI/`MockAdapter` inside Phase 1), the
+   same cyclical-dependency defect class C1.3's own v2→v2.1 correction
+   already fixed once, not propagated to C1.5b's wording. Fixed: C1.5b's
+   actual sufficiency proof (C1.3's reference-stub driver) is now what
+   "Done when" names; T10.2 now says it writes that test itself.
+3. **Three sources disagreed on `adminListUserConversations`'s audit-log
+   requirement** — `openapi.yaml`'s own route description said it writes
+   an audit row (deliberately, with reasoning), design-spec §12's rule is
+   broader than "message bodies," but `auth.ts`'s
+   `CONTENT_ROUTES_REQUIRING_AUDIT` excluded it anyway. Fixed by widening
+   `CONTENT_ROUTES_REQUIRING_AUDIT` to match the two more deliberate,
+   already-shipped sources, with a new runtime insertability test.
+
+Two non-blocking notes, addressed lightly rather than left silent: `getClient`'s
+MCP-tool exclusion remains inference-only (already self-flagged, low
+priority for an explicit spec ruling); `client_not_in_grant`'s
+`ERROR_CODE_OWNERSHIP` entry now notes it doesn't apply to the four
+admin-scoped routes, left to T7.4 to implement. One already-tracked item
+(`webhook_subscriptions.secret` plaintext) reconfirmed still open, no new
+action.
+
+All automated checks (typecheck, 92/92 tests, `redocly lint`, schema
+apply, fence parity on both docs) reproduced clean before and after these
+fixes. The `auth.ts` code change (item 3) reopens C1.4 a second time —
+tracked in its own row above, pending a confirmatory review round.
+
 Per `CLAUDE.md` §5, Phase 1 as a whole is now eligible for the project's
 phase-end drift check (re-reading `design-spec.md`/`implementation-plan.md`
 against what these six files actually built, before Phase 2 begins) — that
