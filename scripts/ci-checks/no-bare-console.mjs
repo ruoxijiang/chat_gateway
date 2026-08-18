@@ -11,8 +11,7 @@
 // check script is unit-tested directly against inline good/bad inputs").
 // scanDirs() is the file-scanning wrapper the actual CI script/test suite
 // runs against real source.
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { scanTsFiles } from "./_scan-files.mjs";
 
 const DOT_CALL = /\bconsole\s*\.\s*(log|info|warn|error|debug|trace)\s*\(/;
 const BRACKET_CALL = /\bconsole\s*\[\s*['"`](log|info|warn|error|debug|trace)['"`]\s*\]\s*\(/;
@@ -30,14 +29,5 @@ export function scanDirectory(rootDir) {
 
 /** @param {string[]} rootDirs @returns {string[]} */
 export function scanDirs(rootDirs) {
-  const hits = [];
-  for (const rootDir of rootDirs) {
-    if (!existsSync(rootDir)) continue;
-    for (const entry of readdirSync(rootDir, { recursive: true, withFileTypes: true })) {
-      if (!entry.isFile() || !/\.tsx?$/.test(entry.name)) continue;
-      const path = join(entry.parentPath ?? entry.path, entry.name);
-      if (findBareConsoleUsage(readFileSync(path, "utf8"))) hits.push(path);
-    }
-  }
-  return hits;
+  return scanTsFiles(rootDirs, findBareConsoleUsage);
 }

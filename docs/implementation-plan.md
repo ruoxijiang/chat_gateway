@@ -794,6 +794,19 @@ test/architecture.test.ts), which the full `pnpm test` step also runs;
 running them twice is a deliberate, cheap redundancy for faster/clearer CI
 failure attribution, not a mistake.
 
+**Second correction (T2.8, 2026-08-18, found in review):** plan §3.5's 90%
+line-coverage floor for `packages/core` is measured **excluding
+`src/db/**` and `src/do/**`**, not the whole package
+(`packages/core/vitest.config.ts`'s `coverage.exclude`). This is a platform
+constraint discovered while implementing T2.8, not a scope-shrinking choice:
+`@vitest/coverage-v8` instruments via Node's inspector `Session` API, which
+`workerd` does not implement, so V8 line coverage cannot be collected for
+code that only runs under `@cloudflare/vitest-pool-workers`'s L1 environment
+— confirmed empirically during T2.8, not assumed. `src/db` and `src/do`
+correctness is instead verified by `apps/api`'s own L1 tests
+(`db-constraints.test.ts`, `db-foreign-keys.test.ts`) passing, not by a
+coverage percentage over those paths.
+
 ---
 
 ## Phase 3 — Client Session Durable Object and the adapter boundary

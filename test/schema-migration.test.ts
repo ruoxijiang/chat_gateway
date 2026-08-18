@@ -53,8 +53,13 @@ describe("no DELETE path on messages/contacts_cache/audit_log (findForbiddenSqlS
     expect(findForbiddenSqlStatements(sql)).toEqual([]);
   });
 
-  it("real production code (packages/core/src) has zero hits", () => {
-    expect(scanDirsForForbiddenSql(["packages/core/src"])).toEqual([]);
+  it("real production code has zero hits", () => {
+    // Same four-directory convention as hardcoded-app-id.mjs's real-code
+    // scan (test/wrangler-config.test.ts) — not just repository.ts, in case
+    // a future file elsewhere constructs SQL just as easily.
+    expect(
+      scanDirsForForbiddenSql(["apps/api/src", "apps/mcp/src", "apps/ui/src", "packages/core/src"]),
+    ).toEqual([]);
   });
 
   it.each([

@@ -13,8 +13,8 @@
 //      handler that deletes rows directly; (2) catches the route surface
 //      itself ever exposing a DELETE verb somewhere it shouldn't, even
 //      before a handler exists to implement it.
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
+import { scanTsFiles } from "./_scan-files.mjs";
 
 const FORBIDDEN_SQL_PATTERNS = [
   { name: "DELETE FROM messages", pattern: /DELETE\s+FROM\s+messages\b/i },
@@ -30,17 +30,11 @@ export function findForbiddenSqlStatements(sourceText) {
 
 /** @param {string[]} rootDirs @returns {{path: string, statements: string[]}[]} */
 export function scanDirsForForbiddenSql(rootDirs) {
-  const hits = [];
-  for (const rootDir of rootDirs) {
-    if (!existsSync(rootDir)) continue;
-    for (const entry of readdirSync(rootDir, { recursive: true, withFileTypes: true })) {
-      if (!entry.isFile() || !/\.tsx?$/.test(entry.name)) continue;
-      const path = join(entry.parentPath ?? entry.path, entry.name);
-      const statements = findForbiddenSqlStatements(readFileSync(path, "utf8"));
-      if (statements.length > 0) hits.push({ path, statements });
-    }
-  }
-  return hits;
+  const hitPaths = scanTsFiles(rootDirs, (text) => findForbiddenSqlStatements(text).length > 0);
+  return hitPaths.map((path) => ({
+    path,
+    statements: findForbiddenSqlStatements(readFileSync(path, "utf8")),
+  }));
 }
 
 const ALLOWED_DELETE_PATHS = new Set(["/v1/clients/{id}"]);

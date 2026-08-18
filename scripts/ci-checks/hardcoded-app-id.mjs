@@ -2,8 +2,7 @@
 // T2.8 hoists it into a standalone module so the CI pipeline and
 // test/wrangler-config.test.ts share one implementation instead of two
 // copies that can silently drift apart).
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { scanTsFiles } from "./_scan-files.mjs";
 
 // Catches the three realistic shapes for a hardcoded header value: an
 // object-literal key (`"iLink-App-Id": "bot"`), a `.set()`/tuple call
@@ -20,14 +19,5 @@ export function hasHardcodedAppId(sourceText) {
 
 /** @param {string[]} rootDirs @returns {string[]} */
 export function scanDirs(rootDirs) {
-  const hits = [];
-  for (const rootDir of rootDirs) {
-    if (!existsSync(rootDir)) continue;
-    for (const entry of readdirSync(rootDir, { recursive: true, withFileTypes: true })) {
-      if (!entry.isFile() || !/\.tsx?$/.test(entry.name)) continue;
-      const path = join(entry.parentPath ?? entry.path, entry.name);
-      if (hasHardcodedAppId(readFileSync(path, "utf8"))) hits.push(path);
-    }
-  }
-  return hits;
+  return scanTsFiles(rootDirs, hasHardcodedAppId);
 }

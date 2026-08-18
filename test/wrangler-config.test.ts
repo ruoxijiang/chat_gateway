@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { scanDirs as scanForHardcodedAppId } from "../scripts/ci-checks/hardcoded-app-id.mjs";
+import {
+  hasHardcodedAppId,
+  scanDirs as scanForHardcodedAppId,
+} from "../scripts/ci-checks/hardcoded-app-id.mjs";
 import {
   bindingNamesFor,
   effectiveCompatibilityDate,
@@ -71,13 +74,35 @@ describe("wrangler bindings-check (fixtures — the red)", () => {
   });
 });
 
-// The detector itself (regex, inline-input unit tests) now lives at
-// scripts/ci-checks/hardcoded-app-id.mjs (T2.8) — the CI pipeline and this
-// integration test share one implementation instead of two copies that
-// could silently drift apart. See that file for the pattern's own history
-// (widened in T2.2 review round 2 after the colon-only form missed two real
-// shapes; see test/fixtures/hardcoded-app-id/ for one fixture per shape
-// proving it isn't vacuous).
+// The detector itself (regex) now lives at scripts/ci-checks/hardcoded-app-id.mjs
+// (T2.8) — the CI pipeline and this integration test share one implementation
+// instead of two copies that could silently drift apart. See that file for
+// the pattern's own history (widened in T2.2 review round 2 after the
+// colon-only form missed two real shapes).
+describe("hasHardcodedAppId (T2.8 review: inline good/bad inputs, not just a fixture branch)", () => {
+  const bad = [
+    ['"iLink-App-Id": "bot"', "object-literal key, double-quoted"],
+    ["'iLink-App-Id': 'bot'", "object-literal key, single-quoted"],
+    [".set(\"iLink-App-Id\", \"bot\")", ".set() call"],
+    ['["iLink-App-Id", "bot"]', "tuple/array literal"],
+  ];
+  it.each(bad)("flags: %s (%s)", (snippet) => {
+    expect(hasHardcodedAppId(snippet)).toBe(true);
+  });
+
+  const good = [
+    ["env.ILINK_APP_ID", "the sanctioned source — a binding read, not a literal"],
+    [
+      'headers.set("iLink-App-Id", env.ILINK_APP_ID)',
+      "real usage: header set from env, not a string literal — no quote follows the comma",
+    ],
+    ["", "empty file"],
+  ];
+  it.each(good)("does not flag: %s (%s)", (snippet) => {
+    expect(hasHardcodedAppId(snippet)).toBe(false);
+  });
+});
+
 describe("no hardcoded iLink-App-Id literal", () => {
   it("real source has zero hits — the app-id must come from env.ILINK_APP_ID", () => {
     const hits = scanForHardcodedAppId([

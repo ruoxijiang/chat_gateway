@@ -14,6 +14,12 @@
 // correct and unit-tested (T2.8: inline good/bad inputs).
 import { existsSync, readFileSync } from "node:fs";
 
+// Known, disclosed limitation (T2.8 review, same convention as
+// no-bare-console.mjs's own header): a regex scan over raw source text, not
+// a parser — a commented-out or merely-mentioned `insertAuditLogEntry(...)`
+// false-negatives this into believing a route is audited when it isn't. No
+// live risk today (no route handler exists yet, per this file's header);
+// worth hardening before Phase 4 route handlers land.
 /** @param {string} handlerSourceText @returns {boolean} */
 export function hasAuditWrite(handlerSourceText) {
   return /\binsertAuditLogEntry\s*\(/.test(handlerSourceText);
