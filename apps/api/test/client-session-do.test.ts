@@ -148,6 +148,18 @@ describe("disconnect", () => {
     if (!result.ok) throw new Error("unreachable");
     expect(result.status.state).toBe("connected");
   });
+
+  it("shutdown does not change status either — same DO-lifecycle path as idle (review round 1, T3.2: was untested)", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    await injectMockAdapter(stub);
+    await stub.connectClient({ clientId, reason: "user_request" });
+
+    const result = await stub.disconnect({ clientId, reason: "shutdown" });
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error("unreachable");
+    expect(result.status.state).toBe("connected");
+  });
 });
 
 describe("send", () => {
@@ -217,6 +229,73 @@ describe("send", () => {
     expect(result.ok).toBe(false);
     if (result.ok) throw new Error("unreachable");
     expect(result.error.code).toBe("client_needs_reauth");
+  });
+
+  it("two concurrent sends with the same idempotencyKey reach the platform exactly once (review round 1, T3.2)", async () => {
+    // Without send()'s single-flight guard, both calls could pass the "no
+    // existing row" dedup check before either insertMessage() lands, since
+    // the check-then-act sequence spans multiple awaits and Workers RPC lets
+    // a second call's continuation run while the first is suspended.
+    await seedClient();
+    const stub = stubFor(clientId);
+
+    let sendMessageCalls = 0;
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => {
+      instance.setAdapterFactoryForTesting(() => {
+        const adapter = new MockAdapter();
+        const original = adapter.sendMessage.bind(adapter);
+        adapter.sendMessage = (...args: Parameters<typeof original>) => {
+          sendMessageCalls++;
+          return new Promise((resolve, reject) => {
+            setTimeout(() => {
+              original(...args).then(resolve, reject);
+            }, 30);
+          });
+        };
+        return adapter;
+      });
+    });
+    await stub.connectClient({ clientId, reason: "user_request" });
+
+    const idempotencyKey = crypto.randomUUID();
+    const [first, second] = await Promise.all([
+      stub.send({ clientId, conversationId, content: { type: "text", text: "a" }, idempotencyKey }),
+      stub.send({ clientId, conversationId, content: { type: "text", text: "b" }, idempotencyKey }),
+    ]);
+
+    expect(first.ok).toBe(true);
+    expect(second.ok).toBe(true);
+    if (!first.ok || !second.ok) throw new Error("unreachable");
+    expect(first.messageId).toBe(second.messageId);
+    expect(sendMessageCalls).toBe(1);
+
+    const row = await env.DB.prepare(
+      "SELECT COUNT(*) as n FROM messages WHERE client_id = ? AND idempotency_key = ?",
+    )
+      .bind(clientId, idempotencyKey)
+      .first<{ n: number }>();
+    expect(row?.n).toBe(1);
+  });
+});
+
+describe("errResult() detail redaction (review round 1, T3.2 — the §12 module is actually exercised at the RPC boundary, not just plumbing)", () => {
+  it("a sensitive adapter error message is redacted before crossing the RPC boundary", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => {
+      instance.setAdapterFactoryForTesting(() => {
+        const adapter = new MockAdapter();
+        adapter.connect = () => Promise.reject(new Error("platform rejected: Bearer abcd1234efgh5678wxyz"));
+        return adapter;
+      });
+    });
+
+    const result = await stub.connectClient({ clientId, reason: "user_request" });
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("unreachable");
+    expect(result.error.code).toBe("platform_rejected");
+    expect(result.error.detail).toContain("[REDACTED]");
+    expect(result.error.detail).not.toContain("abcd1234efgh5678wxyz");
   });
 });
 
@@ -339,6 +418,29 @@ describe("beginPairing / submitVerifyCode / subscribePairing", () => {
     if (result.ok) throw new Error("unreachable");
     expect(result.error.code).toBe("pairing_session_not_found");
   });
+
+  it("a second beginPairing() while one is already in progress is rejected — single-attempt-at-a-time per client (pairing-events.ts; review round 1, T3.2)", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    await injectMockAdapter(stub, { pairingOutcome: "success" });
+
+    const first = await stub.beginPairing({ clientId, initiatedByUserId: userId });
+    expect(first.ok).toBe(true);
+    if (!first.ok) throw new Error("unreachable");
+
+    const second = await stub.beginPairing({ clientId, initiatedByUserId: userId });
+    expect(second.ok).toBe(false);
+    if (second.ok) throw new Error("unreachable");
+    expect(second.error.code).toBe("client_wrong_state");
+
+    // The original attempt is unaffected by the rejected second call.
+    const submit = await stub.submitVerifyCode({
+      clientId,
+      pairingSessionId: first.pairingSessionId,
+      code: "000000",
+    });
+    expect(submit.ok).toBe(true);
+  });
 });
 
 describe("listContactsLive", () => {
@@ -395,7 +497,7 @@ describe("health write-through throttle (T3.2: fires on transition and on interv
 });
 
 describe("eviction survival (discard the instance via evictDurableObject, re-enter)", () => {
-  it("credentials, poll cursor, pairing state, health counters, and rate-limit counters all survive", async () => {
+  it("client identity remains reachable (D1-backed, never DO-storage-cached — see below), and poll cursor / rate-limit counters / health telemetry round-trip through DO storage", async () => {
     await seedClient();
     const stub = stubFor(clientId);
     await injectMockAdapter(stub);
@@ -413,9 +515,15 @@ describe("eviction survival (discard the instance via evictDurableObject, re-ent
     await evictDurableObject(stub);
 
     // Fresh incarnation — re-inject the (heap-only) adapter factory before
-    // any RPC that would need it; connectClient() proves credentials are
-    // still reachable and usable post-eviction (D1-backed, not DO-storage
-    // cached — see client-session-do.ts's own header on this).
+    // any RPC that would need it. connectClient() succeeding here proves
+    // the client row is reachable post-eviction — but that is D1's own
+    // durability, not this DO's: credentials are never cached in DO storage
+    // at all (§12's DO-scoped-decrypt design), so connectClient() always
+    // reloads from D1 regardless of whether the DO's own rehydration logic
+    // is correct (review round 1, T3.2 — flagged as a vacuous sub-claim
+    // under the old "credentials survive" title; the pollCursor/
+    // rateLimitCounters/health assertions below are the ones that actually
+    // exercise DO storage round-tripping).
     await injectMockAdapter(stub);
     const reconnect = await stub.connectClient({ clientId, reason: "rehydrate" });
     expect(reconnect.ok).toBe(true);

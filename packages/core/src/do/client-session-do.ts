@@ -155,6 +155,16 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
   private latestPairingEvent: PairingEvent | undefined;
   private readonly pairingSubscribers = new Set<(event: PairingEvent) => void>();
   private adapter: PlatformAdapter | undefined;
+  /** send()'s single-flight guard (review round 1, T3.2): the DB dedup
+   * check, adapter.sendMessage(), and insertMessage() span multiple
+   * `await`s, and Workers RPC lets a second call's continuation run while
+   * the first is suspended — so two `send()`s carrying the same
+   * idempotencyKey (a client retry, exactly the case the key exists to
+   * protect against) could otherwise both pass the "no existing row" check
+   * and both reach the real platform before either insert lands. Keyed on
+   * idempotencyKey alone, not clientId+idempotencyKey, because one DO
+   * instance only ever serves one clientId (design-spec §4). */
+  private readonly inFlightSends = new Map<string, Promise<RpcResult<SendOk>>>();
   private adapterFactory: () => PlatformAdapter = () => {
     throw new Error(
       "ClientSessionDO: no PlatformAdapterFactory registered. Production adapter selection (by clients.platform) " +
@@ -255,11 +265,14 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     return this.adapter;
   }
 
-  /** Every RPC beyond connectClient()/beginPairing() requires an
-   * already-known clientId — those two are the only legitimate "first
-   * contact" calls (design-spec: pairing and connecting both originate a
-   * DO's identity). */
-  private clientIdMismatch<T>(clientId: string): RpcResult<T> | null {
+  /** Shared by every RPC: a DO instance, once bound to a clientId, must
+   * never act on behalf of a different one (review round 1, T3.2 — was
+   * duplicated inline at connectClient()/beginPairing() as well, which risks
+   * the two copies' wording drifting apart). connectClient()/beginPairing()
+   * use this alone (an undefined clientId is expected — first contact);
+   * every other RPC layers clientIdMismatch()'s extra "must already be
+   * established" check on top. */
+  private clientIdConflict<T>(clientId: string): RpcResult<T> | null {
     if (this.clientId !== undefined && this.clientId !== clientId) {
       return errResult<T>(
         "client_not_found",
@@ -267,6 +280,16 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
         "this Durable Object instance is bound to a different clientId",
       );
     }
+    return null;
+  }
+
+  /** Every RPC beyond connectClient()/beginPairing() requires an
+   * already-known clientId — those two are the only legitimate "first
+   * contact" calls (design-spec: pairing and connecting both originate a
+   * DO's identity). */
+  private clientIdMismatch<T>(clientId: string): RpcResult<T> | null {
+    const conflict = this.clientIdConflict<T>(clientId);
+    if (conflict) return conflict;
     if (this.clientId === undefined) {
       return errResult<T>("client_not_found", false, "no client has ever connected on this DO instance");
     }
@@ -353,9 +376,8 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
 
   async connectClient(args: ConnectArgs): Promise<RpcResult<ConnectOk>> {
     await this.ready;
-    if (this.clientId !== undefined && this.clientId !== args.clientId) {
-      return errResult("client_not_found", false, "this Durable Object instance is bound to a different clientId");
-    }
+    const conflict = this.clientIdConflict<ConnectOk>(args.clientId);
+    if (conflict) return conflict;
     await this.establishClientId(args.clientId);
 
     const row = await getClient(this.env.DB, args.clientId);
@@ -417,6 +439,19 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
       return errResult("client_wrong_state", false, `cannot send while client status is "${this.status}"`);
     }
 
+    const inFlight = this.inFlightSends.get(args.idempotencyKey);
+    if (inFlight) return inFlight;
+
+    const attempt = this.executeSend(args);
+    this.inFlightSends.set(args.idempotencyKey, attempt);
+    try {
+      return await attempt;
+    } finally {
+      this.inFlightSends.delete(args.idempotencyKey);
+    }
+  }
+
+  private async executeSend(args: SendArgs): Promise<RpcResult<SendOk>> {
     const existing = await getMessageByIdempotencyKey(this.env.DB, args.clientId, args.idempotencyKey);
     if (existing) {
       return {
@@ -504,10 +539,31 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
 
   async beginPairing(args: BeginPairingArgs): Promise<RpcResult<BeginPairingOk>> {
     await this.ready;
-    if (this.clientId !== undefined && this.clientId !== args.clientId) {
-      return errResult("client_not_found", false, "this Durable Object instance is bound to a different clientId");
-    }
+    const conflict = this.clientIdConflict<BeginPairingOk>(args.clientId);
+    if (conflict) return conflict;
     await this.establishClientId(args.clientId);
+
+    // pairing-events.ts: pairing is "a short-lived (≤5 min),
+    // single-attempt-at-a-time flow per client" — enforce it. Without this
+    // guard, two overlapping beginPairing() calls (a realistic double-click
+    // or client retry) would each start their own consumePairingEvents()
+    // loop writing the same latestPairingEvent/pairingSubscribers fields, so
+    // a subscriber to session A could observe session B's events (review
+    // round 1, T3.2). A snapshot past its TTL is treated as abandoned — no
+    // terminal event ever arrived to clean it up (T5.2's job, not this
+    // skeleton's) — and is discarded so a fresh attempt can start.
+    if (this.pairingSnapshot) {
+      if (this.pairingSnapshot.expiresAt > Date.now()) {
+        return errResult(
+          "client_wrong_state",
+          false,
+          "a pairing attempt is already in progress for this client",
+        );
+      }
+      this.pairingRegistry.delete(this.pairingSnapshot.pairingSessionId);
+      this.pairingSnapshot = undefined;
+      await this.ctx.storage.delete("pairingSnapshot");
+    }
 
     const adapter = this.getOrCreateAdapter();
     let session;
@@ -566,6 +622,13 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
    * skeleton): TTL-driven auto-close independent of a terminal event
    * (C1.5b's "or at the pairing TTL, whichever is first" close condition).
    * This stream closes on `confirmed`/`failed` only.
+   *
+   * NOT implemented here either (review round 1, T3.2 — flagged, not fixed,
+   * pending T5.2): no explicit signal to a live subscriber when the DO
+   * itself is evicted mid-consumption. The `ReadableStream` simply stops
+   * emitting (its `controller` is never closed or errored), which reads to a
+   * consumer as a stall rather than a clean end — the DO-eviction case needs
+   * its own documented behavior once T5.2's reducer exists to drive it.
    */
   async subscribePairing(args: SubscribePairingArgs): Promise<RpcResult<SubscribePairingOk>> {
     await this.ready;
