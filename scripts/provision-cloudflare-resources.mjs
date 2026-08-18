@@ -112,7 +112,10 @@ const configEdits = [];
   for (const env of ENVIRONMENTS) {
     for (const kind of ["inbound", "inbound-dlq", "outbound", "outbound-dlq"]) {
       const name = `chat-gateway-${kind}-${env}`;
-      if (existingQueues.includes(name)) {
+      // Anchored on the table's cell delimiters, not a bare substring check
+      // (T2.3 review round 1) — "chat-gateway-inbound-dev" must not match
+      // inside a longer name like a hypothetical "...-dev-retry" row.
+      if (new RegExp(`\\u2502\\s*${name}\\s*\\u2502`).test(existingQueues)) {
         summary.existing.push(`Queue ${name}`);
       } else {
         wrangler(["queues", "create", name]);
