@@ -6,7 +6,9 @@
   "description": "Platform-agnostic domain logic, redaction, and the DO package. apps/api may import this; apps/mcp must not (design-spec.md §4, CLAUDE.md §6).",
   "exports": {
     ".": "./src/index.ts",
-    "./errors": "./src/errors/taxonomy.ts"
+    "./errors": "./src/errors/taxonomy.ts",
+    "./redact": "./src/redact/index.ts",
+    "./capability-gate": "./src/adapter/capability-gate.ts"
   },
   "dependencies": {
     "@chat-gateway/contracts": "workspace:*"

@@ -14,7 +14,7 @@
     "arch:check": "vitest run test/architecture.test.ts",
     "lint": "vitest run test/no-bare-console.test.ts test/wrangler-config.test.ts test/schema-migration.test.ts test/unaudited-content-route.test.ts test/architecture.test.ts",
     "contract-drift": "pnpm --filter @chat-gateway/contracts run typecheck && vitest run test/schema-migration.test.ts test/error-taxonomy-drift.test.ts",
-    "coverage:check": "pnpm --filter @chat-gateway/core run test:coverage:check",
+    "coverage:check": "pnpm --filter @chat-gateway/core run test:coverage:check && pnpm --filter @chat-gateway/adapter-mock run test:coverage:check",
     "provision": "node scripts/provision-cloudflare-resources.mjs"
   },
   "devDependencies": {

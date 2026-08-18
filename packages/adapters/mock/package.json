@@ -1,0 +1,21 @@
+{
+  "name": "@chat-gateway/adapter-mock",
+  "private": true,
+  "type": "module",
+  "version": "0.0.0",
+  "description": "MockAdapter + the adapter conformance suite (T3.1, C1.3). Not a real platform integration — every future adapter (WeChat T5.x, WhatsApp/Telegram phase 2) is proven against the conformance suite exported here.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@chat-gateway/contracts": "workspace:*",
+    "@chat-gateway/core": "workspace:*",
+    "vitest": "^4.1.10"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "test:coverage:check": "vitest run --coverage --coverage.thresholds.autoUpdate=false"
+  }
+}
