@@ -625,10 +625,24 @@ plan §4. ~1 week; independently reviewable, so parallelisable across people.
   plan §4, because a negative OQ5 discards this union wholesale (plan §2's
   table). Per plan §4's semantics, T3.1 **builds against this draft** and
   re-runs on amendment; only T10.2 waits for FINAL.
-- **Done when**: the union is proven **sufficient** by writing the UI's
-  state-machine test against it *before* either side is implemented (the test
-  drives the union and asserts a distinct render state for every §11 status);
-  marked FINAL when G1 opens and S0.2 confirms the observed states.
+- **DEVIATION, resolved (Phase 1 drift check, 2026-08-18)**: this line
+  originally named "the UI's state-machine test" as the sufficiency proof —
+  the same cyclical-dependency defect C1.3's own v2→v2.1 correction already
+  fixed once (a Phase 1 contract's FINAL status can't depend on a Phase 10
+  task's test artifact that itself can't exist until Phase 1 is FINAL). No UI
+  or `MockAdapter` exists inside Phase 1, so no such test was or could be
+  written here. What actually proves sufficiency: C1.3's contract-local
+  reference stub (`contracts/reference-pairing-stub.ts`) drives **every**
+  C1.5b event at least once — including the mutually-exclusive `confirmed`
+  and `failed` terminals, via two separate scripted sessions
+  (`beginReferencePairing`/`beginReferencePairingFailure`) — exercised by
+  `contracts/adapter.conformance.test.ts`. T10.2 (below) is the task that
+  writes the actual UI-rendering test, starting fresh from this contract, not
+  continuing an existing one.
+- **Done when**: the union is proven **sufficient** by C1.3's contract-local
+  reference stub driving every C1.5b event through `PairingSession`, including
+  the blocking verify-code wait and both terminal outcomes (see DEVIATION
+  above); marked FINAL when G1 opens and S0.2 confirms the observed states.
 - **Depends on**: C1.3 (`PairingEvent`), S0.2 for FINAL.
 
 ### C1.6 [CONTRACT] MCP tool schemas
@@ -1092,11 +1106,19 @@ needs a dedicated owner and grows by ~2 weeks (S0.5).
 
 ### T7.6 [BUILD] Audit logging
 - **Implements contract**: C1.4 (record shape).
-- **Tests first**: a test enumerating every C1.2 route returning message bodies,
-  asserting each writes exactly one `audit_log` row (actor, token id, client id,
-  conversation id, count, timestamp) — **so a new content route added without an
-  audit write fails CI** rather than depending on reviewer diligence. Covers both
-  `admin:content` access and third-party reads (§12 requires both).
+- **Tests first**: a test enumerating every C1.2 route `contracts/auth.ts`'s
+  `CONTENT_ROUTES_REQUIRING_AUDIT` names, asserting each writes exactly one
+  `audit_log` row (actor, token id, client id, conversation id, count,
+  timestamp) — **so a new content route added without an audit write fails
+  CI** rather than depending on reviewer diligence. Covers both `admin:content`
+  access and third-party reads (§12 requires both). **Correction (Phase 1
+  drift check, 2026-08-18)**: this line previously said "every C1.2 route
+  returning message bodies," which is narrower than §12's actual rule (every
+  `admin:content` access, not only message-body reads) and than what
+  `openapi.yaml`'s `adminListUserConversations` route already commits to in
+  its own description. `CONTENT_ROUTES_REQUIRING_AUDIT` is now the
+  authoritative generator input — read it, don't re-derive "which routes
+  need an audit write" from §12's prose a second time.
 - **Depends on**: T7.4, T2.4.
 
 ---
@@ -1171,9 +1193,15 @@ needs a dedicated owner and grows by ~2 weeks (S0.5).
   from `MockAdapter`); a dropped connection reconnects and **resumes from current
   state** without restarting pairing; the stream closes on terminal states rather
   than leaking an open DO connection; the browser never polls
-  `GET /v1/clients/{id}` during pairing (§11 rules that out). The UI
-  state-machine test written at C1.5b is the starting point — this task begins
-  from an existing failing test.
+  `GET /v1/clients/{id}` during pairing (§11 rules that out).
+  **Correction (Phase 1 drift check, 2026-08-18)**: this line previously said
+  "the UI state-machine test written at C1.5b is the starting point — this
+  task begins from an existing failing test." No such test exists or could
+  exist inside Phase 1 (no UI, no `MockAdapter` yet) — see C1.5b's own
+  DEVIATION note. **This task writes that test itself, from scratch**; C1.5b's
+  actual Phase 1 sufficiency proof was C1.3's contract-local reference-stub
+  driver instead, which this task's `MockAdapter`-driven test is a genuinely
+  new artifact building on, not continuing.
 - **Implementation**: `GET /v1/clients/{id}/pairing/events` served by the client
   DO; QR display; "refreshing QR" on `expired`; verify-code prompt posting to
   `POST /v1/clients/{id}/verify-code`.
