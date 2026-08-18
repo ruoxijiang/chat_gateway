@@ -170,7 +170,7 @@ export class MockAdapter implements PlatformAdapter {
   }
 
   sendMessage(
-    conversationId: string,
+    _conversationId: string,
     _content: OutboundContent,
     idempotencyKey: string,
   ): Promise<MessageReceipt> {
@@ -181,7 +181,6 @@ export class MockAdapter implements PlatformAdapter {
     if (failure) {
       return Promise.reject(failure);
     }
-    void conversationId;
     return Promise.resolve({ externalId: `mock-msg-${Date.now()}-${Math.random().toString(36).slice(2)}`, sentAt: Date.now() });
   }
 

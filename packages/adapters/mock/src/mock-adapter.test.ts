@@ -36,7 +36,10 @@ describe("MockAdapter — adapter-specific behavior beyond the shared conformanc
     await expect(adapter.fetchHistory("conv-1")).resolves.toEqual([]);
   });
 
-  it("abort() while blocked on verify_code_required ends the stream with no terminal event", async () => {
+  it("abort() alone — with no subsequent submitVerifyCode() — unblocks a consumer stuck on verify_code_required", async () => {
+    // The realistic cancel case: a user aborts pairing without also
+    // submitting a code. Without abort() itself resolving the pending
+    // wait, this would hang forever (a stuck SSE reader downstream).
     const adapter = new MockAdapter({ pairingOutcome: "success" });
     const session = await adapter.beginPairing();
     const iterator = session.events[Symbol.asyncIterator]();
@@ -49,9 +52,12 @@ describe("MockAdapter — adapter-specific behavior beyond the shared conformanc
 
     const pendingAfterAbort = iterator.next();
     await session.abort();
-    await session.submitVerifyCode("000000"); // unblocks the generator's await
     const final = await pendingAfterAbort;
     expect(final.done).toBe(true);
+
+    // submitVerifyCode() after abort() rejects, same as before any
+    // verify-code step was ever pending — abort() clears the resolver.
+    await expect(session.submitVerifyCode("000000")).rejects.toThrow();
   });
 
   it("connect() restores an already-paired client to connected", async () => {

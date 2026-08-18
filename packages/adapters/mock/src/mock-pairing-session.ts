@@ -47,6 +47,17 @@ export class MockPairingSession implements PairingSession {
 
   abort(): Promise<void> {
     this.aborted = true;
+    // Unblock a consumer stuck on verify_code_required: without this, a
+    // real caller who aborts without also submitting a code (the realistic
+    // cancel case) would leave the generator's pending events.next() — and
+    // so an SSE reader downstream — hung forever. The resolved value is
+    // never read: makeEventStream checks `this.aborted` immediately after
+    // the wait and returns without yielding a terminal event either way.
+    if (this.verifyCodeResolver) {
+      const resolve = this.verifyCodeResolver;
+      this.verifyCodeResolver = undefined;
+      resolve("");
+    }
     return Promise.resolve();
   }
 

@@ -8,20 +8,15 @@
 // capabilities.<flag> to C1.4's capability_unsupported error, so every
 // future call site (REST routes, MCP tools) produces the exact same 501
 // body for the exact same reason, instead of each hand-rolling the check.
+import type { PlatformAdapter } from "@chat-gateway/contracts/adapter";
 import { buildCapabilityUnsupportedError, type BuiltApiError } from "../errors/taxonomy.js";
 
-/** Keys of PlatformAdapter["capabilities"] (design-spec §6) — duplicated
- * here rather than imported from contracts/adapter.ts's PlatformAdapter
- * type, since that interface itself has no exported "capabilities" alias
- * to key off; this is the same technique auth.ts's own Scope alias uses
- * (name the shape once, keep every consumer pointed at the same name). */
-export type AdapterCapability = "roster" | "history" | "typing";
-
-export interface AdapterCapabilities {
-  roster: boolean;
-  history: boolean;
-  typing: boolean;
-}
+/** Derived from PlatformAdapter["capabilities"] (design-spec §6), not
+ * hand-duplicated — same technique auth.ts's `Scope` alias uses (derive
+ * the shape from its one real source, rather than naming it a second
+ * time and risking drift if C1.3 ever adds/renames a capability flag). */
+export type AdapterCapabilities = PlatformAdapter["capabilities"];
+export type AdapterCapability = keyof AdapterCapabilities;
 
 /** Returns the C1.4 501 error if `capability` is false on `capabilities`,
  * or null if the call is allowed to proceed. Never throws — callers decide

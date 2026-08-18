@@ -20,6 +20,15 @@
 // already covers every conforming implementation, MockAdapter included —
 // re-asserting it per adapter would just be the same compile check run
 // twice for no additional guarantee.
+//
+// This module calls describe/it/expect itself and is meant to be imported
+// from *other* packages' test files (a future packages/adapters/wechat's
+// own vitest suite) — so unlike every other package here, this package's
+// package.json lists `vitest` as a runtime `dependency`, not just a
+// devDependency of its own tests. Don't "fix" that to devDependencies: a
+// consuming package's test file importing this module needs `vitest`
+// resolvable through this package's own dependency graph, not just present
+// because the workspace root happens to hoist one.
 import { describe, expect, it } from "vitest";
 import { checkCapability, type AdapterCapabilities } from "@chat-gateway/core/capability-gate";
 import type { InboundMessage, PairingSession, PlatformAdapter } from "@chat-gateway/contracts/adapter";
