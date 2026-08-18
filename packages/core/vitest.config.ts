@@ -32,3 +32,10 @@ export default defineConfig({
     },
   },
 });
+
+// plan §3.5 also names an 85% floor for packages/adapters/* — not wired up
+// anywhere yet (T2.8 review): that directory has no package.json/
+// vitest.config.ts of its own, since no adapter exists before T3.1's
+// MockAdapter. Deferred, not forgotten — whichever task first populates
+// packages/adapters/* should add its own coverage.thresholds block
+// following this file's shape (90 here, 85 there per the plan).
