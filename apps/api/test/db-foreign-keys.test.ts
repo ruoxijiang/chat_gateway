@@ -15,12 +15,14 @@ let userId: string;
 let oauthClientId: string;
 let clientId: string;
 let conversationId: string;
+let oauthGrantId: string;
 
 beforeAll(async () => {
   userId = crypto.randomUUID();
   oauthClientId = crypto.randomUUID();
   clientId = crypto.randomUUID();
   conversationId = crypto.randomUUID();
+  oauthGrantId = crypto.randomUUID();
   const now = Date.now();
 
   await env.DB.prepare(
@@ -42,6 +44,14 @@ beforeAll(async () => {
     "INSERT INTO conversations (id, client_id, type, external_id, participants, created_at, updated_at) VALUES (?, ?, 'direct', 'seed', '[]', ?, ?)",
   )
     .bind(conversationId, clientId, now, now)
+    .run();
+  // Needed so the oauth_grant_clients.client_id case below can pair a
+  // genuinely valid, already-committed grant_id with a bogus client_id —
+  // isolating that FK instead of also tripping grant_id's own constraint.
+  await env.DB.prepare(
+    "INSERT INTO oauth_grants (id, oauth_client_id, user_id, scopes, created_at) VALUES (?, ?, ?, '[]', ?)",
+  )
+    .bind(oauthGrantId, oauthClientId, userId, now)
     .run();
 });
 
@@ -107,9 +117,15 @@ function cases(): OrphanCase[] {
     {
       name: "oauth_grant_clients.client_id -> clients(id)",
       sql: "INSERT INTO oauth_grant_clients (grant_id, client_id) VALUES (?, ?)",
-      // Uses a fresh grant so this case doesn't collide with the grant_id
-      // case's own (grant_id, client_id) primary key on repeated runs.
-      params: () => [crypto.randomUUID(), BOGUS],
+      // Must pair BOGUS client_id with a genuinely valid, already-committed
+      // grant_id (oauthGrantId, seeded in beforeAll) — a fresh/unregistered
+      // grant_id would itself be an orphan on oauth_grant_clients.grant_id's
+      // own FK, so the insert would fail for the wrong reason and this case
+      // would pass even if the client_id FK didn't exist (T2.4 review round 1
+      // caught this: the previous version used a fresh grant_id here). The
+      // (oauthGrantId, BOGUS) tuple is also distinct from the grant_id case's
+      // own (BOGUS, clientId), so no PRIMARY KEY collision between the two.
+      params: () => [oauthGrantId, BOGUS],
     },
     {
       name: "audit_log.grant_id -> oauth_grants(id)",
