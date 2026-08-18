@@ -23,14 +23,18 @@
 //      structurally via pass 1 and re-stringify, rather than leaving it
 //      untouched because it wasn't a real nested object at the type level.
 //
-// Field names are matched case-insensitively as a whole segment, not a
-// substring — see SENSITIVE_FIELD_PATTERN's word-boundary anchors — so e.g.
-// `client_id` (a WeChat message-routing ID / gateway client identifier, not
-// authentication material — S0.2 made the same call, flagged for a human,
-// judged not sensitive) and `key_id` (a key *rotation version identifier*,
-// schema.sql's own convention — the encrypted material it labels is
-// sensitive, the version label itself is not, and redacting it would hide
-// useful debugging info for no security benefit) are deliberately excluded.
+// Field names are matched case-insensitively as a *substring*, not a whole
+// segment — see SENSITIVE_FIELD_PATTERN below, which has no word-boundary
+// anchors (this over-redacts-by-default on purpose; full reasoning by
+// SENSITIVE_FIELD_NAMES). `client_id` (a WeChat message-routing ID / gateway
+// client identifier, not authentication material — S0.2 made the same call,
+// flagged for a human, judged not sensitive) and `key_id` (a key *rotation
+// version identifier*, schema.sql's own convention — the encrypted material
+// it labels is sensitive, the version label itself is not, and redacting it
+// would hide useful debugging info for no security benefit) are deliberately
+// excluded — not via a boundary anchor, but because neither bare "id" nor
+// bare "key" appears anywhere in SENSITIVE_FIELD_NAMES. Adding either would
+// blanket-redact every *_id/*_key field in the system — don't.
 
 const REDACTED = "[REDACTED]";
 const MAX_STRING_LENGTH = 500;
