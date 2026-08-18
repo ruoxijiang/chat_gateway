@@ -80,7 +80,14 @@ describe("wrangler bindings-check (fixtures — the red)", () => {
 // review round 2 (2026-08-18) after the colon-only form was shown to miss
 // both non-colon shapes; see test/fixtures/hardcoded-app-id/ for one fixture
 // per shape proving this isn't vacuous.
-const HARDCODED_APP_ID_PATTERN = /iLink-App-Id["'`]?\s*[:,]\s*["'`]/i;
+//
+// [ \t]*, not \s*: the gap between the header name and its value is real
+// code, always on one line for all three shapes above — \s* would also
+// match newlines, so it could fire across two unrelated statements (e.g. a
+// comment ending "...iLink-App-Id:" immediately followed by an unrelated
+// string-literal statement on the next line). Same-line-only closes that off
+// without narrowing which real violations get caught (round-2 review).
+const HARDCODED_APP_ID_PATTERN = /iLink-App-Id["'`]?[ \t]*[:,][ \t]*["'`]/i;
 
 function findHardcodedAppIdLiterals(rootDir: string): string[] {
   if (!existsSync(rootDir)) return [];
