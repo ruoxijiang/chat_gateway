@@ -474,11 +474,17 @@ export interface AuditLogRow {
   target_client_id: string | null;
   conversation_id: string | null;
   /** Number of messages returned by this access, when the route returns a
-   *  list (T7.6). `null` for non-content actions (schema.sql: "NULL for
-   *  non-content actions") — `AuditLogRow` intentionally allows constructing
-   *  such a row even though `CONTENT_ROUTES_REQUIRING_AUDIT` below only
-   *  lists content routes, since a future non-content audited action is
-   *  plausible and should not require a type change here. */
+   *  *message* list (T7.6). `null` whenever it doesn't — not just for
+   *  non-content actions, but also for an audited `admin:content` action
+   *  that returns something other than messages (e.g.
+   *  `adminListUserConversations`, in `CONTENT_ROUTES_REQUIRING_AUDIT`
+   *  below, always writes `message_count: null`; Phase 1 drift check,
+   *  2026-08-18: corrected from "null for non-content actions," which
+   *  stopped being accurate once that route was added). `AuditLogRow`
+   *  intentionally allows constructing a row with `message_count: null` for
+   *  actions outside `CONTENT_ROUTES_REQUIRING_AUDIT` too, since a future
+   *  non-content audited action is plausible and should not require a type
+   *  change here. */
   message_count: number | null;
   occurred_at: number; // epoch ms
 }

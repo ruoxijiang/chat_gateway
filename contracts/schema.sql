@@ -288,10 +288,14 @@ CREATE TABLE audit_log (
   target_client_id  TEXT REFERENCES clients(id),
   conversation_id   TEXT REFERENCES conversations(id),
   -- Number of messages returned by this access, when the route returns a
-  -- list (T7.6: "a test enumerating every C1.2 route returning message
-  -- bodies... asserting each writes exactly one audit_log row (actor, token
-  -- id, client id, conversation id, count, timestamp)"). NULL for
-  -- non-content actions.
+  -- message list (T7.6, contracts/auth.ts's CONTENT_ROUTES_REQUIRING_AUDIT
+  -- is the authoritative generator input for which routes write this row at
+  -- all). NULL whenever the route doesn't return a message list — that
+  -- includes non-audited actions, but also audited admin:content actions
+  -- that return something else (e.g. adminListUserConversations, a
+  -- conversation list, not a message list — Phase 1 drift check, 2026-08-18:
+  -- corrected from "NULL for non-content actions," which stopped being
+  -- accurate once that route was added to CONTENT_ROUTES_REQUIRING_AUDIT).
   message_count     INTEGER,
   occurred_at       INTEGER NOT NULL
 );
