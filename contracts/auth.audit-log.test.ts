@@ -120,6 +120,29 @@ describe("C1.4 AuditLogRow — field-for-field insertable against the real audit
     expect(stored.action).toBe("admin:content.list_user_messages");
   });
 
+  it("an admin admin:content read of conversation metadata (not message bodies) inserts cleanly with message_count NULL (drift check, 2026-08-18: adminListUserConversations requires an audit write per openapi.yaml's own route description and design-spec §12's admin:content rule, even though it returns no message bodies to count)", () => {
+    const db = openDatabase();
+    const row: AuditLogRow = {
+      actor_type: "admin",
+      actor_id: "admin-1",
+      grant_id: null,
+      action: CONTENT_ROUTES_REQUIRING_AUDIT.adminListUserConversations,
+      target_user_id: "user-1",
+      target_client_id: "client-1",
+      conversation_id: null,
+      message_count: null,
+      occurred_at: 1_760_000_001_500,
+    };
+    insertAuditRow(db, row);
+
+    const stored = db
+      .prepare("SELECT * FROM audit_log WHERE action = ?")
+      .get("admin:content.list_user_conversations") as Record<string, unknown>;
+    expect(stored.actor_type).toBe("admin");
+    expect(stored.message_count).toBeNull();
+    expect(stored.conversation_id).toBeNull();
+  });
+
   it("an invalid actor_type is rejected by the DDL's own CHECK constraint, not silently accepted (proves the CHECK is real, not just AuditLogRow's TS type doing the work)", () => {
     const db = openDatabase();
     expect(() =>

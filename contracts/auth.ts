@@ -378,7 +378,7 @@ export const ERROR_CODE_OWNERSHIP: Readonly<Record<ApiErrorCode, ErrorCodeOwners
   },
   client_not_in_grant: {
     layer: "grant-enforcement",
-    note: "The path's {id}/{cid} Client id is not in AuthenticatedGrant.props.clientIds — including a client added after the grant was issued (§7's no-implicit-extension rule; T7.4).",
+    note: "The path's {id}/{cid} Client id is not in AuthenticatedGrant.props.clientIds — including a client added after the grant was issued (§7's no-implicit-extension rule; T7.4). Does not apply to the four admin*-scoped routes (ROUTE_SCOPE_TABLE): admin:metadata/admin:content operate 'across users' (§7), addressing a {user id}/{client id} pair outside any single grant's own enumerated client set by design, not a gap in this check (flagged, Phase 1 drift check, 2026-08-18 — left to T7.4's implementation, not resolved here beyond this note).",
   },
   not_found: {
     layer: "route-handler",
@@ -484,13 +484,26 @@ export interface AuditLogRow {
 }
 
 /**
- * The two `action` values T7.6's own "Done when" requires today: "a test
- * enumerating every C1.2 route returning message bodies… covers both
- * `admin:content` access and third-party reads." Across all 23
- * `ROUTE_SCOPE_TABLE` operations, exactly two return message *bodies*
- * (`listMessages`, gated `messages:read`; `adminListUserMessages`, gated
- * `admin:content`) — `adminListUserConversations` returns conversation
- * metadata, not message content, and is deliberately excluded.
+ * The `action` values T7.6's audit-write generator input must cover.
+ *
+ * **Round-1 fix (Phase 1 drift check, 2026-08-18)**: this was originally two
+ * values, scoped to routes "returning message bodies" — excluding
+ * `adminListUserConversations` on the reasoning that it returns conversation
+ * metadata, not message content. That directly contradicted
+ * `contracts/openapi.yaml`'s own operation description for that route
+ * ("conversation `display_name`/participants are already private material,
+ * so this sits on the content side of §7's split... Writes an `audit_log`
+ * row"), and design-spec §12's broader rule ("`audit_log`... covers both
+ * admin `admin:content` access and third-party OAuth clients reading message
+ * content" — every `admin:content` access, not only message-body reads).
+ * `openapi.yaml`'s route description is the more deliberate, already-shipped
+ * commitment (it argues the *why*, not just states the fact), so this file's
+ * narrower reading was the one that needed to change, not the other two
+ * sources. Three routes now require an audit write: the two that return
+ * message bodies (`listMessages`, `adminListUserMessages`), plus
+ * `adminListUserConversations` (admin:content access to conversation
+ * metadata, `message_count: null` per `AuditLogRow.message_count`'s own doc
+ * comment anticipating exactly this case).
  *
  * Not a closed union on the `AuditLogRow.action` column itself (see that
  * field's doc comment) — this is the enumerated *requirement* T7.6 must
@@ -498,20 +511,22 @@ export interface AuditLogRow {
  */
 export type AuditLogAction =
   | "messages:read.list_messages"
-  | "admin:content.list_user_messages";
+  | "admin:content.list_user_messages"
+  | "admin:content.list_user_conversations";
 
 /**
  * Generator input for T7.6, in the same spirit as `ROUTE_SCOPE_TABLE` is for
  * T7.4: the operations that MUST write exactly one `AuditLogRow` per call,
  * and which `AuditLogAction` string that write uses. T7.6's test drives this
- * table rather than re-deriving "which routes return message bodies" from
+ * table rather than re-deriving "which routes require an audit write" from
  * `openapi.yaml` by eye a second time.
  */
 export const CONTENT_ROUTES_REQUIRING_AUDIT: Readonly<
-  Record<"listMessages" | "adminListUserMessages", AuditLogAction>
+  Record<"listMessages" | "adminListUserMessages" | "adminListUserConversations", AuditLogAction>
 > = {
   listMessages: "messages:read.list_messages",
   adminListUserMessages: "admin:content.list_user_messages",
+  adminListUserConversations: "admin:content.list_user_conversations",
 };
 
 // ============================================================================
