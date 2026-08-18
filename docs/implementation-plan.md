@@ -696,9 +696,24 @@ plan §4. ~1 week; independently reviewable, so parallelisable across people.
 - **Implementation**: scripted creation of D1 databases, R2 buckets (**including
   first-time R2 enablement — this account has none**), the OAuth/session KV
   namespace, four queues (inbound, inbound-DLQ, outbound, outbound-DLQ).
-- **Done when**: the idempotency test passes, IDs are committed to wrangler
-  configs, and the Workers Paid plan is confirmed (Queues prerequisite).
+- **Done when**: the idempotency test passes and IDs are committed to wrangler
+  configs.
 - **Depends on**: T2.2.
+
+**Correction from an earlier draft (T2.3, 2026-08-18):** the "Done when" above
+used to also require "the Workers Paid plan is confirmed (Queues
+prerequisite)." That prerequisite no longer exists. Checked directly against
+current Cloudflare docs while starting this task: Queues moved onto the
+Workers Free plan (`developers.cloudflare.com/changelog/post/2026-02-04-queues-free-plan/`
+— 10,000 ops/day, 24h retention vs. 14 days on Paid), and Durable Objects with
+the SQLite storage backend — which is what T2.1/T2.2 already configured for
+`ClientSessionDO`, and the only backend this plan uses — are also available on
+Free (100,000 requests/day, 13,000 GB-s/day;
+`developers.cloudflare.com/durable-objects/platform/pricing/`). D1/R2/KV all
+have free tiers too (R2 needs one-time enablement, not a paid plan). None of
+this rules out landing on Paid eventually — production-scale usage, especially
+DO duration, plausibly exceeds Free's daily caps — but that's a capacity
+decision for later, not a blocker for provisioning dev/staging/prod now.
 
 ### T2.4 [BUILD] Migrations from `contracts/schema.sql`
 - **Implements contract**: **C1.1**.
