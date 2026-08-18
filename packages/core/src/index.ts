@@ -16,3 +16,5 @@ export { ClientSessionDO } from "./do/client-session-do.js";
 
 export * from "./db/schema-types.js";
 export * from "./db/repository.js";
+
+export * from "./redact/index.js";

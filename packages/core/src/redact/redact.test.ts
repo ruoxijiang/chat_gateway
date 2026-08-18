@@ -1,0 +1,142 @@
+import fc from "fast-check";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { LogFields } from "./safe-logger.js";
+import { SafeLogger } from "./safe-logger.js";
+
+// T2.5: "a property/fuzz suite feeding synthetic secrets — bearer tokens,
+// bot_token, ilink_bot_id, ilink_user_id, AES keys, encrypt_query_param,
+// get_updates_buf, message bodies — nested in arrays, in Error.cause, in URL
+// query strings, and inside already-stringified JSON, asserting none reach
+// output." Every (category x nesting shape) combination below is a real,
+// independently-runnable test — see redact.ts's header for why each nesting
+// shape exists (all four map directly to an S0.2 finding or an explicit
+// design-spec §12 requirement).
+
+let captured: string[];
+
+beforeEach(() => {
+  captured = [];
+  for (const method of ["log", "info", "warn", "error"] as const) {
+    vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
+      captured.push(args.map((a) => String(a)).join(" "));
+    });
+  }
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+function loggedOutput(): string {
+  return captured.join("\n");
+}
+
+// Alnum-only and marker-prefixed so a match can only mean the redactor let
+// the real secret through — never a coincidental substring of surrounding
+// log scaffolding (timestamps, level names, punctuation).
+const secretArb = fc.stringMatching(/^[A-Za-z0-9]{20,40}$/).map((s) => `SECRET${s}`);
+
+interface Category {
+  name: string;
+  fieldName: string;
+  wrap: (secret: string) => string;
+}
+
+// The seven wire-protocol secret categories design-spec §12 / T2.5 name.
+const CATEGORIES: Category[] = [
+  { name: "bearer token", fieldName: "authorization", wrap: (s) => `Bearer ${s}` },
+  { name: "bot_token", fieldName: "bot_token", wrap: (s) => s },
+  { name: "ilink_bot_id", fieldName: "ilink_bot_id", wrap: (s) => s },
+  { name: "ilink_user_id", fieldName: "ilink_user_id", wrap: (s) => s },
+  { name: "AES key", fieldName: "aes_key", wrap: (s) => s },
+  { name: "encrypt_query_param", fieldName: "encrypt_query_param", wrap: (s) => s },
+  { name: "get_updates_buf", fieldName: "get_updates_buf", wrap: (s) => s },
+];
+
+interface Shape {
+  name: string;
+  build: (fieldName: string, wrappedValue: string) => LogFields;
+}
+
+const SHAPES: Shape[] = [
+  { name: "as a direct field", build: (f, v) => ({ [f]: v }) },
+  { name: "nested in an array", build: (f, v) => ({ list: [{ [f]: v }, "benign"] }) },
+  {
+    name: "in Error.cause",
+    build: (f, v) => ({ err: new Error("upstream failure", { cause: { [f]: v } }) }),
+  },
+  {
+    name: "in a URL query string",
+    build: (f, v) => ({
+      requestUrl: `https://api.example.com/getupdates?${f}=${encodeURIComponent(v)}`,
+    }),
+  },
+  {
+    name: "inside already-stringified JSON",
+    build: (f, v) => ({ payload: JSON.stringify({ [f]: v, other: "benign" }) }),
+  },
+];
+
+describe("SafeLogger never leaks a secret value, across every category x nesting shape", () => {
+  for (const category of CATEGORIES) {
+    for (const shape of SHAPES) {
+      it(`${category.name} — ${shape.name}`, () => {
+        fc.assert(
+          fc.property(secretArb, (secret) => {
+            const fields = shape.build(category.fieldName, category.wrap(secret));
+            captured.length = 0;
+            SafeLogger.info("test event", fields);
+            expect(loggedOutput()).not.toContain(secret);
+          }),
+          { numRuns: 25 },
+        );
+      });
+    }
+  }
+});
+
+describe("message bodies", () => {
+  it("truncates a long body rather than logging it in full", () => {
+    fc.assert(
+      fc.property(fc.stringMatching(/^[A-Za-z0-9 ]{600,800}$/), (body) => {
+        captured.length = 0;
+        SafeLogger.info("inbound message", { body });
+        const output = loggedOutput();
+        expect(output).not.toContain(body);
+        expect(output).toMatch(/TRUNCATED/);
+      }),
+      { numRuns: 10 },
+    );
+  });
+
+  it("still redacts a secret-shaped substring embedded within body text", () => {
+    fc.assert(
+      fc.property(secretArb, (secret) => {
+        const body = `Here is my token: Bearer ${secret} — please keep it safe.`;
+        captured.length = 0;
+        SafeLogger.info("inbound message", { body });
+        expect(loggedOutput()).not.toContain(secret);
+      }),
+      { numRuns: 15 },
+    );
+  });
+});
+
+describe("negative control: redaction does not black-hole benign content", () => {
+  it("passes through an ordinary field unchanged", () => {
+    SafeLogger.info("client connected", { platform: "wechat", status: "connected" });
+    const output = loggedOutput();
+    expect(output).toContain("wechat");
+    expect(output).toContain("connected");
+  });
+
+  it("does not redact client_id (routing ID, not authentication material — S0.2's call)", () => {
+    SafeLogger.info("message routed", { client_id: "not-a-secret-routing-id" });
+    expect(loggedOutput()).toContain("not-a-secret-routing-id");
+  });
+
+  it("does not redact key_id (a rotation version label, not the key material itself)", () => {
+    SafeLogger.info("credential decrypted", { key_id: "v3" });
+    expect(loggedOutput()).toContain("v3");
+  });
+});
