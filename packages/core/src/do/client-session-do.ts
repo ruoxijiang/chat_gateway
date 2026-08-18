@@ -222,6 +222,16 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     await this.ctx.storage.put("pollCursor", cursor);
   }
 
+  /** Forces a (possibly already-expired) pairing snapshot into place without
+   * going through beginPairing() — lets a test reach beginPairing()'s
+   * TTL-expiry/abandoned-snapshot branch without waiting out the real
+   * 5-minute TTL (review round 2, T3.2). */
+  async setPairingSnapshotForTesting(snapshot: PairingSnapshotState): Promise<void> {
+    await this.ready;
+    this.pairingSnapshot = snapshot;
+    await this.ctx.storage.put("pairingSnapshot", snapshot);
+  }
+
   async recordHealthEventForTesting(event: { success: boolean; errorCode?: string }): Promise<void> {
     await this.ready;
     if (event.success) {
@@ -544,36 +554,49 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     await this.establishClientId(args.clientId);
 
     // pairing-events.ts: pairing is "a short-lived (≤5 min),
-    // single-attempt-at-a-time flow per client" — enforce it. Without this
-    // guard, two overlapping beginPairing() calls (a realistic double-click
-    // or client retry) would each start their own consumePairingEvents()
-    // loop writing the same latestPairingEvent/pairingSubscribers fields, so
-    // a subscriber to session A could observe session B's events (review
-    // round 1, T3.2). A snapshot past its TTL is treated as abandoned — no
-    // terminal event ever arrived to clean it up (T5.2's job, not this
-    // skeleton's) — and is discarded so a fresh attempt can start.
-    if (this.pairingSnapshot) {
-      if (this.pairingSnapshot.expiresAt > Date.now()) {
-        return errResult(
-          "client_wrong_state",
-          false,
-          "a pairing attempt is already in progress for this client",
-        );
-      }
-      this.pairingRegistry.delete(this.pairingSnapshot.pairingSessionId);
-      this.pairingSnapshot = undefined;
-      await this.ctx.storage.delete("pairingSnapshot");
+    // single-attempt-at-a-time flow per client" — enforce it. This check
+    // AND the reservation write below it must happen with NO `await`
+    // between them (review round 2, T3.2: the original guard checked
+    // `this.pairingSnapshot` synchronously but only *wrote* it after two
+    // further awaits — adapter.beginPairing() and iterator.next() — so two
+    // genuinely concurrent beginPairing() calls both observed it unset and
+    // both proceeded, empirically reproduced by the round-2 reviewer). This
+    // now mirrors send()'s inFlightSends guard: check-then-reserve in one
+    // synchronous stretch, so a second concurrent call sees the reservation
+    // before it can race past this point. A snapshot past its TTL is
+    // treated as abandoned — no terminal event ever arrived to clean it up
+    // (T5.2's job, not this skeleton's) — and is superseded so a fresh
+    // attempt can start.
+    if (this.pairingSnapshot && this.pairingSnapshot.expiresAt > Date.now()) {
+      return errResult(
+        "client_wrong_state",
+        false,
+        "a pairing attempt is already in progress for this client",
+      );
     }
+    const abandonedSnapshot = this.pairingSnapshot;
+    const pairingSessionId = crypto.randomUUID();
+    const expiresAt = Date.now() + PAIRING_TTL_MS;
+    this.pairingSnapshot = { pairingSessionId, expiresAt, initiatedByUserId: args.initiatedByUserId };
+    // --- everything above this line is synchronous; the reservation is now
+    // visible to any concurrent beginPairing() call before this one's first
+    // `await` below. ---
+
+    if (abandonedSnapshot) this.pairingRegistry.delete(abandonedSnapshot.pairingSessionId);
+    await this.ctx.storage.put("pairingSnapshot", this.pairingSnapshot);
 
     const adapter = this.getOrCreateAdapter();
     let session;
     try {
       session = await adapter.beginPairing();
     } catch (e) {
+      // Release the reservation — a failed attempt must not permanently
+      // block retries.
+      this.pairingSnapshot = undefined;
+      await this.ctx.storage.delete("pairingSnapshot");
       return errResult("platform_rejected", true, detailFromError(e));
     }
 
-    const pairingSessionId = crypto.randomUUID();
     this.pairingRegistry.set(pairingSessionId, session);
 
     // Pull the first event ourselves before returning, so latestPairingEvent
@@ -594,9 +617,6 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     // never resolve, instead of the DO simply orphaning the attempt.
     void this.consumePairingEvents(pairingSessionId, iterator);
 
-    const expiresAt = Date.now() + PAIRING_TTL_MS;
-    this.pairingSnapshot = { pairingSessionId, expiresAt, initiatedByUserId: args.initiatedByUserId };
-    await this.ctx.storage.put("pairingSnapshot", this.pairingSnapshot);
     await this.setStatus("pairing");
 
     return { ok: true, pairingSessionId, expiresAt };

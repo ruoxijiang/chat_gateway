@@ -441,6 +441,79 @@ describe("beginPairing / submitVerifyCode / subscribePairing", () => {
     });
     expect(submit.ok).toBe(true);
   });
+
+  it("two genuinely concurrent beginPairing() calls: exactly one reaches the adapter and succeeds (review round 2, T3.2)", async () => {
+    // Round 1's guard checked this.pairingSnapshot synchronously but only
+    // wrote it after two further awaits (adapter.beginPairing(),
+    // iterator.next()) — a sequential "await the first call, then issue the
+    // second" test couldn't catch that gap. This fires both calls via
+    // Promise.all against an artificially delayed adapter, the same
+    // technique the send() concurrency test above uses, so the guard's
+    // check-then-reserve window is genuinely raced.
+    await seedClient();
+    const stub = stubFor(clientId);
+
+    let beginPairingCalls = 0;
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => {
+      instance.setAdapterFactoryForTesting(() => {
+        const adapter = new MockAdapter({ pairingOutcome: "success" });
+        const original = adapter.beginPairing.bind(adapter);
+        adapter.beginPairing = (...args: Parameters<typeof original>) => {
+          beginPairingCalls++;
+          return new Promise((resolve, reject) => {
+            setTimeout(() => {
+              original(...args).then(resolve, reject);
+            }, 30);
+          });
+        };
+        return adapter;
+      });
+    });
+
+    const [first, second] = await Promise.all([
+      stub.beginPairing({ clientId, initiatedByUserId: userId }),
+      stub.beginPairing({ clientId, initiatedByUserId: userId }),
+    ]);
+
+    const results = [first, second];
+    const succeeded = results.filter((r) => r.ok);
+    const rejected = results.filter((r) => !r.ok);
+    expect(succeeded).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    if (rejected[0]?.ok !== false) throw new Error("unreachable");
+    expect(rejected[0].error.code).toBe("client_wrong_state");
+    // The rejected call never reached the adapter — the guard fires before
+    // adapter.beginPairing() is even called.
+    expect(beginPairingCalls).toBe(1);
+  });
+
+  it("an expired, never-terminated pairing snapshot is treated as abandoned and a fresh beginPairing() succeeds", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    await injectMockAdapter(stub, { pairingOutcome: "success" });
+    await stub.connectClient({ clientId, reason: "user_request" });
+
+    const staleSessionId = crypto.randomUUID();
+    await runInDurableObject<ClientSessionDO, void>(stub, async (instance) => {
+      await instance.setPairingSnapshotForTesting({
+        pairingSessionId: staleSessionId,
+        expiresAt: Date.now() - 1,
+        initiatedByUserId: userId,
+      });
+    });
+
+    const result = await stub.beginPairing({ clientId, initiatedByUserId: userId });
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error("unreachable");
+    expect(result.pairingSessionId).not.toBe(staleSessionId);
+
+    // The abandoned handle no longer resolves — its (never-registered, in
+    // this test) registry entry was superseded, not merely left dangling.
+    const staleSubmit = await stub.submitVerifyCode({ clientId, pairingSessionId: staleSessionId, code: "000000" });
+    expect(staleSubmit.ok).toBe(false);
+    if (staleSubmit.ok) throw new Error("unreachable");
+    expect(staleSubmit.error.code).toBe("pairing_session_not_found");
+  });
 });
 
 describe("listContactsLive", () => {
