@@ -1,0 +1,37 @@
+import { applyD1Migrations } from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import { describe, expect, it } from "vitest";
+
+describe("migrations smoke", () => {
+  it("applied all 12 tables from contracts/schema.sql", async () => {
+    const { results } = await env.DB.prepare(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'd1_%' AND name NOT LIKE '_cf_%' ORDER BY name",
+    ).all<{ name: string }>();
+    expect(results.map((r) => r.name)).toEqual([
+      "attachments",
+      "audit_log",
+      "clients",
+      "contacts_cache",
+      "conversations",
+      "messages",
+      "oauth_clients",
+      "oauth_grant_clients",
+      "oauth_grants",
+      "user_disclosure_acks",
+      "users",
+      "webhook_subscriptions",
+    ]);
+  });
+
+  it("is idempotent — re-applying does not error or duplicate the migration record", async () => {
+    // test/apply-migrations.ts (setupFiles) already applied it once for this
+    // file; applying again here is the "run provisioning twice" half of
+    // T2.4's idempotency requirement.
+    await expect(applyD1Migrations(env.DB, env.TEST_MIGRATIONS)).resolves.toBeUndefined();
+
+    const { results } = await env.DB.prepare("SELECT name FROM d1_migrations").all<{
+      name: string;
+    }>();
+    expect(results).toEqual([{ name: "0001_init.sql" }]);
+  });
+});

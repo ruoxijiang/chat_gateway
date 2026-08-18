@@ -32,7 +32,10 @@
           "binding": "DB",
           "database_name": "chat-gateway-dev",
           // Provisioned by scripts/provision-cloudflare-resources.mjs (T2.3).
-          "database_id": "4e0cd646-b4ee-4eda-a5eb-55b98557f328"
+          "database_id": "4e0cd646-b4ee-4eda-a5eb-55b98557f328",
+          // Shared root migrations/ (T2.1's workspace layout), not per-app —
+          // one D1 schema, one source of truth (T2.4).
+          "migrations_dir": "../../migrations"
         }
       ],
       "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "chat-gateway-media-dev" }],
@@ -58,7 +61,8 @@
           "binding": "DB",
           "database_name": "chat-gateway-staging",
           // Provisioned by scripts/provision-cloudflare-resources.mjs (T2.3).
-          "database_id": "85a935c5-68b6-46ca-aeb8-75ff629e3459"
+          "database_id": "85a935c5-68b6-46ca-aeb8-75ff629e3459",
+          "migrations_dir": "../../migrations"
         }
       ],
       "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "chat-gateway-media-staging" }],
@@ -84,7 +88,8 @@
           "binding": "DB",
           "database_name": "chat-gateway-prod",
           // Provisioned by scripts/provision-cloudflare-resources.mjs (T2.3).
-          "database_id": "83b52334-be2c-4bf4-925d-01b657619699"
+          "database_id": "83b52334-be2c-4bf4-925d-01b657619699",
+          "migrations_dir": "../../migrations"
         }
       ],
       "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "chat-gateway-media-prod" }],

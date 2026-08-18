@@ -1,0 +1,224 @@
+// Typed D1 data-access layer (T2.4). Structural enforcement of CLAUDE.md §6 /
+// design-spec §2's non-goals: this module has no delete for messages or
+// contacts_cache, and no update or delete for audit_log — there is simply no
+// function here that could do it. A caller cannot bypass that from
+// TypeScript; test/architecture.test.ts's real-workspace check plus the
+// grep-based guard in db.no-mutation.test.ts back it up structurally too
+// (belt and suspenders, not either/or).
+import type {
+  AttachmentRow,
+  AuditLogRow,
+  ClientRow,
+  ContactRow,
+  ConversationRow,
+  MessageRow,
+  OAuthClientRow,
+  OAuthGrantClientRow,
+  OAuthGrantRow,
+  UserDisclosureAckRow,
+  UserRow,
+  WebhookSubscriptionRow,
+} from "./schema-types.js";
+
+export async function insertUser(db: D1Database, row: UserRow): Promise<void> {
+  await db
+    .prepare(
+      "INSERT INTO users (id, email, is_admin, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+    )
+    .bind(row.id, row.email, row.is_admin, row.created_at, row.updated_at)
+    .run();
+}
+
+export async function insertClient(db: D1Database, row: ClientRow): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO clients (
+        id, user_id, platform, status, credential_blob, key_id,
+        ilink_bot_id, ilink_user_id, base_url, get_updates_buf, allow_from,
+        last_successful_poll_at, consecutive_failures, last_error_code, health_updated_at,
+        created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .bind(
+      row.id,
+      row.user_id,
+      row.platform,
+      row.status,
+      row.credential_blob,
+      row.key_id,
+      row.ilink_bot_id,
+      row.ilink_user_id,
+      row.base_url,
+      row.get_updates_buf,
+      row.allow_from,
+      row.last_successful_poll_at,
+      row.consecutive_failures,
+      row.last_error_code,
+      row.health_updated_at,
+      row.created_at,
+      row.updated_at,
+    )
+    .run();
+}
+
+export async function getClient(db: D1Database, id: string): Promise<ClientRow | null> {
+  return db.prepare("SELECT * FROM clients WHERE id = ?").bind(id).first<ClientRow>();
+}
+
+export async function insertConversation(db: D1Database, row: ConversationRow): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO conversations (
+        id, client_id, type, external_id, context_token, display_name, participants,
+        created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .bind(
+      row.id,
+      row.client_id,
+      row.type,
+      row.external_id,
+      row.context_token,
+      row.display_name,
+      row.participants,
+      row.created_at,
+      row.updated_at,
+    )
+    .run();
+}
+
+export async function insertContact(db: D1Database, row: ContactRow): Promise<void> {
+  await db
+    .prepare(
+      "INSERT INTO contacts_cache (id, client_id, external_id, display_name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+    )
+    .bind(row.id, row.client_id, row.external_id, row.display_name, row.created_at, row.updated_at)
+    .run();
+}
+// No deleteContact / updateContact*-that-deletes here — contacts_cache is
+// read-only-of-the-platform (design-spec §5): no create/edit/delete path.
+
+export async function insertAttachment(db: D1Database, row: AttachmentRow): Promise<void> {
+  await db
+    .prepare(
+      "INSERT INTO attachments (id, client_id, r2_key, content_type, size_bytes, platform_ref_blob, key_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(
+      row.id,
+      row.client_id,
+      row.r2_key,
+      row.content_type,
+      row.size_bytes,
+      row.platform_ref_blob,
+      row.key_id,
+      row.created_at,
+    )
+    .run();
+}
+
+export async function insertMessage(db: D1Database, row: MessageRow): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO messages (
+        id, conversation_id, client_id, direction, content_type, body, attachment_id,
+        external_id, idempotency_key, sent_at, status, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .bind(
+      row.id,
+      row.conversation_id,
+      row.client_id,
+      row.direction,
+      row.content_type,
+      row.body,
+      row.attachment_id,
+      row.external_id,
+      row.idempotency_key,
+      row.sent_at,
+      row.status,
+      row.created_at,
+    )
+    .run();
+}
+
+export async function getMessage(db: D1Database, id: string): Promise<MessageRow | null> {
+  return db.prepare("SELECT * FROM messages WHERE id = ?").bind(id).first<MessageRow>();
+}
+// No deleteMessage here (design-spec §2 non-goal, schema.sql's own header).
+
+export async function insertOAuthClient(db: D1Database, row: OAuthClientRow): Promise<void> {
+  await db
+    .prepare("INSERT INTO oauth_clients (id, name, redirect_uris, created_at) VALUES (?, ?, ?, ?)")
+    .bind(row.id, row.name, row.redirect_uris, row.created_at)
+    .run();
+}
+
+export async function insertOAuthGrant(db: D1Database, row: OAuthGrantRow): Promise<void> {
+  await db
+    .prepare(
+      "INSERT INTO oauth_grants (id, oauth_client_id, user_id, scopes, created_at, revoked_at) VALUES (?, ?, ?, ?, ?, ?)",
+    )
+    .bind(row.id, row.oauth_client_id, row.user_id, row.scopes, row.created_at, row.revoked_at)
+    .run();
+}
+
+export async function insertOAuthGrantClient(
+  db: D1Database,
+  row: OAuthGrantClientRow,
+): Promise<void> {
+  await db
+    .prepare("INSERT INTO oauth_grant_clients (grant_id, client_id) VALUES (?, ?)")
+    .bind(row.grant_id, row.client_id)
+    .run();
+}
+
+export async function insertAuditLogEntry(
+  db: D1Database,
+  row: Omit<AuditLogRow, "id">,
+): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO audit_log (
+        actor_type, actor_id, grant_id, action, target_user_id, target_client_id,
+        conversation_id, message_count, occurred_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .bind(
+      row.actor_type,
+      row.actor_id,
+      row.grant_id,
+      row.action,
+      row.target_user_id,
+      row.target_client_id,
+      row.conversation_id,
+      row.message_count,
+      row.occurred_at,
+    )
+    .run();
+}
+// audit_log is append-only (design-spec §12): no update, no delete, anywhere
+// in this module — intentionally, not an oversight.
+
+export async function insertWebhookSubscription(
+  db: D1Database,
+  row: WebhookSubscriptionRow,
+): Promise<void> {
+  await db
+    .prepare(
+      "INSERT INTO webhook_subscriptions (id, user_id, url, secret, events, active, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(row.id, row.user_id, row.url, row.secret, row.events, row.active, row.created_at)
+    .run();
+}
+
+export async function insertUserDisclosureAck(
+  db: D1Database,
+  row: UserDisclosureAckRow,
+): Promise<void> {
+  await db
+    .prepare(
+      "INSERT INTO user_disclosure_acks (user_id, disclosure_key, text_version, acked_at) VALUES (?, ?, ?, ?)",
+    )
+    .bind(row.user_id, row.disclosure_key, row.text_version, row.acked_at)
+    .run();
+}

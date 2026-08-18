@@ -13,3 +13,6 @@
 export const CORE_PACKAGE_NAME = "@chat-gateway/core";
 
 export { ClientSessionDO } from "./do/client-session-do.js";
+
+export * from "./db/schema-types.js";
+export * from "./db/repository.js";

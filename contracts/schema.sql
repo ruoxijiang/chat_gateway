@@ -1,5 +1,7 @@
 -- Chat Gateway — D1 schema (C1.1)
--- Status: DRAFT, pending FINAL review per plan §4 / docs/contracts/README.md.
+-- Status: FINAL, signed off rj, 2026-08-18. See docs/contracts/README.md for
+-- review history. migrations/0001_init.sql is derived mechanically from this
+-- file (T2.4) — a copy, not a re-transcription; drift between them is a bug.
 -- Implements: design-spec.md §5, §7, §10, §12, §13.
 --
 -- Conventions:
