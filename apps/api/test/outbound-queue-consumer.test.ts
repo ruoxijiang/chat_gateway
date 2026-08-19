@@ -36,6 +36,24 @@ function fakeDlq() {
   };
 }
 
+/** Round-1 review regression fixture: a DLQ whose `send()` fails on its
+ * first N calls, then succeeds — proves `giveUp()`'s DLQ-write-before-
+ * status-flip ordering (outbound-queue-consumer.ts) actually recovers
+ * rather than silently losing the failure reason. */
+function flakyDlq(failTimes: number) {
+  const sent: DeadLetterEnvelope<OutboundSendEnvelope>[] = [];
+  let calls = 0;
+  return {
+    sent,
+    send: (body: string) => {
+      calls++;
+      if (calls <= failTimes) return Promise.reject(new Error("simulated DLQ producer outage"));
+      sent.push(JSON.parse(body) as DeadLetterEnvelope<OutboundSendEnvelope>);
+      return Promise.resolve({ metadata: { metrics: { backlogCount: 0, backlogBytes: 0 } } });
+    },
+  };
+}
+
 function testEnv(dlq: ReturnType<typeof fakeDlq>): OutboundQueueConsumerEnv {
   return { CLIENT_SESSION: env.CLIENT_SESSION, OUTBOUND_DLQ: dlq };
 }
@@ -189,6 +207,41 @@ describe("handleOutboundQueueBatch", () => {
     expect(entry.dlqQueue).toBe("chat-gateway-outbound-sends-dlq");
 
     const row = await env.DB.prepare("SELECT status FROM messages WHERE client_id = ? AND idempotency_key = ?")
+      .bind(clientId, idempotencyKey)
+      .first<{ status: string }>();
+    expect(row?.status).toBe("failed");
+  });
+
+  it("round-1 review regression: a DLQ-write failure during give-up is retried, not silently acked with the row stuck 'queued' and the reason lost", async () => {
+    const { adapter, envelope, idempotencyKey } = await seedQueuedSend();
+    // The DLQ write on the give-up delivery (attempts=3) fails once.
+    const dlq = flakyDlq(1);
+    adapter.injectSendFailure(new Error("permanently down"), 10);
+
+    for (let attempts = 1; attempts <= 2; attempts++) {
+      await runBatch([{ body: envelope, attempts }], dlq);
+    }
+    // The give-up delivery: giveUp() writes the DLQ record first (throws,
+    // per flakyDlq's first failure) — must not reach markOutboundSendFailed
+    // at all, so the row stays 'queued', not silently 'failed' with no DLQ
+    // record (the exact bug this test guards against).
+    const giveUpAttempt = await runBatch([{ body: envelope, attempts: 3 }], dlq);
+    expect(giveUpAttempt.retryMessages).toHaveLength(1);
+    expect(giveUpAttempt.explicitAcks).toHaveLength(0);
+    expect(dlq.sent).toHaveLength(0);
+
+    let row = await env.DB.prepare("SELECT status FROM messages WHERE client_id = ? AND idempotency_key = ?")
+      .bind(clientId, idempotencyKey)
+      .first<{ status: string }>();
+    expect(row?.status).toBe("queued");
+
+    // Redelivery: DLQ write now succeeds, and the row finally flips.
+    const redelivery = await runBatch([{ body: envelope, attempts: 4 }], dlq);
+    expect(redelivery.explicitAcks).toHaveLength(1);
+    expect(dlq.sent).toHaveLength(1);
+    expect(dlq.sent[0]!.failure.code).toBe("platform_rejected");
+
+    row = await env.DB.prepare("SELECT status FROM messages WHERE client_id = ? AND idempotency_key = ?")
       .bind(clientId, idempotencyKey)
       .first<{ status: string }>();
     expect(row?.status).toBe("failed");

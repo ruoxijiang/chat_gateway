@@ -401,6 +401,58 @@ describe("retryOutboundSend / markOutboundSendFailed (T4.4)", () => {
     expect(row?.external_id).toBe(result.externalId);
   });
 
+  it("two genuinely concurrent retryOutboundSend calls for the same idempotencyKey reach the platform exactly once (round-1 review: mirrors send()'s inFlightSends proof, for inFlightRetries)", async () => {
+    // Without retryOutboundSend()'s single-flight guard, both calls could
+    // pass the "still queued" pre-check before either guarded UPDATE lands
+    // — the check-then-act sequence spans multiple awaits, and Workers RPC
+    // lets a second call's continuation run while the first is suspended
+    // (the exact race send()'s own inFlightSends guard closes, T3.2 review
+    // round 1). A real duplicate platform send, not just a duplicate D1
+    // write, is what this proves against.
+    await seedClient();
+    const stub = stubFor(clientId);
+    const adapter = new MockAdapter();
+    const { idempotencyKey } = await queuedSend(adapter, stub);
+
+    let sendMessageCalls = 0;
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => {
+      instance.configureAdapterFactory(() => {
+        const original = adapter.sendMessage.bind(adapter);
+        adapter.sendMessage = (...args: Parameters<typeof original>) => {
+          sendMessageCalls++;
+          return new Promise((resolve, reject) => {
+            setTimeout(() => {
+              original(...args).then(resolve, reject);
+            }, 30);
+          });
+        };
+        return adapter;
+      });
+    });
+
+    const [first, second] = await Promise.all([
+      stub.retryOutboundSend({ clientId, conversationId, idempotencyKey, content: { type: "text", text: "hi" } }),
+      stub.retryOutboundSend({ clientId, conversationId, idempotencyKey, content: { type: "text", text: "hi" } }),
+    ]);
+
+    expect(first.ok).toBe(true);
+    expect(second.ok).toBe(true);
+    if (!first.ok || !second.ok) throw new Error("unreachable");
+    expect(sendMessageCalls).toBe(1);
+    // Both calls observe the identical outcome — inFlightRetries means the
+    // second caller awaits the *same* in-flight attempt rather than racing
+    // it (same shape as send()'s inFlightSends proof just above: both
+    // callers get one shared result, not "one wins, one loses").
+    expect(first.delivered).toBe(true);
+    expect(second.delivered).toBe(true);
+    expect(first.externalId).toBe(second.externalId);
+
+    const row = await env.DB.prepare("SELECT status FROM messages WHERE client_id = ? AND idempotency_key = ?")
+      .bind(clientId, idempotencyKey)
+      .first<{ status: string }>();
+    expect(row?.status).toBe("sent");
+  });
+
   it("a redelivery after the row already left 'queued' reports delivered:false without a second adapter call", async () => {
     await seedClient();
     const stub = stubFor(clientId);

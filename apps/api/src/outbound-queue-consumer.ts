@@ -119,12 +119,31 @@ async function sendToDlq(
  * `retryOutboundSend` reported a non-retryable `WireError`
  * (`client_needs_reauth`, §11's fail-fast rule; `malformed`, an unknown
  * `conversationId`) or because `MAX_ATTEMPTS` is exhausted on a retryable
- * one. Marks the row `'failed'` via the DO's own guarded transition (so a
- * concurrent/earlier success is never overwritten), then writes the
- * structured DLQ record — the "surfaced reason" T4.4's own "Tests first"
- * asks for (`MarkOutboundSendFailedArgs`'s doc comment, wire.ts, has the
- * full reasoning for why this is a DLQ entry and not a new `messages`
- * column). */
+ * one. Writes the structured DLQ record — the "surfaced reason" T4.4's own
+ * "Tests first" asks for — BEFORE the guarded `'failed'` transition, not
+ * after.
+ *
+ * **Round-1 review fix (T4.4, 2026-08-19):** the original order was DB
+ * transition first, DLQ write second. If the DLQ write then threw (a real
+ * Queues-producer failure — quota, transient error, oversized payload), the
+ * throw propagated out through `consumeOne`'s catch-all into
+ * `message.retry()`, but by then the row was already `'failed'` — a
+ * redelivery's pre-check in `attemptRetryOutboundSend`
+ * (client-session-do.ts) sees a non-`'queued'` row and returns
+ * `{ delivered: false }` without ever calling `retryOutboundSend`'s adapter
+ * path again, so `consumeOne` acks immediately and no DLQ entry is ever
+ * written — the failure reason silently vanishes, forever. Writing the DLQ
+ * record first closes this: if the record write fails, this function
+ * throws before the status transition, the message is retried, and the
+ * *next* delivery (with the row still `'queued'`, or already resolved by a
+ * concurrent success — either way handled by `retryOutboundSend`'s own
+ * guards) reaches this function again. The only cost is a possible
+ * duplicate DLQ record if `markOutboundSendFailed` itself is what fails
+ * after a successful DLQ write on a later attempt — harmless, and far
+ * better than silently losing the one record that exists to answer "why
+ * did this fail" at all. `markOutboundSendFailed`'s own guarded UPDATE
+ * (`markOutboundFailedIfQueued`) is idempotent regardless of how many times
+ * this function reaches it. */
 async function giveUp(
   env: OutboundQueueConsumerEnv,
   message: Message<string>,
@@ -132,9 +151,9 @@ async function giveUp(
   failure: WireError,
   firstAttemptAt: number,
 ): Promise<void> {
+  await sendToDlq(env, message.body, envelope, "adapter", failure, message.attempts, firstAttemptAt);
   const stub = clientSessionStub(env, envelope.clientId);
   await stub.markOutboundSendFailed({ clientId: envelope.clientId, idempotencyKey: envelope.idempotencyKey });
-  await sendToDlq(env, message.body, envelope, "adapter", failure, message.attempts, firstAttemptAt);
   message.ack();
 }
 
