@@ -340,7 +340,14 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
    * confirmed via `beginPairing()`'s pairing flow never calls
    * connectClient() at all). Returns undefined only if `this.clientId`
    * itself is unset or D1 has no row for it — both of which are invariant
-   * violations this deep into the RPC surface, not expected traffic. */
+   * violations this deep into the RPC surface, not expected traffic.
+   *
+   * Benign TOCTOU: two inbound messages arriving back-to-back before either
+   * `await` resolves can both read `this.userId === undefined` and both
+   * issue the D1 read + `ctx.storage.put`. Both fetch the same row (a
+   * client's `user_id` never changes post-pairing) and both writes are
+   * idempotent, so the race produces one redundant read, never a wrong
+   * value — not worth a single-flight guard like `send()`'s. */
   private async resolveUserId(): Promise<string | undefined> {
     if (this.userId !== undefined) return this.userId;
     if (!this.clientId) return undefined;
@@ -363,6 +370,15 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
    * consumePairingEvents' "deliberately not ctx.waitUntil" — an inbound
    * message is transient, not worth blocking eviction over). */
   private async enqueueInboundEvent(message: InboundMessage): Promise<void> {
+    // Both call sites that can create an adapter (connectClient(),
+    // beginPairing()) call establishClientId() before getOrCreateAdapter(),
+    // so this.clientId is always set by the time an adapter exists to fire
+    // onInboundMessage — this check can't currently trigger. Kept anyway: it
+    // sits at an adapter-callback trust boundary (nothing in
+    // PlatformAdapter's contract forbids a future adapter firing early),
+    // and the cost of being wrong here — an envelope built with an
+    // undefined clientId typed as a required string — is worse than one
+    // cheap guard.
     if (!this.clientId) {
       SafeLogger.error("ClientSessionDO: inbound message arrived with no established clientId");
       return;
@@ -376,6 +392,11 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     const cycle = this.inboundEventCycle;
     this.inboundEventCycle += 1;
 
+    // getOrCreateAdapter() is already memoized (only ever constructs once),
+    // and by construction this callback only runs for an adapter that
+    // exists — capture it once rather than re-invoking the getter purely
+    // for its `.platform` field below.
+    const adapter = this.getOrCreateAdapter();
     const content = message.content;
     const envelope: InboundEventEnvelope = {
       v: WIRE_VERSION,
@@ -383,7 +404,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
       envelopeId: crypto.randomUUID(),
       clientId: this.clientId,
       userId,
-      platform: this.getOrCreateAdapter().platform,
+      platform: adapter.platform,
       conversation: {
         externalId: message.conversationExternalId,
         type: message.conversationType,

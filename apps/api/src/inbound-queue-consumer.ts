@@ -31,7 +31,15 @@ import {
  * transient failure gets this many total attempts (including the first)
  * before this consumer gives up and routes it to the DLQ itself, rather
  * than exhausting the platform's own `max_retries` (wrangler.jsonc) with no
- * record beyond the platform's bare automatic forwarding. */
+ * record beyond the platform's bare automatic forwarding.
+ *
+ * Must stay `<=` every environment's `queues.consumers[].max_retries` in
+ * wrangler.jsonc (currently 3 for dev/staging/prod, T3.4). If this consumer
+ * gave up later than the platform does, the platform's own bare forwarding
+ * would win the race and the message would reach the DLQ without this
+ * consumer's structured DeadLetterEnvelope. No shared constant exists across
+ * the TS/JSONC boundary — wrangler.jsonc isn't importable from Worker code —
+ * so this is a manually-kept invariant; change both together. */
 const MAX_ATTEMPTS = 3;
 
 /** The minimal environment this consumer needs — duck-typed rather than the

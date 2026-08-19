@@ -181,6 +181,28 @@ describe("handleInboundQueueBatch — exactly-once persistence across a batch", 
   });
 });
 
+describe("handleInboundQueueBatch — conversations.participants accumulates senders, never clobbers (T3.4 review round 1 regression)", () => {
+  it("three different senders messaging the same conversation end up all three in participants, not just the last", async () => {
+    const base = makeEnvelope(0, 1);
+    const fromA = { ...base, envelopeId: "env-a", fromContactExternalId: "wx-user-a", conversation: { ...base.conversation, participantExternalIds: ["wx-user-a"] }, message: { ...base.message, externalId: "wx-msg-a" } };
+    const fromB = { ...base, envelopeId: "env-b", fromContactExternalId: "wx-user-b", conversation: { ...base.conversation, participantExternalIds: ["wx-user-b"] }, message: { ...base.message, externalId: "wx-msg-b" } };
+    const fromCAgain = { ...base, envelopeId: "env-c", fromContactExternalId: "wx-user-c", conversation: { ...base.conversation, participantExternalIds: ["wx-user-c"] }, message: { ...base.message, externalId: "wx-msg-c" } };
+    // A re-observation of A: proves the union is also idempotent, not just additive.
+    const fromAAgain = { ...base, envelopeId: "env-a2", fromContactExternalId: "wx-user-a", conversation: { ...base.conversation, participantExternalIds: ["wx-user-a"] }, message: { ...base.message, externalId: "wx-msg-a2" } };
+
+    const dlq = fakeDlq();
+    await runBatch([fromA, fromB, fromCAgain, fromAAgain].map((e) => JSON.stringify(e)), dlq);
+
+    expect(dlq.sent).toHaveLength(0);
+    const row = await env.DB.prepare("SELECT participants FROM conversations WHERE client_id = ? AND external_id = ?")
+      .bind(clientId, base.conversation.externalId)
+      .first<{ participants: string }>();
+    const participants = JSON.parse(row!.participants) as string[];
+    expect(new Set(participants)).toEqual(new Set(["wx-user-a", "wx-user-b", "wx-user-c"]));
+    expect(participants).toHaveLength(3);
+  });
+});
+
 describe("handleInboundQueueBatch — poisoned messages reach the DLQ without blocking the queue", () => {
   it("an undecodable body is DLQ'd at the decode stage and acked, healthy neighbours still persist", async () => {
     const healthy = makeEnvelope(0, 1);

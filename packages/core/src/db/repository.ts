@@ -151,7 +151,23 @@ export async function getConversation(db: D1Database, id: string): Promise<Conve
  * `getMessageByIdempotencyKey`'s neighbour, `insertMessage`, for the inbound
  * dedup path below). `context_token` is deliberately NOT written here — it
  * has its own guarded update, `updateContextTokenIfNewest`, because a plain
- * upsert can't apply CONTEXT_TOKEN_RECENCY_RULE's ordering guard. */
+ * upsert can't apply CONTEXT_TOKEN_RECENCY_RULE's ordering guard.
+ *
+ * **Correction (T3.4 review round 1):** `participants` was originally
+ * `excluded.participants` — a blind overwrite. A single `InboundMessage`
+ * only ever reveals its own sender (`contracts/adapter.ts`), never a
+ * group's full roster, so `row.participants` here is always a one-element
+ * "this message's sender" array; a blind overwrite discarded every
+ * previously-observed sender on the very next message from someone else in
+ * the same group conversation (3-sender group: A messages → `["A"]`, B
+ * messages → `["B"]`, A and B both silently lost). The fix is a
+ * set-union, computed inside the same atomic statement (SQLite's JSON1
+ * `json_each`/`json_group_array`, confirmed available on D1) so two
+ * concurrent upserts for different new senders in the same conversation
+ * can't race each other the way a read-then-merge-in-JS approach would.
+ * `contracts/wire.queue-sufficiency.test.ts`'s reference consumer had the
+ * same blind-overwrite SQL — this is a C1.5 sufficiency-proof correction,
+ * not a real-vs-reference divergence; see that file's own updated copy. */
 export async function upsertConversationOnObservation(
   db: D1Database,
   row: Omit<ConversationRow, "context_token">,
@@ -162,7 +178,13 @@ export async function upsertConversationOnObservation(
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(client_id, external_id) DO UPDATE SET
          display_name = excluded.display_name,
-         participants = excluded.participants,
+         participants = (
+           SELECT json_group_array(p) FROM (
+             SELECT value AS p FROM json_each(conversations.participants)
+             UNION
+             SELECT value AS p FROM json_each(excluded.participants)
+           )
+         ),
          updated_at   = excluded.updated_at
        RETURNING id`,
     )

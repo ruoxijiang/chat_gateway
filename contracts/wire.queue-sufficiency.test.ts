@@ -331,12 +331,28 @@ interface FaultPlan {
 }
 
 function makeConsumer(db: RecordingDb, faults: FaultPlan) {
+  // Correction from an earlier draft (T3.4 review round 1): this reference
+  // consumer originally overwrote `participants` with `excluded.participants`
+  // on every re-observation. A single InboundEventEnvelope only ever reveals
+  // its own sender (wire.ts), so that blind overwrite silently dropped every
+  // previously-observed sender in a group conversation the moment a
+  // different member sent a message. Fixed here (and in the real consumer,
+  // packages/core/src/db/repository.ts's upsertConversationOnObservation) to
+  // atomically set-union the old and new participant arrays via SQLite's
+  // JSON1 functions, so this proof-of-sufficiency doesn't keep modeling a
+  // known-bad pattern as if it were correct.
   const upsertConversation = db.prepare(
     `INSERT INTO conversations(id,client_id,type,external_id,display_name,participants,created_at,updated_at)
      VALUES(?,?,?,?,?,?,?,?)
      ON CONFLICT(client_id,external_id) DO UPDATE SET
        display_name = excluded.display_name,
-       participants = excluded.participants,
+       participants = (
+         SELECT json_group_array(p) FROM (
+           SELECT value AS p FROM json_each(conversations.participants)
+           UNION
+           SELECT value AS p FROM json_each(excluded.participants)
+         )
+       ),
        updated_at   = excluded.updated_at
      RETURNING id`,
   );
