@@ -532,11 +532,13 @@ export async function markOutboundSentIfQueued(
 
 /** The consumer's "give up" transition — see `MarkOutboundSendFailedArgs`'s
  * doc comment (wire.ts) for why the failure reason itself lives in the
- * `DeadLetterEnvelope` the caller writes alongside this call, not a new
+ * `DeadLetterEnvelope` the caller writes alongside this call (BEFORE
+ * calling this function, not after — round-1 review, T4.4), not a new
  * column here. Same guard shape as `markOutboundSentIfQueued`, so a
- * redelivered give-up (e.g. the consumer's own DLQ write failing after this
- * already succeeded once) is harmless — the second call simply finds no
- * `'queued'` row left to transition. */
+ * redelivered give-up (this call succeeding once, but the caller's own
+ * *subsequent* work then failing and forcing a retry that reaches this
+ * function again) is harmless — the second call simply finds no `'queued'`
+ * row left to transition. */
 export async function markOutboundFailedIfQueued(
   db: D1Database,
   clientId: string,

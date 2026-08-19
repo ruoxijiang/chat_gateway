@@ -422,16 +422,20 @@ export interface RetryOutboundSendOk {
  * `conversationId`). A guarded `UPDATE ... WHERE status = 'queued'`
  * transition to `'failed'`, same shape and same reason as
  * `RetryOutboundSendOk`'s own guard — idempotent, so a redelivered give-up
- * (the consumer's own DLQ write failing after this RPC already succeeded,
- * for instance) is harmless. The failure reason itself is "surfaced" via
- * the `DeadLetterEnvelope` this RPC's caller writes to
- * `chat-gateway-outbound-sends-dlq` immediately afterward, not via a new
- * `messages` column — no FINAL contract (C1.1, C1.2) currently has a slot
- * for one, and the DLQ is this system's established "read by a human to
- * decide replay/discard/fix" mechanism (`DeadLetterEnvelope`'s own doc
- * comment) for exactly this kind of detail; inbound's own persistence
- * failures are surfaced the identical way, not via a `messages` column
- * either.
+ * (this RPC succeeding once but the caller's *subsequent* DLQ write then
+ * failing, forcing a retry that reaches this RPC again) is harmless. The
+ * failure reason itself is "surfaced" via the `DeadLetterEnvelope` this
+ * RPC's caller writes to `chat-gateway-outbound-sends-dlq` — **before**
+ * calling this RPC, not after (round-1 review, T4.4: the reverse order lost
+ * the DLQ record entirely whenever the write failed post-transition, since
+ * a redelivery's pre-check then found a non-`'queued'` row and never
+ * retried the write — see `outbound-queue-consumer.ts`'s `giveUp()` for the
+ * full account) — not via a new `messages` column: no FINAL contract (C1.1,
+ * C1.2) currently has a slot for one, and the DLQ is this system's
+ * established "read by a human to decide replay/discard/fix" mechanism
+ * (`DeadLetterEnvelope`'s own doc comment) for exactly this kind of detail;
+ * inbound's own persistence failures are surfaced the identical way, not
+ * via a `messages` column either.
  */
 export interface MarkOutboundSendFailedArgs {
   clientId: string;

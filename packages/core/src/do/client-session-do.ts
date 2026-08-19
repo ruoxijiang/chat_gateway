@@ -769,13 +769,28 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
    * retry path; `retryOutboundSend()` below only ever transitions this row,
    * never creates a second one — and pushes an `OutboundSendEnvelope` onto
    * `env.OUTBOUND_QUEUE` for the API Worker's outbound-queue consumer to
-   * redeliver through this same DO. Never throws: a queue outage here
-   * leaves the row `'queued'` forever with no envelope to redeliver it,
-   * which is a real, accepted gap for phase 1 (same class of gap
-   * `enqueueInboundEvent`'s own header accepts for a dropped inbound
-   * message) rather than one this task closes — an operator can find such
-   * rows by `status = 'queued'` with no matching queue traffic and replay
-   * manually; automatic reconciliation is not in this task's scope. */
+   * redeliver through this same DO.
+   *
+   * Two distinct accepted-gap failure modes past the insert, not one — a
+   * reviewer should not conflate them (round-2 review, T4.4: an earlier
+   * draft of this comment claimed "never throws" unconditionally, which was
+   * false):
+   *  - A `queue.send()` failure (below) degrades gracefully: caught,
+   *    logged, and this method still returns `{ok:true, queued:true}` — the
+   *    row is `'queued'` with no envelope to redeliver it, discoverable by
+   *    an operator via `status = 'queued'` with no matching queue traffic.
+   *  - `resolveUserId()` (below) is NOT wrapped — a transient D1 failure
+   *    there, or its own explicit invariant-violation throw, propagates
+   *    uncaught out of this method (and `send()`) to the RPC caller,
+   *    matching `RpcResult`'s documented "thrown exceptions mean bug or
+   *    infrastructure failure" contract. The row is still left `'queued'`
+   *    with no envelope, same as the graceful case, but the caller sees a
+   *    bare exception instead of `{ok:true, queued:true}`.
+   *
+   * Both are real, accepted gaps for phase 1 (same class `enqueueInboundEvent`'s
+   * own header accepts for a dropped inbound message), not gaps this task
+   * closes — automatic reconciliation of an orphaned `'queued'` row is not
+   * in this task's scope. */
   private async enqueueOutboundRetry(
     args: SendArgs,
     messageId: string,
