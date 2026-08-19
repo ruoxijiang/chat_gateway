@@ -537,6 +537,8 @@ export interface components {
             user_id: string;
             platform: components["schemas"]["Platform"];
             status: components["schemas"]["ClientState"];
+            /** @description Correction (T4.2, 2026-08-19): CreateClientRequest.label had no column to persist into or field to read back from — schema.sql's own correction note. Null when never set. */
+            label?: string | null;
             /** @description WeChat only; null on other platforms and before pairing. */
             ilink_bot_id?: string | null;
             /** @description WeChat only — the owning WeChat account. */
@@ -558,6 +560,8 @@ export interface components {
              */
             health_updated_at?: number | null;
             capabilities: components["schemas"]["ClientCapabilities"];
+            /** @description Correction (T4.2, 2026-08-19): the live handle `submitVerifyCode` requires (`wire.ts`'s `SubmitVerifyCodeArgs`) — not a D1 column, read from the DO's own in-progress pairing attempt (`ClientHealth.pairingSessionId`). Null whenever there is no live attempt, including immediately after `confirmed`/`failed`. */
+            pairing_session_id: string | null;
             /** Format: int64 */
             created_at: number;
             /** Format: int64 */
@@ -708,6 +712,11 @@ export interface components {
         VerifyCodeRequest: {
             /** @description The code WeChat displayed in the user's app (§11/§14). */
             code: string;
+            /**
+             * Format: uuid
+             * @description Correction (T4.2, 2026-08-19): required — `wire.ts`'s `SubmitVerifyCodeArgs.pairingSessionId` doc comment: "never submit to whatever session happens to be current." The caller learns this from `Client.pairing_session_id` (createClient's own 201 body, or any later `GET /v1/clients/{id}`).
+             */
+            pairing_session_id: string;
         };
         /** @description Maps to `TextContent` in contracts/adapter.ts. */
         TextContentInput: {

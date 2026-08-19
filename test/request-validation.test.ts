@@ -104,11 +104,12 @@ describe("REQUEST_SCHEMAS cross-checked against openapi.yaml's own text (not aga
 
   it("VerifyCodeRequest", () => {
     const block = extractComponent("VerifyCodeRequest");
-    expect(extractRequired(block)).toEqual(["code"]);
+    expect(extractRequired(block)).toEqual(["code", "pairing_session_id"]);
     expect(extractAdditionalProperties(block)).toBe(false);
     const code = extractField(block, "code");
     expect(extractNumber(code, "minLength")).toBe(1);
     expect(extractNumber(code, "maxLength")).toBe(32);
+    expect(extractFormat(extractField(block, "pairing_session_id"))).toBe("uuid");
   });
 
   it("TextContentInput (SendMessageRequest's text branch)", () => {

@@ -339,6 +339,7 @@ export const CLIENT_SCHEMA = {
     "allow_from",
     "consecutive_failures",
     "capabilities",
+    "pairing_session_id",
     "created_at",
     "updated_at",
   ],
@@ -350,6 +351,7 @@ export const CLIENT_SCHEMA = {
       type: "string",
       enum: ["pairing", "connected", "disconnected", "needs_reauth"],
     },
+    label: { type: ["string", "null"] },
     ilink_bot_id: {
       type: ["string", "null"],
       description: "WeChat only; null on other platforms and before pairing.",
@@ -374,6 +376,7 @@ export const CLIENT_SCHEMA = {
         typing: { type: "boolean" },
       },
     },
+    pairing_session_id: { type: ["string", "null"] },
     created_at: { type: "integer", format: "int64" },
     updated_at: { type: "integer", format: "int64" },
   },

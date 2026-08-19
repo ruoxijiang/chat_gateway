@@ -33,17 +33,18 @@ export async function insertClient(db: D1Database, row: ClientRow): Promise<void
   await db
     .prepare(
       `INSERT INTO clients (
-        id, user_id, platform, status, credential_blob, key_id,
+        id, user_id, platform, status, label, credential_blob, key_id,
         ilink_bot_id, ilink_user_id, base_url, get_updates_buf, allow_from,
         last_successful_poll_at, consecutive_failures, last_error_code, health_updated_at,
         created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
       row.id,
       row.user_id,
       row.platform,
       row.status,
+      row.label,
       row.credential_blob,
       row.key_id,
       row.ilink_bot_id,
@@ -63,6 +64,58 @@ export async function insertClient(db: D1Database, row: ClientRow): Promise<void
 
 export async function getClient(db: D1Database, id: string): Promise<ClientRow | null> {
   return db.prepare("SELECT * FROM clients WHERE id = ?").bind(id).first<ClientRow>();
+}
+
+/** T4.2: `GET/POST /v1/clients`'s "list the caller's clients", cursor-paginated
+ * (design-spec §8, openapi.yaml's `Cursor`/`Limit` params). Ordered by
+ * `(created_at, id)` ascending — a stable total order `encodeCursor`/
+ * `decodeCursor` (apps/api/src/pagination.ts) key off, since `created_at`
+ * alone is not unique enough to resume from mid-page. Scoping to `userId`
+ * here is ownership (`clients.user_id`), a separate, narrower filter than
+ * the caller's OAuth grant-enumeration (T7.4) applied on top of this by the
+ * route handler — see that handler's own comment for why both apply.
+ */
+export async function listClientsForUser(
+  db: D1Database,
+  userId: string,
+  options: { afterCreatedAt?: number; afterId?: string; limit: number },
+): Promise<ClientRow[]> {
+  if (options.afterCreatedAt !== undefined && options.afterId !== undefined) {
+    const result = await db
+      .prepare(
+        `SELECT * FROM clients
+         WHERE user_id = ? AND (created_at, id) > (?, ?)
+         ORDER BY created_at ASC, id ASC
+         LIMIT ?`,
+      )
+      .bind(userId, options.afterCreatedAt, options.afterId, options.limit)
+      .all<ClientRow>();
+    return result.results;
+  }
+  const result = await db
+    .prepare(`SELECT * FROM clients WHERE user_id = ? ORDER BY created_at ASC, id ASC LIMIT ?`)
+    .bind(userId, options.limit)
+    .all<ClientRow>();
+  return result.results;
+}
+
+/** T4.2's `DELETE /v1/clients/{id}` semantics (design-spec §8: "disconnect/
+ * remove a client" — openapi.yaml's `deleteClient`: "destroys the credential
+ * blob… persisted conversations and messages are not deleted"). This clears
+ * ONLY the credential columns, never the row itself: `conversations.client_id`
+ * / `messages.client_id` reference `clients(id)` with the default `NO ACTION`
+ * FK behavior (no `ON DELETE` clause, schema.sql), so an actual row delete
+ * would fail outright the moment any conversation/message exists for the
+ * client — and even where it wouldn't, §2 requires persisted history to
+ * survive client removal. `status` is set by the DO's own `disconnect()` RPC
+ * (`updateClientStatus`, its sole writer per that function's doc comment),
+ * not here — this function's only job is destroying the secret.
+ */
+export async function clearClientCredentials(db: D1Database, id: string, updatedAt: number): Promise<void> {
+  await db
+    .prepare("UPDATE clients SET credential_blob = NULL, key_id = NULL, updated_at = ? WHERE id = ?")
+    .bind(updatedAt, id)
+    .run();
 }
 
 /** §13's throttled write-through (T3.2: "fires on transition and on

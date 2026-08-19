@@ -82,6 +82,7 @@ beforeEach(async () => {
     user_id: userId,
     platform: "wechat",
     status: "connected",
+    label: null,
     credential_blob: null,
     key_id: null,
     ilink_bot_id: null,

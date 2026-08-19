@@ -149,9 +149,12 @@ const CREATE_CLIENT: ObjectSchema = {
 // VerifyCodeRequest
 const SUBMIT_VERIFY_CODE: ObjectSchema = {
   type: "object",
-  required: ["code"],
+  // Correction (T4.2, 2026-08-19): pairing_session_id added — see
+  // openapi.yaml's own correction note on VerifyCodeRequest.
+  required: ["code", "pairing_session_id"],
   properties: {
     code: { type: "string", minLength: 1, maxLength: 32 },
+    pairing_session_id: { type: "string", format: "uuid" },
   },
 };
 

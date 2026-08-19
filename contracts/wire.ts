@@ -378,6 +378,23 @@ export interface ClientHealth {
    *  property of the platform+adapter, not connection state, but nothing
    *  outside the DO can see it without asking). */
   capabilities: { roster: boolean; history: boolean; typing: boolean };
+  /**
+   * Correction (T4.2, 2026-08-19): added immediately after the `capabilities`
+   * correction above, same root cause. `SubmitVerifyCodeArgs.pairingSessionId`
+   * is required and MUST be the specific handle the caller means to submit
+   * into ("never submit to whatever session happens to be current" — that
+   * field's own doc comment) — so a REST caller has to have learned it from
+   * somewhere. Nothing in `openapi.yaml` exposed it: `PairingEvent` (C1.5b)
+   * carries no session id in any variant, and `Client` (createClient's own
+   * 201 body) had no field for it either. This is the DO's own live
+   * `this.pairingSnapshot.pairingSessionId` (`beginPairing()`'s reservation),
+   * surfaced the same way `capabilities` is — null whenever there is no live
+   * pairing attempt (including immediately after `confirmed`/`failed`, since
+   * a terminal event clears the snapshot), so `GET /v1/clients/{id}` doubles
+   * as "re-fetch the current attempt's handle" for a UI that reloaded
+   * mid-pairing, not just createClient's original response.
+   */
+  pairingSessionId: string | null;
 }
 
 export type GetHealthOk = { health: ClientHealth };

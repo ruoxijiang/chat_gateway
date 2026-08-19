@@ -57,6 +57,14 @@ CREATE TABLE clients (
                                status IN ('pairing', 'connected', 'disconnected', 'needs_reauth')
                              ),
 
+  -- Correction (T4.2, 2026-08-19): openapi.yaml's CreateClientRequest has
+  -- always accepted an optional `label` ("human label for the UI, e.g.
+  -- 'Alice's WeChat'"), but this table had no column to persist it into —
+  -- found implementing T4.2's createClient handler, which would otherwise
+  -- have had to silently discard a field the request schema promises to
+  -- accept. Nullable: existing/unlabelled clients have none.
+  label                     TEXT,
+
   -- Encrypted credential blob + rotation support (design-spec §12: "add a
   -- key_id column so keys can be rotated without a data migration").
   credential_blob           BLOB,

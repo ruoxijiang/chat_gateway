@@ -729,6 +729,11 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
       // not connection state (openapi.yaml's ClientCapabilities: "Not a D1
       // column — read from the adapter at request time").
       capabilities: this.getOrCreateAdapter().capabilities,
+      // Correction (T4.2, wire.ts): the DO's own live pairing-attempt
+      // handle, cleared (undefined) once a terminal event lands
+      // (consumePairingEvents' finally block) — null on the wire whenever
+      // there is nothing to submit a verify-code into.
+      pairingSessionId: this.pairingSnapshot?.pairingSessionId ?? null,
     };
     return { ok: true, health };
   }

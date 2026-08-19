@@ -24,6 +24,15 @@
 # has been amended in the same change to list them, with its own DEVIATION
 # note.
 #
+# CORRECTION (T4.2, 2026-08-19 — two, same implementation; see
+# docs/contracts/README.md's C1.5 row for the wire.ts half of each):
+#   1. `Client` gained `label` (nullable) — `CreateClientRequest.label` had
+#      nowhere to persist to or read back from; schema.sql gained the column.
+#   2. `Client` gained `pairing_session_id` (nullable) and
+#      `VerifyCodeRequest` gained a required `pairing_session_id` — nothing
+#      on the wire ever gave a caller the handle `submitVerifyCode`'s RPC
+#      requires; sourced from the DO's own `ClientHealth.pairingSessionId`.
+#
 # Conventions, and why:
 #   - Wire field names are **snake_case and mirror contracts/schema.sql
 #     column names exactly**, so an entity schema here can be diffed against
@@ -1588,6 +1597,7 @@ components:
         - allow_from
         - consecutive_failures
         - capabilities
+        - pairing_session_id
         - created_at
         - updated_at
       properties:
@@ -1601,6 +1611,12 @@ components:
           $ref: '#/components/schemas/Platform'
         status:
           $ref: '#/components/schemas/ClientState'
+        label:
+          type: [string, 'null']
+          description: >-
+            Correction (T4.2, 2026-08-19): CreateClientRequest.label had no
+            column to persist into or field to read back from — schema.sql's
+            own correction note. Null when never set.
         ilink_bot_id:
           type: [string, 'null']
           description: WeChat only; null on other platforms and before pairing.
@@ -1635,6 +1651,14 @@ components:
             expected and is not itself a fault signal.
         capabilities:
           $ref: '#/components/schemas/ClientCapabilities'
+        pairing_session_id:
+          type: [string, 'null']
+          description: >-
+            Correction (T4.2, 2026-08-19): the live handle
+            `submitVerifyCode` requires (`wire.ts`'s `SubmitVerifyCodeArgs`)
+            — not a D1 column, read from the DO's own in-progress pairing
+            attempt (`ClientHealth.pairingSessionId`). Null whenever there is
+            no live attempt, including immediately after `confirmed`/`failed`.
         created_at:
           type: integer
           format: int64
@@ -1979,13 +2003,22 @@ components:
     VerifyCodeRequest:
       type: object
       additionalProperties: false
-      required: [code]
+      required: [code, pairing_session_id]
       properties:
         code:
           type: string
           minLength: 1
           maxLength: 32
           description: The code WeChat displayed in the user's app (§11/§14).
+        pairing_session_id:
+          type: string
+          format: uuid
+          description: >-
+            Correction (T4.2, 2026-08-19): required — `wire.ts`'s
+            `SubmitVerifyCodeArgs.pairingSessionId` doc comment: "never
+            submit to whatever session happens to be current." The caller
+            learns this from `Client.pairing_session_id` (createClient's own
+            201 body, or any later `GET /v1/clients/{id}`).
 
     TextContentInput:
       type: object

@@ -20,6 +20,9 @@ export interface ClientRow {
   user_id: string;
   platform: string;
   status: ClientStatus;
+  /** Correction (T4.2, 2026-08-19): schema.sql's own correction note —
+   *  CreateClientRequest.label had nowhere to persist to. */
+  label: string | null;
   credential_blob: ArrayBuffer | null;
   key_id: string | null;
   ilink_bot_id: string | null;

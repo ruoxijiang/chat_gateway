@@ -26,6 +26,7 @@ async function seedClient(overrides: Partial<Parameters<typeof insertClient>[1]>
     user_id: userId,
     platform: "wechat",
     status: "pairing",
+    label: null,
     credential_blob: new TextEncoder().encode("fake-ciphertext").buffer as ArrayBuffer,
     key_id: "v1",
     ilink_bot_id: null,
