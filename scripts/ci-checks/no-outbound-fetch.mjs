@@ -36,13 +36,27 @@
 // argument is never `identifier:` (only valid inside a parameter list or an
 // object literal, and an object literal argument starts with `{`, not a
 // bare identifier).
+//
+// **Round-2 review addendum**: the dot-call form above doesn't match two
+// other real JS call shapes, both now covered by their own patterns below —
+// bracket notation (`self["fetch"](url)`, mirroring no-bare-console.mjs's
+// own `BRACKET_CALL` for the identical `console["log"](...)` evasion) and
+// `fetch` itself called through optional chaining (`fetch?.(url)`; a
+// bracketed/dotted optional-chain call like `self?.["fetch"](url)` or
+// `self?.fetch(url)` is already caught by the bracket/dot patterns — the
+// `?.` before `[` or `.` doesn't break either match). Aliasing
+// (`const f = fetch; f(url)`) remains the one disclosed, unfixed gap — see
+// above — because no finite set of textual patterns can catch an arbitrary
+// rebinding; that would need a real parser.
 import { scanTsFiles } from "./_scan-files.mjs";
 
-const FETCH_CALL = /\bfetch\s*\((?!\s*\w+\s*:)/;
+const DOT_OR_BARE_CALL = /\bfetch\s*\((?!\s*\w+\s*:)/;
+const OPTIONAL_CALL = /\bfetch\s*\?\.\s*\(/;
+const BRACKET_CALL = /\[\s*['"`]fetch['"`]\s*\]\s*\(/;
 
 /** @param {string} sourceText @returns {boolean} */
 export function findOutboundFetchUsage(sourceText) {
-  return FETCH_CALL.test(sourceText);
+  return DOT_OR_BARE_CALL.test(sourceText) || OPTIONAL_CALL.test(sourceText) || BRACKET_CALL.test(sourceText);
 }
 
 /** @param {string[]} rootDirs @returns {string[]} */

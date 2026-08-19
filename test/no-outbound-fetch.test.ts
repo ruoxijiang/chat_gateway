@@ -21,6 +21,13 @@ describe("findOutboundFetchUsage (inline good/bad inputs)", () => {
     ["await stub.fetch(request)", "same — a DO stub's own fetch is still a real network call"],
     ["await self.fetch(\"https://weixin.qq.com\")", "the global-scope alias for fetch()"],
     ["await globalThis.fetch(\"https://weixin.qq.com\")", "another global-scope alias"],
+    // Round-2 review: neither of the dot-call patterns above matches
+    // bracket notation or an optional-chained call on `fetch` itself —
+    // both are real, unremarkable JS, not exotic evasions.
+    ['await self["fetch"]("https://weixin.qq.com")', "bracket notation, double-quoted"],
+    ["await self['fetch'](url)", "bracket notation, single-quoted"],
+    ["fetch?.(url)", "fetch itself called through optional chaining"],
+    ["await self?.[\"fetch\"](url)", "optional-chained bracket notation"],
   ];
   it.each(bad)("flags: %s (%s)", (snippet) => {
     expect(findOutboundFetchUsage(snippet)).toBe(true);
