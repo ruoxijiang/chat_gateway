@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject, SELF } from "cloudflare:test";
-import { insertConversation, insertUser, insertClient, insertContact, insertAttachment } from "@chat-gateway/core";
+import { insertConversation, insertUser, insertClient, insertContact, insertAttachment, insertMessage } from "@chat-gateway/core";
 import { MockAdapter } from "@chat-gateway/adapter-mock";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { ClientSessionDO } from "@chat-gateway/core";
@@ -188,6 +188,51 @@ describe("listMessages (GET /v1/conversations/{id}/messages)", () => {
     expect(body.data.map((m) => m.body)).toEqual(["second", "first"]);
     expect(body.has_more).toBe(false);
     expect(body.history_complete).toBe(false);
+  });
+
+  it("nulls body for a non-text message even when the stored row's body carries an inbound caption (round-2 review fix)", async () => {
+    // wire.ts's InboundEventEnvelope.message.body doc comment: this column
+    // legitimately doubles as inbound caption storage for non-text rows
+    // (T3.4-era choice) — but Message.body (openapi.yaml, C1.2) is
+    // contractually "null for attachment messages". buildMessageWire must
+    // not leak the stored value straight through.
+    const conversationId = await seedConversation();
+    const attachmentId = crypto.randomUUID();
+    const now = Date.now();
+    await insertAttachment(env.DB, {
+      id: attachmentId,
+      client_id: clientId,
+      r2_key: `${clientId}/${attachmentId}`,
+      content_type: "image/png",
+      size_bytes: 1,
+      platform_ref_blob: null,
+      key_id: null,
+      created_at: now,
+    });
+    await insertMessage(env.DB, {
+      id: crypto.randomUUID(),
+      conversation_id: conversationId,
+      client_id: clientId,
+      direction: "inbound",
+      content_type: "image",
+      body: "look at this", // simulates the inbound consumer's storage of a caption
+      attachment_id: attachmentId,
+      caption: null,
+      external_id: "wechat-msg-1",
+      idempotency_key: null,
+      sent_at: now,
+      status: "delivered",
+      created_at: now,
+    });
+
+    const response = await SELF.fetch(`https://example.com/v1/conversations/${conversationId}/messages`, {
+      headers: devAuthHeaders(userId, [clientId]),
+    });
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { data: { content_type: string; body: string | null }[] };
+    expect(body.data).toHaveLength(1);
+    expect(body.data[0]!.content_type).toBe("image");
+    expect(body.data[0]!.body).toBeNull();
   });
 });
 

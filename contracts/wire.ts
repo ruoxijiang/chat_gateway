@@ -850,7 +850,34 @@ export interface InboundEventEnvelope {
      */
     externalId?: string;
     contentType: MessageContent["type"];
-    /** Text body, or a media caption. Maps to `messages.body`. */
+    /**
+     * Text body, or a media caption. Maps to `messages.body` (the storage
+     * column) — NOT to the wire `Message.body` field of the same name
+     * (openapi.yaml, C1.2), which is contractually "null for attachment
+     * messages." Those are two different guarantees about two different
+     * things sharing a name: this column may legitimately hold a caption
+     * for a non-text inbound row (there is no other place to keep it — a
+     * real inbound caption exists on the platform whether or not the
+     * gateway has anywhere to put it), but `buildMessageWire` (apps/api,
+     * T4.3) MUST null it out for any `content_type !== "text"` before
+     * serving a `Message` — that translation is what keeps C1.2's promise
+     * true despite this column's broader storage meaning.
+     *
+     * **Correction (T4.3 round-2 review, 2026-08-19):** this was found as a
+     * genuine, pre-existing (T3.4-era) conflict between this comment and
+     * C1.2's `Message.body` description — nothing before T4.3 ever served
+     * `messages.body` back out over the wire, so the conflict was latent
+     * until `listMessages` (T4.3) made it observable. Resolved in C1.2's
+     * favor (the public-facing guarantee wins over this internal-only
+     * envelope's storage convenience) rather than relaxing `Message.body`'s
+     * contract — an API caller reading `content_type: "image", body: "..."`
+     * would reasonably read `body` as attachment content, not a caption, so
+     * loosening the contract would be actively misleading. Inbound captions
+     * are therefore captured in storage but not currently surfaced over the
+     * REST/MCP surface at all — no wire schema has a caption field for a
+     * *received* message today (only `AttachmentContentInput.caption`, on
+     * *sending*) — a disclosed gap, not silently dropped.
+     */
     body?: string;
     /** Present for non-text content. `attachmentId` is set only once the
      *  DO has persisted the blob to R2 and the row to `attachments`;

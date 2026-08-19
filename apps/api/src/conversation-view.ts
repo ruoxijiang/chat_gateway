@@ -22,6 +22,13 @@ export function buildConversationWire(row: ConversationRow): ConversationWire {
   };
 }
 
+/** Round-2 review (T4.3, 2026-08-19): `row.body` is NOT unconditionally
+ * safe to serve verbatim. `messages.body` (schema.sql) doubles as inbound
+ * caption storage for non-text rows (wire.ts's `InboundEventEnvelope.
+ * message.body` doc comment — a pre-existing T3.4-era choice this function
+ * is the first code to ever expose over the wire), but the wire `Message.
+ * body` field is contractually "null for attachment messages" (openapi.yaml)
+ * — a real conflict, resolved in the wire contract's favor here. */
 export function buildMessageWire(row: MessageRow): MessageWire {
   return {
     id: row.id,
@@ -29,7 +36,7 @@ export function buildMessageWire(row: MessageRow): MessageWire {
     client_id: row.client_id,
     direction: row.direction,
     content_type: row.content_type as MessageWire["content_type"],
-    body: row.body,
+    body: row.content_type === "text" ? row.body : null,
     attachment_id: row.attachment_id,
     external_id: row.external_id,
     idempotency_key: row.idempotency_key,
