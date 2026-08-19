@@ -4,7 +4,7 @@ import { insertClient, insertConversation, insertUser } from "@chat-gateway/core
 import { MockAdapter } from "@chat-gateway/adapter-mock";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { ClientSessionDO } from "@chat-gateway/core";
-import type { InboundEventEnvelope } from "@chat-gateway/contracts/wire";
+import type { InboundEventEnvelope, OutboundSendEnvelope } from "@chat-gateway/contracts/wire";
 
 type DebugState = Awaited<ReturnType<ClientSessionDO["getDebugStateForTesting"]>>;
 
@@ -294,6 +294,205 @@ describe("send", () => {
       .bind(clientId, idempotencyKey)
       .first<{ n: number }>();
     expect(row?.n).toBe(1);
+  });
+});
+
+describe("send() — outbound queue fallback (T4.4, design-spec §10)", () => {
+  function capturingQueue() {
+    const sent: string[] = [];
+    return {
+      sent,
+      send: (body: string) => {
+        sent.push(body);
+        return Promise.resolve({ metadata: { metrics: { backlogCount: 0, backlogBytes: 0 } } });
+      },
+    };
+  }
+
+  it("an inline adapter failure falls back to a queued row and a well-formed OutboundSendEnvelope, not platform_rejected", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    const adapter = new MockAdapter();
+    adapter.injectSendFailure(new Error("simulated platform outage"), 1);
+    const queue = capturingQueue();
+
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => {
+      instance.configureAdapterFactory(() => adapter);
+      instance.setOutboundQueueForTesting(queue);
+    });
+    await stub.connectClient({ clientId, reason: "user_request" });
+
+    const idempotencyKey = crypto.randomUUID();
+    const result = await stub.send({
+      clientId,
+      conversationId,
+      content: { type: "text", text: "hello" },
+      idempotencyKey,
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error("unreachable");
+    expect(result.queued).toBe(true);
+    expect(result.deduplicated).toBe(false);
+    expect(result.externalId).toBeUndefined();
+
+    const row = await env.DB.prepare("SELECT status, idempotency_key, body FROM messages WHERE id = ?")
+      .bind(result.messageId)
+      .first<{ status: string; idempotency_key: string; body: string | null }>();
+    expect(row?.status).toBe("queued");
+    expect(row?.idempotency_key).toBe(idempotencyKey);
+    expect(row?.body).toBe("hello");
+
+    expect(queue.sent).toHaveLength(1);
+    const envelope = JSON.parse(queue.sent[0]!) as OutboundSendEnvelope;
+    expect(envelope.kind).toBe("outbound_send");
+    expect(envelope.clientId).toBe(clientId);
+    expect(envelope.conversationId).toBe(conversationId);
+    expect(envelope.idempotencyKey).toBe(idempotencyKey);
+    expect(envelope.messageId).toBe(result.messageId);
+    expect(envelope.content).toEqual({ type: "text", text: "hello" });
+    expect(envelope.requestedBy).toEqual({ actorType: "user", actorId: userId });
+  });
+});
+
+describe("retryOutboundSend / markOutboundSendFailed (T4.4)", () => {
+  /** Drives send() through the exact same inline-failure fallback the
+   * previous describe block proves, to reach a genuinely `queued` row —
+   * the only way one is ever created — without duplicating that shape by
+   * hand. */
+  async function queuedSend(adapter: MockAdapter, stub: ReturnType<typeof stubFor>) {
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => {
+      instance.configureAdapterFactory(() => adapter);
+    });
+    await stub.connectClient({ clientId, reason: "user_request" });
+    const idempotencyKey = crypto.randomUUID();
+    adapter.injectSendFailure(new Error("simulated"), 1);
+    const result = await stub.send({
+      clientId,
+      conversationId,
+      content: { type: "text", text: "hi" },
+      idempotencyKey,
+    });
+    if (!result.ok) throw new Error("unreachable");
+    return { messageId: result.messageId, idempotencyKey };
+  }
+
+  it("a successful redelivery wins the guarded transition and reports delivered:true", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    const adapter = new MockAdapter();
+    const { idempotencyKey } = await queuedSend(adapter, stub);
+
+    const result = await stub.retryOutboundSend({
+      clientId,
+      conversationId,
+      idempotencyKey,
+      content: { type: "text", text: "hi" },
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error("unreachable");
+    expect(result.delivered).toBe(true);
+    expect(typeof result.externalId).toBe("string");
+
+    const row = await env.DB.prepare("SELECT status, external_id FROM messages WHERE client_id = ? AND idempotency_key = ?")
+      .bind(clientId, idempotencyKey)
+      .first<{ status: string; external_id: string | null }>();
+    expect(row?.status).toBe("sent");
+    expect(row?.external_id).toBe(result.externalId);
+  });
+
+  it("a redelivery after the row already left 'queued' reports delivered:false without a second adapter call", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    const adapter = new MockAdapter();
+    const { idempotencyKey } = await queuedSend(adapter, stub);
+
+    let sendMessageCalls = 0;
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => {
+      instance.configureAdapterFactory(() => {
+        const original = adapter.sendMessage.bind(adapter);
+        adapter.sendMessage = (...args: Parameters<typeof original>) => {
+          sendMessageCalls++;
+          return original(...args);
+        };
+        return adapter;
+      });
+    });
+
+    const first = await stub.retryOutboundSend({
+      clientId,
+      conversationId,
+      idempotencyKey,
+      content: { type: "text", text: "hi" },
+    });
+    expect(first.ok && first.delivered).toBe(true);
+
+    const second = await stub.retryOutboundSend({
+      clientId,
+      conversationId,
+      idempotencyKey,
+      content: { type: "text", text: "hi" },
+    });
+    expect(second.ok).toBe(true);
+    if (!second.ok) throw new Error("unreachable");
+    expect(second.delivered).toBe(false);
+    // The second call's pre-check found the row already 'sent' and never
+    // reached the adapter — sendMessageCalls counts only the fresh
+    // configureAdapterFactory installed above, after queuedSend()'s own
+    // (separately injected) failing attempt.
+    expect(sendMessageCalls).toBe(1);
+  });
+
+  it("client_needs_reauth fails fast and leaves the row 'queued' — markOutboundSendFailed is a separate, explicit give-up step (§11)", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    const adapter = new MockAdapter();
+    const { idempotencyKey } = await queuedSend(adapter, stub);
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => instance.setStatusForTesting("needs_reauth"));
+
+    const result = await stub.retryOutboundSend({
+      clientId,
+      conversationId,
+      idempotencyKey,
+      content: { type: "text", text: "hi" },
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("unreachable");
+    expect(result.error.code).toBe("client_needs_reauth");
+    expect(result.error.retryable).toBe(false);
+
+    const row = await env.DB.prepare("SELECT status FROM messages WHERE client_id = ? AND idempotency_key = ?")
+      .bind(clientId, idempotencyKey)
+      .first<{ status: string }>();
+    expect(row?.status).toBe("queued");
+
+    const markResult = await stub.markOutboundSendFailed({ clientId, idempotencyKey });
+    expect(markResult.ok).toBe(true);
+    const afterMark = await env.DB.prepare("SELECT status FROM messages WHERE client_id = ? AND idempotency_key = ?")
+      .bind(clientId, idempotencyKey)
+      .first<{ status: string }>();
+    expect(afterMark?.status).toBe("failed");
+  });
+
+  it("markOutboundSendFailed never overwrites a row that already left 'queued' (guarded, idempotent)", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    const adapter = new MockAdapter();
+    const { idempotencyKey } = await queuedSend(adapter, stub);
+
+    const delivered = await stub.retryOutboundSend({
+      clientId,
+      conversationId,
+      idempotencyKey,
+      content: { type: "text", text: "hi" },
+    });
+    expect(delivered.ok && delivered.delivered).toBe(true);
+
+    await stub.markOutboundSendFailed({ clientId, idempotencyKey });
+    const row = await env.DB.prepare("SELECT status FROM messages WHERE client_id = ? AND idempotency_key = ?")
+      .bind(clientId, idempotencyKey)
+      .first<{ status: string }>();
+    expect(row?.status).toBe("sent");
   });
 });
 

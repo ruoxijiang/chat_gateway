@@ -23,6 +23,7 @@ import type {
   Contact,
   EncryptedBlob,
   InboundMessage,
+  OutboundContent,
   PlatformAdapter,
 } from "@chat-gateway/contracts/adapter";
 import type { PairingEvent } from "@chat-gateway/contracts/pairing-events";
@@ -37,6 +38,11 @@ import type {
   DisconnectOk,
   GetHealthOk,
   InboundEventEnvelope,
+  MarkOutboundSendFailedArgs,
+  MarkOutboundSendFailedOk,
+  OutboundSendEnvelope,
+  RetryOutboundSendArgs,
+  RetryOutboundSendOk,
   RpcResult,
   SendArgs,
   SendOk,
@@ -60,6 +66,8 @@ import {
   getConversation,
   getMessageByIdempotencyKey,
   insertMessage,
+  markOutboundFailedIfQueued,
+  markOutboundSentIfQueued,
   updateClientHealth,
   updateClientStatus,
 } from "../db/repository.js";
@@ -94,6 +102,14 @@ declare global {
        *  object Cloudflare's default JSON content type would hand the
        *  consumer instead. */
       INBOUND_QUEUE: Queue<string>;
+      /** T4.4: the DO producer side of the outbound retry/backoff path
+       *  (§10). `executeSend()`'s fallback when an inline
+       *  `adapter.sendMessage()` attempt fails — the message row is
+       *  inserted `status: 'queued'` and an `OutboundSendEnvelope` is
+       *  pushed here rather than surfacing `platform_rejected` to the
+       *  caller immediately. Same `contentType: "text"` reasoning as
+       *  `INBOUND_QUEUE` above. */
+      OUTBOUND_QUEUE: Queue<string>;
     }
   }
 }
@@ -153,6 +169,26 @@ function detailFromError(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+/** The `content_type`/`body`/`attachment_id`/`caption` mapping shared by
+ * both `insertMessage()` call sites on the outbound path — the immediate-
+ * success insert in `executeSend()` and the `status: 'queued'` fallback
+ * insert in `enqueueOutboundRetry()` (T4.4) — factored out once both
+ * existed, so the two never drift on how an `OutboundContent` maps to
+ * `messages` columns. */
+function outboundContentFields(
+  content: OutboundContent,
+): Pick<Parameters<typeof insertMessage>[1], "content_type" | "body" | "attachment_id" | "caption"> {
+  if (content.type === "text") {
+    return { content_type: "text", body: content.text, attachment_id: null, caption: null };
+  }
+  return {
+    content_type: content.type,
+    body: null,
+    attachment_id: content.attachment.id ?? null,
+    caption: content.caption ?? null,
+  };
+}
+
 export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
   private readonly ready: Promise<void>;
 
@@ -189,6 +225,13 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
    * idempotencyKey alone, not clientId+idempotencyKey, because one DO
    * instance only ever serves one clientId (design-spec §4). */
   private readonly inFlightSends = new Map<string, Promise<RpcResult<SendOk>>>();
+  /** `retryOutboundSend()`'s single-flight guard (T4.4) — same reasoning as
+   * `inFlightSends` above, a separate map because the two RPCs return
+   * different `Ok` shapes and are never in flight for the same
+   * idempotencyKey at the same time in practice (a key reaches
+   * `retryOutboundSend` only after `send()`'s own attempt already
+   * completed and inserted the `queued` row). */
+  private readonly inFlightRetries = new Map<string, Promise<RpcResult<RetryOutboundSendOk>>>();
   private adapterFactory: () => PlatformAdapter = () => {
     throw new Error(
       "ClientSessionDO: no PlatformAdapterFactory registered. A production subclass must call " +
@@ -213,6 +256,11 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
    * `sendBatch`/`metrics`, so a bare `{ send }` object is all
    * `setQueueForTesting()` needs to accept. */
   private queueOverride: Pick<Queue<string>, "send"> | undefined;
+  /** T4.4: same seam, for `env.OUTBOUND_QUEUE` — see `queueOverride`'s
+   * header. Separate field (not a shared map keyed by queue name) because
+   * there are exactly two queues this DO ever produces to and a map would
+   * only add an unchecked string key for no benefit. */
+  private outboundQueueOverride: Pick<Queue<string>, "send"> | undefined;
 
   constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
     super(ctx, env);
@@ -262,6 +310,12 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
    * header. */
   setQueueForTesting(queue: Pick<Queue<string>, "send">): void {
     this.queueOverride = queue;
+  }
+
+  /** T4.4: overrides `env.OUTBOUND_QUEUE` for a test — see
+   * `outboundQueueOverride`'s header. */
+  setOutboundQueueForTesting(queue: Pick<Queue<string>, "send">): void {
+    this.outboundQueueOverride = queue;
   }
 
   /** Forces a status transition without going through connectClient()'s
@@ -684,10 +738,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
         conversation_id: args.conversationId,
         client_id: args.clientId,
         direction: "outbound",
-        content_type: args.content.type,
-        body: args.content.type === "text" ? args.content.text : null,
-        attachment_id: args.content.type === "text" ? null : (args.content.attachment.id ?? null),
-        caption: args.content.type === "text" ? null : (args.content.caption ?? null),
+        ...outboundContentFields(args.content),
         external_id: receipt.externalId ?? null,
         idempotency_key: args.idempotencyKey,
         sent_at: receipt.sentAt,
@@ -703,8 +754,188 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
         queued: false,
       };
     } catch (e) {
+      // T4.4: design-spec §10 decouples "API accepted the send" from
+      // "platform actually delivered it" — an inline adapter failure no
+      // longer surfaces as `platform_rejected` to the caller (SendOk's own
+      // `queued` field anticipated this: "Set when the DO enqueued the send
+      // for the outbound queue rather than completing it inline"). Falls
+      // back to the outbound queue's retry/backoff instead.
+      return this.enqueueOutboundRetry(args, messageId, detailFromError(e));
+    }
+  }
+
+  /** `executeSend()`'s fallback path (T4.4, design-spec §10). Inserts the
+   * `messages` row as `status: 'queued'` — the ONLY insert on the outbound
+   * retry path; `retryOutboundSend()` below only ever transitions this row,
+   * never creates a second one — and pushes an `OutboundSendEnvelope` onto
+   * `env.OUTBOUND_QUEUE` for the API Worker's outbound-queue consumer to
+   * redeliver through this same DO. Never throws: a queue outage here
+   * leaves the row `'queued'` forever with no envelope to redeliver it,
+   * which is a real, accepted gap for phase 1 (same class of gap
+   * `enqueueInboundEvent`'s own header accepts for a dropped inbound
+   * message) rather than one this task closes — an operator can find such
+   * rows by `status = 'queued'` with no matching queue traffic and replay
+   * manually; automatic reconciliation is not in this task's scope. */
+  private async enqueueOutboundRetry(
+    args: SendArgs,
+    messageId: string,
+    detail: string,
+  ): Promise<RpcResult<SendOk>> {
+    const now = Date.now();
+    await insertMessage(this.env.DB, {
+      id: messageId,
+      conversation_id: args.conversationId,
+      client_id: args.clientId,
+      direction: "outbound",
+      ...outboundContentFields(args.content),
+      external_id: null,
+      idempotency_key: args.idempotencyKey,
+      sent_at: now,
+      status: "queued",
+      created_at: now,
+    });
+
+    // The DO's own resolved user_id (same field `enqueueInboundEvent` uses
+    // for InboundEventEnvelope.userId) stands in for `requestedBy` until
+    // T7.4/T7.6 give this path real OAuth-actor/grant identity to record —
+    // phase 4's dev-auth shim models only `userId` + which clients a grant
+    // enumerates (CLAUDE.md, dev-auth.ts's own header), nothing finer. A
+    // missing resolvable user_id at this point is an invariant violation
+    // (this.clientId is already established, and a client without a D1 row
+    // could not have reached this far) — thrown, not swallowed, matching
+    // RpcResult's own documented "thrown exceptions mean bug or
+    // infrastructure failure" contract.
+    const userId = await this.resolveUserId();
+    if (!userId) {
+      throw new Error("ClientSessionDO: enqueueOutboundRetry could not resolve user_id for an established clientId");
+    }
+
+    const envelope: OutboundSendEnvelope = {
+      v: WIRE_VERSION,
+      kind: "outbound_send",
+      envelopeId: crypto.randomUUID(),
+      clientId: args.clientId,
+      userId,
+      messageId,
+      conversationId: args.conversationId,
+      idempotencyKey: args.idempotencyKey,
+      content: args.content,
+      enqueuedAt: now,
+      requestedBy: { actorType: "user", actorId: userId },
+    };
+
+    try {
+      const queue = this.outboundQueueOverride ?? this.env.OUTBOUND_QUEUE;
+      await queue.send(JSON.stringify(envelope), { contentType: "text" });
+    } catch (e) {
+      SafeLogger.error("ClientSessionDO: failed to enqueue outbound retry", {
+        detail: detailFromError(e),
+      });
+    }
+
+    SafeLogger.warn("ClientSessionDO: inline send failed, falling back to outbound queue retry", { detail });
+
+    return {
+      ok: true,
+      messageId,
+      sentAt: now,
+      deduplicated: false,
+      queued: true,
+    };
+  }
+
+  /** Attempts one delivery of an already-`queued` outbound send —
+   * `retryOutboundSend`, C1.5 — see its own doc comment (wire.ts) for the
+   * full split between this method's job ("attempt once, report the
+   * outcome") and the consumer's ("count attempts, decide when to give
+   * up"). Never inserts; only a guarded `queued -> sent` transition on
+   * success.
+   *
+   * Single-flight-guarded on `idempotencyKey`, same reasoning and same
+   * shape as `send()`'s `inFlightSends` (review round 1, T3.2): two
+   * genuinely concurrent deliveries of the same envelope reaching this same
+   * DO instance — a real possibility, since a queue message can be
+   * redelivered before this method's own `await`s resolve — would otherwise
+   * both pass the "still queued" pre-check below and both reach the real
+   * platform before either guarded `UPDATE` lands, duplicating the send on
+   * the platform itself (the guarded `UPDATE` alone only prevents a
+   * duplicate *D1 status flip*, not a duplicate *adapter call* — those are
+   * different things, and `wire.queue-sufficiency.test.ts`'s single-step
+   * "send-and-mark" reference SQL is a simulation shortcut that elides this
+   * distinction because it has no real adapter that can be called twice). */
+  async retryOutboundSend(args: RetryOutboundSendArgs): Promise<RpcResult<RetryOutboundSendOk>> {
+    await this.ready;
+    const mismatch = this.clientIdMismatch<RetryOutboundSendOk>(args.clientId);
+    if (mismatch) return mismatch;
+
+    const inFlight = this.inFlightRetries.get(args.idempotencyKey);
+    if (inFlight) return inFlight;
+
+    const attempt = this.attemptRetryOutboundSend(args);
+    this.inFlightRetries.set(args.idempotencyKey, attempt);
+    try {
+      return await attempt;
+    } finally {
+      this.inFlightRetries.delete(args.idempotencyKey);
+    }
+  }
+
+  private async attemptRetryOutboundSend(args: RetryOutboundSendArgs): Promise<RpcResult<RetryOutboundSendOk>> {
+    // Sequential-redelivery guard: a delivery that already resolved the row
+    // (an earlier call's guarded UPDATE won, or `markOutboundSendFailed`
+    // already gave up on it) must never re-call the adapter — dedup, not a
+    // failure. This is a plain pre-check (not the guarded UPDATE itself),
+    // which is safe here specifically because `inFlightRetries` above
+    // already closes the concurrent-call race this same shape would be
+    // wrong for on `send()`'s brand-new-row path (see that method's own
+    // comment on why a pre-check is wrong there).
+    const existing = await getMessageByIdempotencyKey(this.env.DB, args.clientId, args.idempotencyKey);
+    if (existing && existing.status !== "queued") {
+      return { ok: true, delivered: false, externalId: existing.external_id ?? undefined };
+    }
+
+    if (this.status === "needs_reauth") {
+      return errResult("client_needs_reauth", false, "queued send fails fast during the reauth cooldown (§11)");
+    }
+    if (this.status !== "connected") {
+      // Retryable, unlike needs_reauth's fixed cooldown: the client could
+      // reconnect (finish pairing, recover from a transient disconnect)
+      // before the consumer's next delivery.
+      return errResult(
+        "client_wrong_state",
+        true,
+        `cannot deliver a queued send while client status is "${this.status}"`,
+      );
+    }
+
+    const conversation = await getConversation(this.env.DB, args.conversationId);
+    if (!conversation) return errResult("malformed", false, "unknown conversationId");
+
+    const adapter = this.getOrCreateAdapter();
+    try {
+      const receipt = await adapter.sendMessage(conversation.external_id, args.content, args.idempotencyKey);
+      const delivered = await markOutboundSentIfQueued(
+        this.env.DB,
+        args.clientId,
+        args.idempotencyKey,
+        receipt.externalId ?? null,
+      );
+      return { ok: true, delivered, externalId: receipt.externalId };
+    } catch (e) {
       return errResult("platform_rejected", true, detailFromError(e));
     }
+  }
+
+  /** The consumer's "give up" action — `markOutboundSendFailed`, C1.5. See
+   * its own doc comment (wire.ts) for why the failure reason itself is not
+   * persisted here. */
+  async markOutboundSendFailed(args: MarkOutboundSendFailedArgs): Promise<RpcResult<MarkOutboundSendFailedOk>> {
+    await this.ready;
+    const mismatch = this.clientIdMismatch<MarkOutboundSendFailedOk>(args.clientId);
+    if (mismatch) return mismatch;
+
+    await markOutboundFailedIfQueued(this.env.DB, args.clientId, args.idempotencyKey);
+    return { ok: true };
   }
 
   async setTyping(args: SetTypingArgs): Promise<RpcResult<SetTypingOk>> {

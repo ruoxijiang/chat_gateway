@@ -503,6 +503,52 @@ export async function getMessageByIdempotencyKey(
     .first<MessageRow>();
 }
 
+/** T4.4's outbound queue consumer (design-spec §10), backing
+ * `RetryOutboundSendArgs`/`RetryOutboundSendOk` (wire.ts). Guarded exactly
+ * like `contracts/wire.queue-sufficiency.test.ts`'s "outbound envelope"
+ * reference SQL — `WHERE status = 'queued'` is the gate that makes "only
+ * the delivery that actually wins this transition performs a platform
+ * send" true: the caller must call `PlatformAdapter.sendMessage()` BEFORE
+ * this UPDATE, and only treat the send as newly-delivered when it returns
+ * `true`. A `false` return is dedup (a concurrent or earlier delivery
+ * already won), never an error. Does not touch `sent_at` — same as the
+ * sufficiency test's own reference SQL, which never updates it either;
+ * `sent_at` keeps the provisional enqueue-time value the row was inserted
+ * with. */
+export async function markOutboundSentIfQueued(
+  db: D1Database,
+  clientId: string,
+  idempotencyKey: string,
+  externalId: string | null,
+): Promise<boolean> {
+  const result = await db
+    .prepare(
+      "UPDATE messages SET status = 'sent', external_id = ? WHERE client_id = ? AND idempotency_key = ? AND status = 'queued'",
+    )
+    .bind(externalId, clientId, idempotencyKey)
+    .run();
+  return (result.meta?.changes ?? 0) > 0;
+}
+
+/** The consumer's "give up" transition — see `MarkOutboundSendFailedArgs`'s
+ * doc comment (wire.ts) for why the failure reason itself lives in the
+ * `DeadLetterEnvelope` the caller writes alongside this call, not a new
+ * column here. Same guard shape as `markOutboundSentIfQueued`, so a
+ * redelivered give-up (e.g. the consumer's own DLQ write failing after this
+ * already succeeded once) is harmless — the second call simply finds no
+ * `'queued'` row left to transition. */
+export async function markOutboundFailedIfQueued(
+  db: D1Database,
+  clientId: string,
+  idempotencyKey: string,
+): Promise<boolean> {
+  const result = await db
+    .prepare("UPDATE messages SET status = 'failed' WHERE client_id = ? AND idempotency_key = ? AND status = 'queued'")
+    .bind(clientId, idempotencyKey)
+    .run();
+  return (result.meta?.changes ?? 0) > 0;
+}
+
 export async function insertOAuthClient(db: D1Database, row: OAuthClientRow): Promise<void> {
   await db
     .prepare("INSERT INTO oauth_clients (id, name, redirect_uris, created_at) VALUES (?, ?, ?, ?)")

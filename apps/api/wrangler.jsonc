@@ -47,7 +47,8 @@
         "producers": [
           { "binding": "INBOUND_QUEUE", "queue": "chat-gateway-inbound-dev" },
           { "binding": "INBOUND_DLQ", "queue": "chat-gateway-inbound-dlq-dev" },
-          { "binding": "OUTBOUND_QUEUE", "queue": "chat-gateway-outbound-dev" }
+          { "binding": "OUTBOUND_QUEUE", "queue": "chat-gateway-outbound-dev" },
+          { "binding": "OUTBOUND_DLQ", "queue": "chat-gateway-outbound-dlq-dev" }
         ],
         // T3.4: our own consumer builds a rich DeadLetterEnvelope (wire.ts)
         // and routes it to INBOUND_DLQ explicitly for every failure mode it
@@ -59,12 +60,25 @@
         // primary mechanism — Cloudflare's own automatic DLQ forwarding
         // carries none of DeadLetterEnvelope's structure (attempts,
         // stage, decoded payload), so relying on it alone would lose that.
+        //
+        // T4.4: chat-gateway-outbound-dev's consumer entry below is the
+        // identical pattern for outbound-queue-consumer.ts. `max_retries`
+        // here must stay >= that file's own MAX_ATTEMPTS (3, same value,
+        // same manually-kept-in-sync reasoning inbound-queue-consumer.ts's
+        // header already documents — no shared constant crosses the
+        // TS/JSONC boundary).
         "consumers": [
           {
             "queue": "chat-gateway-inbound-dev",
             "max_batch_size": 10,
             "max_retries": 3,
             "dead_letter_queue": "chat-gateway-inbound-dlq-dev"
+          },
+          {
+            "queue": "chat-gateway-outbound-dev",
+            "max_batch_size": 10,
+            "max_retries": 3,
+            "dead_letter_queue": "chat-gateway-outbound-dlq-dev"
           }
         ]
       }
@@ -93,7 +107,8 @@
         "producers": [
           { "binding": "INBOUND_QUEUE", "queue": "chat-gateway-inbound-staging" },
           { "binding": "INBOUND_DLQ", "queue": "chat-gateway-inbound-dlq-staging" },
-          { "binding": "OUTBOUND_QUEUE", "queue": "chat-gateway-outbound-staging" }
+          { "binding": "OUTBOUND_QUEUE", "queue": "chat-gateway-outbound-staging" },
+          { "binding": "OUTBOUND_DLQ", "queue": "chat-gateway-outbound-dlq-staging" }
         ],
         "consumers": [
           {
@@ -101,6 +116,12 @@
             "max_batch_size": 10,
             "max_retries": 3,
             "dead_letter_queue": "chat-gateway-inbound-dlq-staging"
+          },
+          {
+            "queue": "chat-gateway-outbound-staging",
+            "max_batch_size": 10,
+            "max_retries": 3,
+            "dead_letter_queue": "chat-gateway-outbound-dlq-staging"
           }
         ]
       }
@@ -129,7 +150,8 @@
         "producers": [
           { "binding": "INBOUND_QUEUE", "queue": "chat-gateway-inbound-prod" },
           { "binding": "INBOUND_DLQ", "queue": "chat-gateway-inbound-dlq-prod" },
-          { "binding": "OUTBOUND_QUEUE", "queue": "chat-gateway-outbound-prod" }
+          { "binding": "OUTBOUND_QUEUE", "queue": "chat-gateway-outbound-prod" },
+          { "binding": "OUTBOUND_DLQ", "queue": "chat-gateway-outbound-dlq-prod" }
         ],
         "consumers": [
           {
@@ -137,6 +159,12 @@
             "max_batch_size": 10,
             "max_retries": 3,
             "dead_letter_queue": "chat-gateway-inbound-dlq-prod"
+          },
+          {
+            "queue": "chat-gateway-outbound-prod",
+            "max_batch_size": 10,
+            "max_retries": 3,
+            "dead_letter_queue": "chat-gateway-outbound-dlq-prod"
           }
         ]
       }

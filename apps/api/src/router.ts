@@ -162,10 +162,15 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
  * all key off it), so re-addressing the same client always resolves to the
  * same object regardless of which route or Worker instance is handling the
  * request. */
-export function clientSessionId(env: Env, clientId: string): DurableObjectId {
+// `Pick<Env, "CLIENT_SESSION">`, not the full `Env`: T4.4's outbound-queue-
+// consumer.ts calls this too, from a narrower duck-typed env (mirroring
+// inbound-queue-consumer.ts's own `InboundQueueConsumerEnv` — a test can
+// hand it a fake without needing every other real binding). Any real `Env`
+// still satisfies this trivially, so every existing call site is unaffected.
+export function clientSessionId(env: Pick<Env, "CLIENT_SESSION">, clientId: string): DurableObjectId {
   return env.CLIENT_SESSION.idFromName(clientId);
 }
 
-export function clientSessionStub(env: Env, clientId: string) {
+export function clientSessionStub(env: Pick<Env, "CLIENT_SESSION">, clientId: string) {
   return env.CLIENT_SESSION.get(clientSessionId(env, clientId));
 }

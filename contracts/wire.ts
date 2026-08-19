@@ -372,6 +372,75 @@ export interface UploadMediaOk {
 }
 
 /**
+ * **Added (T4.4).** Redelivers one already-`queued` outbound send —
+ * `OutboundSendEnvelope`'s payload, unpacked. Distinct from `send()`
+ * (`SendArgs`): that RPC's job is "accept a new send", including the INSERT
+ * that creates the `messages` row; this RPC's job is "attempt an existing
+ * queued row again", and must never INSERT — only a guarded
+ * `UPDATE ... WHERE status = 'queued'` transition on success, mirroring
+ * `DEDUP_CONSTRAINTS.outbound` the same way the inbound consumer's dedup
+ * mirrors `DEDUP_CONSTRAINTS.inbound`. See
+ * `contracts/wire.queue-sufficiency.test.ts`'s "outbound envelope" describe
+ * block — the proof this shape is sufficient, written (T3.2-era) before
+ * either side of T4.4 existed.
+ *
+ * No `messageId` field: the guarded transition keys on
+ * `(clientId, idempotencyKey)` — `UNIQUE(client_id, idempotency_key)`,
+ * C1.1 — exactly like the RPC that created the row, so this RPC does not
+ * need the row's own id to find it.
+ *
+ * The API Worker's outbound-queue consumer
+ * (`apps/api/src/outbound-queue-consumer.ts`) is the only caller — never
+ * the REST layer directly — because reaching the adapter at all requires
+ * the owning client's DO (design-spec §4, the same invariant `uploadMedia`
+ * above cites). This RPC attempts exactly once and reports the outcome; it
+ * does not itself decide "give up" — the consumer owns the attempt-count
+ * policy (`MAX_ATTEMPTS`), mirroring `inbound-queue-consumer.ts`'s
+ * identical split of "the DO does D1/platform work, the consumer counts
+ * attempts and drives the DLQ."
+ */
+export interface RetryOutboundSendArgs {
+  clientId: string;
+  conversationId: string;
+  idempotencyKey: string;
+  content: OutboundContent;
+}
+
+export interface RetryOutboundSendOk {
+  /** False when a concurrent or earlier delivery already won the guarded
+   *  `queued -> sent` transition before this call's own `UPDATE` ran —
+   *  dedup, not a failure (the outbound-side counterpart of
+   *  `DEDUP_IS_NOT_A_FAILURE`). The consumer acks either way. */
+  delivered: boolean;
+  externalId?: string;
+}
+
+/**
+ * **Added (T4.4).** The consumer's "give up" action once `MAX_ATTEMPTS` is
+ * exhausted or `retryOutboundSend` reported a non-retryable `WireError`
+ * (`client_needs_reauth`, per §11's fail-fast rule; `malformed`, an unknown
+ * `conversationId`). A guarded `UPDATE ... WHERE status = 'queued'`
+ * transition to `'failed'`, same shape and same reason as
+ * `RetryOutboundSendOk`'s own guard — idempotent, so a redelivered give-up
+ * (the consumer's own DLQ write failing after this RPC already succeeded,
+ * for instance) is harmless. The failure reason itself is "surfaced" via
+ * the `DeadLetterEnvelope` this RPC's caller writes to
+ * `chat-gateway-outbound-sends-dlq` immediately afterward, not via a new
+ * `messages` column — no FINAL contract (C1.1, C1.2) currently has a slot
+ * for one, and the DLQ is this system's established "read by a human to
+ * decide replay/discard/fix" mechanism (`DeadLetterEnvelope`'s own doc
+ * comment) for exactly this kind of detail; inbound's own persistence
+ * failures are surfaced the identical way, not via a `messages` column
+ * either.
+ */
+export interface MarkOutboundSendFailedArgs {
+  clientId: string;
+  idempotencyKey: string;
+}
+
+export type MarkOutboundSendFailedOk = Record<never, never>;
+
+/**
  * §13's per-client health, as one RPC. Field-for-field the `clients` health
  * columns from C1.1 (`last_successful_poll_at`, `consecutive_failures`,
  * `last_error_code`, `health_updated_at`) plus the `status` that §13's
@@ -574,6 +643,15 @@ export interface ClientSessionRpc {
   /** Added T4.3 — see `UploadMediaArgs`'s doc comment for why this method
    *  exists at all (a real gap, not drift). */
   uploadMedia(args: UploadMediaArgs): Promise<RpcResult<UploadMediaOk>>;
+
+  /** Added T4.4 — design-spec §10's outbound retry/backoff. See
+   *  `RetryOutboundSendArgs`/`MarkOutboundSendFailedArgs`'s doc comments. */
+  retryOutboundSend(
+    args: RetryOutboundSendArgs,
+  ): Promise<RpcResult<RetryOutboundSendOk>>;
+  markOutboundSendFailed(
+    args: MarkOutboundSendFailedArgs,
+  ): Promise<RpcResult<MarkOutboundSendFailedOk>>;
 }
 
 // ----------------------------------------------------------------------------

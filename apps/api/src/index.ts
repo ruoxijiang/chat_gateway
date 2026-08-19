@@ -1,4 +1,5 @@
 import { handleInboundQueueBatch } from "./inbound-queue-consumer.js";
+import { handleOutboundQueueBatch, isOutboundQueueBatch } from "./outbound-queue-consumer.js";
 import { handleRequest } from "./router.js";
 // T4.2: side-effect import — this is what actually calls registerHandler()
 // for listClients/createClient/getClient/deleteClient/submitVerifyCode.
@@ -29,16 +30,24 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     return handleRequest(request, env);
   },
-  // T3.4: the inbound queue consumer (design-spec §10). `batch`'s real
-  // runtime Body is always a string here — this Worker's own producer
-  // (client-session-do.ts's enqueueInboundEvent) is the only thing that
-  // ever writes to chat-gateway-inbound-{env} (wrangler.jsonc), always with
-  // contentType: "text" — but ExportedHandler's ambient `queue()` signature
-  // types `batch` as MessageBatch<unknown>, which Message<unknown>.body's
-  // `unknown` (not assignable to `string`) makes impossible to pass to
-  // handleInboundQueueBatch without a cast. One explicit cast at this exact
-  // trust boundary, not a broader `any`.
+  // T3.4/T4.4: one `queue()` handler serves both chat-gateway-inbound-{env}
+  // and chat-gateway-outbound-{env} (wrangler.jsonc's `queues.consumers`
+  // array) — Cloudflare does not route to a different exported function per
+  // queue, so `isOutboundQueueBatch()` (outbound-queue-consumer.ts) is what
+  // tells them apart, by `batch.queue`'s resource name. `batch`'s real
+  // runtime Body is always a string on both queues — this Worker's own
+  // producers (client-session-do.ts's enqueueInboundEvent/
+  // enqueueOutboundRetry) are the only things that ever write to either
+  // queue, always with contentType: "text" — but ExportedHandler's ambient
+  // `queue()` signature types `batch` as MessageBatch<unknown>, which
+  // Message<unknown>.body's `unknown` (not assignable to `string`) makes
+  // impossible to pass to either handler without a cast. One explicit cast
+  // at this exact trust boundary, not a broader `any`.
   async queue(batch: MessageBatch<unknown>, env: Env): Promise<void> {
+    if (isOutboundQueueBatch(batch)) {
+      await handleOutboundQueueBatch(batch as MessageBatch<string>, env);
+      return;
+    }
     await handleInboundQueueBatch(batch as MessageBatch<string>, env);
   },
 } satisfies ExportedHandler<Env>;
