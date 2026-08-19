@@ -17,70 +17,22 @@
 import {
   buildApiError,
   clearClientCredentials,
-  getClient as getClientRow,
   insertClient,
   listClientsForUser,
   type ClientRow,
 } from "@chat-gateway/core";
-import { WIRE_TO_API_ERROR_CODE, type WireError } from "@chat-gateway/contracts/wire";
 import type { components } from "@chat-gateway/contracts/openapi-types";
 import { buildClientWire, type ClientWire } from "../client-view.js";
-import { resolveDevAuth, type DevAuthGrant } from "../dev-auth.js";
+import { resolveDevAuth } from "../dev-auth.js";
+import {
+  badRequest,
+  jsonOk,
+  lookupAuthorizedClient,
+  unauthenticated,
+  wireErrorResponse,
+} from "../handler-helpers.js";
 import { decodeCursor, encodeCursor } from "../pagination.js";
 import { clientSessionStub, jsonError, registerHandler } from "../router.js";
-
-function unauthenticated(): Response {
-  const err = buildApiError("unauthenticated", {});
-  return jsonError(err.status, err.body);
-}
-
-function notFound(): Response {
-  const err = buildApiError("not_found", {});
-  return jsonError(err.status, err.body);
-}
-
-function clientNotInGrant(): Response {
-  const err = buildApiError("client_not_in_grant", {});
-  return jsonError(err.status, err.body);
-}
-
-function badRequest(message: string): Response {
-  const err = buildApiError("invalid_request", { message });
-  return jsonError(err.status, err.body);
-}
-
-/** The DO/adapter half of the error taxonomy (`ERROR_CODE_OWNERSHIP`'s
- * `"wire"` layer) — every RPC's `ok: false` branch renders through this,
- * never a bespoke per-handler mapping. */
-function wireErrorResponse(error: WireError): Response {
-  const code = WIRE_TO_API_ERROR_CODE[error.code];
-  const err = buildApiError(code, error.detail !== undefined ? { message: error.detail } : {});
-  return jsonError(err.status, err.body);
-}
-
-function jsonOk(status: number, body: unknown, headers?: Record<string, string>): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "content-type": "application/json", ...headers },
-  });
-}
-
-/** Ownership (`row.user_id === grant.userId`) and grant-enumeration
- * (`clientId ∈ grant.clientIds`) are independent checks — see the file
- * header for why both apply and in which order. Returns the row on success,
- * or the `Response` to return immediately otherwise (TS gives no cleaner
- * "either" shape for a two-branch early-return without a discriminated
- * wrapper the caller would have to unwrap anyway). */
-async function lookupAuthorizedClient(
-  env: Env,
-  auth: DevAuthGrant,
-  clientId: string,
-): Promise<ClientRow | Response> {
-  const row = await getClientRow(env.DB, clientId);
-  if (!row || row.user_id !== auth.userId) return notFound();
-  if (!auth.clientIds.includes(clientId)) return clientNotInGrant();
-  return row;
-}
 
 registerHandler("listClients", async (request, env) => {
   const auth = resolveDevAuth(request);

@@ -11,10 +11,10 @@ describe("chat-gateway-api skeleton", () => {
     expect(response.status).toBe(404);
   });
 
-  it("a real C1.2 route reaches the router and 501s (no handler registered anywhere yet — T4.3's job)", async () => {
-    // T4.2 registered listClients (GET /v1/clients) for real, so this now
-    // has to use a route T4.3 hasn't built yet instead.
-    const response = await SELF.fetch("https://example.com/v1/clients/does-not-matter/conversations");
+  it("a real C1.2 route reaches the router and 501s (no handler registered anywhere yet — T8.2's job)", async () => {
+    // T4.2/T4.3 registered every public non-admin route for real, so this
+    // now has to use a Phase 8 admin route neither has built yet instead.
+    const response = await SELF.fetch("https://example.com/v1/admin/users");
     expect(response.status).toBe(501);
   });
 });

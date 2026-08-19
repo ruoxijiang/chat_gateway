@@ -192,6 +192,36 @@ export async function getConversation(db: D1Database, id: string): Promise<Conve
   return db.prepare("SELECT * FROM conversations WHERE id = ?").bind(id).first<ConversationRow>();
 }
 
+/** T4.3's `GET /v1/clients/{id}/conversations` — same cursor shape and
+ * `(created_at, id)` ordering as `listClientsForUser` (pagination.ts's
+ * `Cursor` is shared across both). No `refresh`/live-roster concept here:
+ * that is served (or 501'd) entirely off `ClientHealth.capabilities.roster`
+ * at the route-handler layer — this function only ever reads the gateway's
+ * own upsert-on-observation cache (§6). */
+export async function listConversationsForClient(
+  db: D1Database,
+  clientId: string,
+  options: { afterCreatedAt?: number; afterId?: string; limit: number },
+): Promise<ConversationRow[]> {
+  if (options.afterCreatedAt !== undefined && options.afterId !== undefined) {
+    const result = await db
+      .prepare(
+        `SELECT * FROM conversations
+         WHERE client_id = ? AND (created_at, id) > (?, ?)
+         ORDER BY created_at ASC, id ASC
+         LIMIT ?`,
+      )
+      .bind(clientId, options.afterCreatedAt, options.afterId, options.limit)
+      .all<ConversationRow>();
+    return result.results;
+  }
+  const result = await db
+    .prepare(`SELECT * FROM conversations WHERE client_id = ? ORDER BY created_at ASC, id ASC LIMIT ?`)
+    .bind(clientId, options.limit)
+    .all<ConversationRow>();
+  return result.results;
+}
+
 /** T3.4's inbound consumer: a conversation is first observed via an inbound
  * message, never created by the gateway (design-spec §5) — this is
  * discovery-by-upsert, not the "creating chats" non-goal (§2), which is
@@ -312,6 +342,45 @@ export async function updateContextTokenIfNewest(
   return (result.meta?.changes ?? 0) > 0;
 }
 
+/** T4.3's `GET /v1/conversations/{id}/contacts`. `contacts_cache` has no
+ * `conversation_id` column (§5 — it is scoped to `client_id` only); the link
+ * is `conversations.participants`, a JSON array of `contacts_cache.
+ * external_id` values. Callers pass that array already parsed. An empty
+ * array short-circuits to an empty page — an `IN ()` clause is invalid SQL,
+ * and a participant-less conversation legitimately has none to page
+ * through. */
+export async function listContactsByExternalIds(
+  db: D1Database,
+  clientId: string,
+  externalIds: readonly string[],
+  options: { afterCreatedAt?: number; afterId?: string; limit: number },
+): Promise<ContactRow[]> {
+  if (externalIds.length === 0) return [];
+  const placeholders = externalIds.map(() => "?").join(", ");
+  if (options.afterCreatedAt !== undefined && options.afterId !== undefined) {
+    const result = await db
+      .prepare(
+        `SELECT * FROM contacts_cache
+         WHERE client_id = ? AND external_id IN (${placeholders}) AND (created_at, id) > (?, ?)
+         ORDER BY created_at ASC, id ASC
+         LIMIT ?`,
+      )
+      .bind(clientId, ...externalIds, options.afterCreatedAt, options.afterId, options.limit)
+      .all<ContactRow>();
+    return result.results;
+  }
+  const result = await db
+    .prepare(
+      `SELECT * FROM contacts_cache
+       WHERE client_id = ? AND external_id IN (${placeholders})
+       ORDER BY created_at ASC, id ASC
+       LIMIT ?`,
+    )
+    .bind(clientId, ...externalIds, options.limit)
+    .all<ContactRow>();
+  return result.results;
+}
+
 export async function insertContact(db: D1Database, row: ContactRow): Promise<void> {
   await db
     .prepare(
@@ -339,6 +408,10 @@ export async function insertAttachment(db: D1Database, row: AttachmentRow): Prom
       row.created_at,
     )
     .run();
+}
+
+export async function getAttachment(db: D1Database, id: string): Promise<AttachmentRow | null> {
+  return db.prepare("SELECT * FROM attachments WHERE id = ?").bind(id).first<AttachmentRow>();
 }
 
 export async function insertMessage(db: D1Database, row: MessageRow): Promise<void> {
@@ -370,6 +443,37 @@ export async function getMessage(db: D1Database, id: string): Promise<MessageRow
   return db.prepare("SELECT * FROM messages WHERE id = ?").bind(id).first<MessageRow>();
 }
 // No deleteMessage here (design-spec §2 non-goal, schema.sql's own header).
+
+/** T4.3's `GET /v1/conversations/{id}/messages`. "Ordered newest-first by
+ * `sent_at`" (openapi.yaml) — the inverse direction from every other list
+ * function in this file, so cursoring walks strictly *older*:
+ * `(sent_at, id) < (afterSentAt, afterId)`. `pagination.ts`'s shared
+ * `Cursor{createdAt, id}` shape is reused at the handler layer for this too
+ * (opaque either way to a caller), just populated with `sent_at`'s value
+ * under that field name — not a schema mismatch, just a shared envelope. */
+export async function listMessagesForConversation(
+  db: D1Database,
+  conversationId: string,
+  options: { beforeSentAt?: number; beforeId?: string; limit: number },
+): Promise<MessageRow[]> {
+  if (options.beforeSentAt !== undefined && options.beforeId !== undefined) {
+    const result = await db
+      .prepare(
+        `SELECT * FROM messages
+         WHERE conversation_id = ? AND (sent_at, id) < (?, ?)
+         ORDER BY sent_at DESC, id DESC
+         LIMIT ?`,
+      )
+      .bind(conversationId, options.beforeSentAt, options.beforeId, options.limit)
+      .all<MessageRow>();
+    return result.results;
+  }
+  const result = await db
+    .prepare(`SELECT * FROM messages WHERE conversation_id = ? ORDER BY sent_at DESC, id DESC LIMIT ?`)
+    .bind(conversationId, options.limit)
+    .all<MessageRow>();
+  return result.results;
+}
 
 /** Backs SendOk.deduplicated (C1.5): a repeated `idempotencyKey` for the
  * same client must return the original row instead of calling

@@ -263,7 +263,9 @@ export type DisconnectOk = { status: ClientStatus };
  *
  * `idempotencyKey` is REQUIRED here, not optional, and is the same value
  * that (a) the API caller supplied as `Idempotency-Key` (T4.3 makes a
- * missing one a 400, not a silent accept), (b) lands in
+ * missing one a 428 — openapi.yaml's `IdempotencyKey` param: "Absent ⇒ 428,
+ * not a server-generated substitute"; corrected 2026-08-19 from an earlier
+ * "400" here, which never matched the contract), (b) lands in
  * `messages.idempotency_key` (C1.1), (c) rides the outbound queue envelope
  * through every retry (`OutboundSendEnvelope`), and (d) becomes WeChat's
  * wire-level `WeixinMessageEnvelope.client_id`
@@ -325,6 +327,49 @@ export interface SetTypingArgs {
  * conflict with `ok`.
  */
 export type SetTypingOk = Record<never, never>;
+
+/**
+ * **Added (T4.3, 2026-08-19) — a real C1.5 gap found implementing
+ * `POST /v1/media`, not a drift.** `openapi.yaml`'s `uploadMedia` route
+ * commits to a specific implementation, verbatim in its `MediaUploadRequest.
+ * client_id` field description: "the upload is performed by that client's
+ * **adapter**." Reaching an adapter at all — even `MockAdapter`'s, which
+ * needs no credential — requires the owning client's DO (design-spec §4:
+ * "the API Worker never talks to a platform directly; it always routes
+ * through the owning client's DO by ID"; `CLAUDE.md` §6: "credential decrypt
+ * capability stays in the DO package, never the API Worker"). There was no
+ * RPC that could carry a multipart upload's bytes there. `bytes` is an
+ * `ArrayBuffer`, not a `ReadableStream` like `SubscribePairingOk.events` —
+ * the API Worker handler already has to fully buffer the upload in memory to
+ * enforce the 10 MiB cap (§10/§14) before it can even know whether to accept
+ * the request, so there is no streaming benefit left to preserve by the time
+ * this RPC is called, and a plain `ArrayBuffer` argument is the simpler,
+ * better-supported shape across the RPC boundary. The DO wraps it back into
+ * a `ReadableStream` (`new Response(bytes).body`) immediately before calling
+ * `PlatformAdapter.uploadMedia(bytes, mime)` (C1.3) — this RPC is a thin
+ * relay to that method, nothing more. R2 persistence (`{client_id}/{id}`,
+ * §10) and the `attachments` row happen in the API Worker handler, same as
+ * every other D1 write on this path — `env.MEDIA` is bound at the Worker
+ * level (apps/api/wrangler.jsonc), not something this RPC needs to touch.
+ */
+export interface UploadMediaArgs {
+  clientId: string;
+  bytes: ArrayBuffer;
+  /** Becomes the adapter's `mime` argument verbatim — the multipart part's
+   *  own `Content-Type`, defaulting to `application/octet-stream`
+   *  (openapi.yaml's `uploadMedia` description). */
+  mime: string;
+}
+
+export interface UploadMediaOk {
+  /** Adapter-reported, not client-supplied — `MockAdapter.uploadMedia`'s own
+   *  behavior (and C1.3's `AttachmentRef` doc comment) is to report the real
+   *  byte length it actually consumed from the stream, which is what the
+   *  handler persists to `attachments.size_bytes`, not a client-asserted
+   *  `Content-Length`. */
+  contentType: string;
+  sizeBytes: number;
+}
 
 /**
  * §13's per-client health, as one RPC. Field-for-field the `clients` health
@@ -525,6 +570,10 @@ export interface ClientSessionRpc {
     clientId: string;
     conversationId: string;
   }): Promise<RpcResult<{ contacts: Contact[] }>>;
+
+  /** Added T4.3 — see `UploadMediaArgs`'s doc comment for why this method
+   *  exists at all (a real gap, not drift). */
+  uploadMedia(args: UploadMediaArgs): Promise<RpcResult<UploadMediaOk>>;
 }
 
 // ----------------------------------------------------------------------------

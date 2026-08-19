@@ -340,6 +340,47 @@ describe("setTyping", () => {
     const result = await stub.setTyping({ clientId, conversationId, on: true });
     expect(result.ok).toBe(true);
   });
+
+  it("client_needs_reauth fails fast rather than holding for the cooldown (§11, T4.3 fix)", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    await injectMockAdapter(stub, { capabilities: { typing: true } });
+    await stub.connectClient({ clientId, reason: "user_request" });
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => instance.setStatusForTesting("needs_reauth"));
+
+    const result = await stub.setTyping({ clientId, conversationId, on: true });
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("unreachable");
+    expect(result.error.code).toBe("client_needs_reauth");
+  });
+});
+
+describe("uploadMedia (T4.3 — see wire.ts's UploadMediaArgs doc comment)", () => {
+  it("relays to the adapter and reports its real byte count, not a client-asserted one", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    await injectMockAdapter(stub);
+    await stub.connectClient({ clientId, reason: "user_request" });
+
+    const bytes = new TextEncoder().encode("hello attachment").buffer as ArrayBuffer;
+    const result = await stub.uploadMedia({ clientId, bytes, mime: "text/plain" });
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error("unreachable");
+    expect(result.contentType).toBe("text/plain");
+    expect(result.sizeBytes).toBe(bytes.byteLength);
+  });
+
+  it("no reauth-cooldown gating, unlike send/setTyping (no 423 declared on this route)", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    await injectMockAdapter(stub);
+    await stub.connectClient({ clientId, reason: "user_request" });
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => instance.setStatusForTesting("needs_reauth"));
+
+    const bytes = new TextEncoder().encode("x").buffer as ArrayBuffer;
+    const result = await stub.uploadMedia({ clientId, bytes, mime: "text/plain" });
+    expect(result.ok).toBe(true);
+  });
 });
 
 describe("getHealth", () => {

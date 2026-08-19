@@ -145,8 +145,12 @@ describe("handleRequest — dispatch", () => {
   });
 
   it("the real fetch() entry point reaches the router (index.ts wiring)", async () => {
-    // getClient (GET /v1/clients/{id}) is real as of T4.2 — this needs a
-    // route no handler module registers yet (T4.3's listConversations).
+    // listConversations is real as of T4.3 — this file's own afterEach
+    // clears every registration (real or fake) after each test, so by the
+    // time this assertion runs there is nothing registered regardless of
+    // what apps/api's own handler modules wire in; the 501 here is proof
+    // requests reach handleRequest() through the real fetch() entry point,
+    // not a claim that this specific operation is unimplemented.
     const response = await SELF.fetch("https://example.com/v1/clients/does-not-matter/conversations");
     expect(response.status).toBe(501);
   });

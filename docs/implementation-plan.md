@@ -983,10 +983,31 @@ exists, so both swap in against a suite that already passes.
 ### T4.3 [BUILD] Conversation / message / contact / media / typing endpoints
 - **Tests first**: a repeated `POST` with the same `Idempotency-Key` returns the
   original receipt and produces exactly one adapter `sendMessage`; a missing key
-  is a 400, not a silent accept; with mock capabilities `{roster:false,
-  history:false}` a history request beyond the persisted window returns the C1.4
-  structurally-absent error, not an empty list implying "no messages" (§6); the
+  is a **428** (`idempotency_key_required`), not a silent accept; with mock
+  capabilities `{roster:false, history:false}` a paginated history read that
+  exhausts what the gateway persisted returns **`has_more: false` with
+  `history_complete: false`** — a normal `200`, not an error — so a caller can
+  tell "our cache ends here" from "the conversation ended here" (§6); the
   typing endpoint returns 501 when `capabilities.typing` is false.
+  **Correction (T4.3, 2026-08-19):** this line previously said "a missing key
+  is a 400" and "a history request beyond the persisted window returns the
+  C1.4 structurally-absent error" — neither matches the FINAL C1.2 contract.
+  `openapi.yaml`'s `IdempotencyKey` parameter states "Absent ⇒ `428`" verbatim,
+  and `packages/core/src/errors/taxonomy.ts`'s `STATUS_BY_CODE` has always
+  mapped `idempotency_key_required` to `428`, not `400` — the plan text was
+  simply never updated to match once C1.4 settled on `428` (an RFC 6585
+  status, chosen over `400` precisely so "no key" is distinguishable from
+  "malformed body" by status code alone). There is also no
+  "structurally-absent" error code anywhere in C1.2's `ErrorCode` enum, and
+  `listMessages`'s own `responses:` block declares no `501` — there was never
+  a contract for this prose to describe; `history_complete` (added to
+  `MessagePage` alongside `has_more`) is how C1.2 actually represents "nothing
+  more, and we can't say whether that's because the conversation ended or our
+  cache does" (its own schema description, verbatim: "False with
+  `has_more: false` is a legitimate, expected combination... Without this flag
+  a caller cannot tell 'conversation started here' from 'our cache starts
+  here'"). Found implementing T4.3, before any code shipped against the wrong
+  reading.
 - **Implementation**: the six endpoints, validated against C1.2 schemas.
 - **Implements**: §8, §5, §6.
 - **Depends on**: T4.1, T3.4.

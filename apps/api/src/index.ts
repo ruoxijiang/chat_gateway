@@ -7,6 +7,11 @@ import { handleRequest } from "./router.js";
 // has to know every handler module exists, same reasoning as the
 // ClientSessionDO re-export below.
 import "./handlers/clients.js";
+// T4.3: same side-effect-import pattern, for listConversations/listMessages/
+// sendMessage/setTyping/listContacts (conversations.js) and uploadMedia
+// (media.js).
+import "./handlers/conversations.js";
+import "./handlers/media.js";
 
 // Re-exported so wrangler's durable_objects binding (apps/api/wrangler.jsonc)
 // can resolve the class from this Worker's main script. T4.2: this is the

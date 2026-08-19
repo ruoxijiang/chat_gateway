@@ -398,7 +398,7 @@ export const ERROR_CODE_OWNERSHIP: Readonly<Record<ApiErrorCode, ErrorCodeOwners
   },
   conversation_origination_unsupported: {
     layer: "route-handler",
-    note: "§2/§8: sendMessage/setTyping addressed a syntactically-valid but never-inbound-observed conversation. Prose-carrying by design (openapi.yaml's Error.details), not an opaque 4xx.",
+    note: "Correction (T4.3, 2026-08-19): this note and `not_found`'s below previously both claimed the same trigger — 'sendMessage/setTyping addressed a syntactically-valid but never-inbound-observed conversation' — one contract, two codes, no way for an implementer to pick. Resolved by construction, not by fiat: `ConversationId`'s own openapi.yaml description says the path segment is always `conversations.id` (an internal UUID), never a platform external_id, and `conversations` rows are only ever created by `upsertConversationOnObservation` (inbound-only, T3.4) — there is no code path by which a client-supplied `{id}` could name an unobserved *identity* at all, only an unknown *row*. `404 not_found` is what a route-handler lookup miss on that id actually produces (T4.3's `lookupAuthorizedConversation`); this code is therefore unreachable from sendMessage/setTyping's `{id}` path as currently specified. Left declared in openapi.yaml's `sendMessage` responses (not removed) for a future surface that *does* address an external identity directly (§9's MCP tools take conversation ids too today, so even there it does not currently apply) — but nothing in this contract wires it yet, and pretending otherwise here was actively misleading.",
   },
   client_needs_reauth: {
     layer: "wire",

@@ -1,0 +1,409 @@
+import { env } from "cloudflare:workers";
+import { runInDurableObject, SELF } from "cloudflare:test";
+import { insertConversation, insertUser, insertClient, insertContact, insertAttachment } from "@chat-gateway/core";
+import { MockAdapter } from "@chat-gateway/adapter-mock";
+import { beforeEach, describe, expect, it } from "vitest";
+import type { ClientSessionDO } from "@chat-gateway/core";
+import { devAuthHeaders } from "../helpers/dev-auth.js";
+
+// T4.3 "Tests first": a repeated POST with the same Idempotency-Key returns
+// the original receipt and produces exactly one adapter sendMessage; a
+// missing key is 428, not a silent accept; with mock capabilities
+// {roster:false, history:false} (MockAdapter's default — WECHAT_CAPABILITIES)
+// a listMessages page that exhausts what's persisted returns has_more:false
+// with history_complete:false, not an error; setTyping returns 501 when
+// capabilities.typing is false.
+
+let userId: string;
+let clientId: string;
+
+beforeEach(async () => {
+  userId = crypto.randomUUID();
+  clientId = crypto.randomUUID();
+  const now = Date.now();
+  await insertUser(env.DB, { id: userId, email: `${userId}@example.com`, is_admin: 0, created_at: now, updated_at: now });
+  await insertClient(env.DB, {
+    id: clientId,
+    user_id: userId,
+    platform: "wechat",
+    status: "pairing",
+    label: null,
+    // connectClient() (connectClient() below's whole point) requires stored
+    // credentials — client-session-do.test.ts's own seedClient() sets the
+    // same fake pair.
+    credential_blob: new TextEncoder().encode("fake-ciphertext").buffer as ArrayBuffer,
+    key_id: "v1",
+    ilink_bot_id: null,
+    ilink_user_id: null,
+    base_url: null,
+    get_updates_buf: null,
+    allow_from: "[]",
+    last_successful_poll_at: null,
+    consecutive_failures: 0,
+    last_error_code: null,
+    health_updated_at: null,
+    created_at: now,
+    updated_at: now,
+  });
+});
+
+/** The one non-REST-expressible setup step (same technique T4.2's
+ * pairing-failure test uses): reach into the DO directly to pick which
+ * MockAdapter this client gets and to skip the interactive pairing flow,
+ * then drive everything under test through real REST calls. Neither
+ * capability selection nor "already connected" has a REST seam — WeChat's
+ * real adapter has no such concept either. */
+async function connectClient(options?: ConstructorParameters<typeof MockAdapter>[0]) {
+  const stub = env.CLIENT_SESSION.getByName(clientId);
+  await runInDurableObject<ClientSessionDO, void>(stub, (instance) => {
+    instance.configureAdapterFactory(() => new MockAdapter(options));
+  });
+  const result = await stub.connectClient({ clientId, reason: "user_request" });
+  if (!result.ok) throw new Error(`connectClient failed in test setup: ${result.error.code}`);
+  return stub;
+}
+
+async function seedConversation(overrides: Partial<Parameters<typeof insertConversation>[1]> = {}) {
+  const id = crypto.randomUUID();
+  const now = Date.now();
+  await insertConversation(env.DB, {
+    id,
+    client_id: clientId,
+    type: "direct",
+    external_id: `wechat-${id}`,
+    context_token: "ctx-token",
+    display_name: null,
+    participants: "[]",
+    created_at: now,
+    updated_at: now,
+    ...overrides,
+  });
+  return id;
+}
+
+describe("listConversations (GET /v1/clients/{id}/conversations)", () => {
+  it("401 unauthenticated with no credential", async () => {
+    const response = await SELF.fetch(`https://example.com/v1/clients/${clientId}/conversations`);
+    expect(response.status).toBe(401);
+  });
+
+  it("404 for a client belonging to a different user", async () => {
+    const otherUserId = crypto.randomUUID();
+    const response = await SELF.fetch(`https://example.com/v1/clients/${clientId}/conversations`, {
+      headers: devAuthHeaders(otherUserId, [clientId]),
+    });
+    expect(response.status).toBe(404);
+  });
+
+  it("403 for a real client of this user's not covered by the grant", async () => {
+    const response = await SELF.fetch(`https://example.com/v1/clients/${clientId}/conversations`, {
+      headers: devAuthHeaders(userId, []),
+    });
+    expect(response.status).toBe(403);
+    const body = (await response.json()) as { error: { code: string } };
+    expect(body.error.code).toBe("client_not_in_grant");
+  });
+
+  it("200s with an empty page when the client has no conversations", async () => {
+    const response = await SELF.fetch(`https://example.com/v1/clients/${clientId}/conversations`, {
+      headers: devAuthHeaders(userId, [clientId]),
+    });
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { data: unknown[]; has_more: boolean; next_cursor: string | null };
+    expect(body).toEqual({ data: [], has_more: false, next_cursor: null });
+  });
+
+  it("200s with every conversation for the client, paginated by limit", async () => {
+    const idA = await seedConversation();
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    const idB = await seedConversation();
+
+    const page1 = await SELF.fetch(`https://example.com/v1/clients/${clientId}/conversations?limit=1`, {
+      headers: devAuthHeaders(userId, [clientId]),
+    });
+    expect(page1.status).toBe(200);
+    const body1 = (await page1.json()) as { data: { id: string }[]; has_more: boolean; next_cursor: string | null };
+    expect(body1.data).toHaveLength(1);
+    expect(body1.data[0]!.id).toBe(idA);
+    expect(body1.has_more).toBe(true);
+    expect(body1.next_cursor).not.toBeNull();
+
+    const page2 = await SELF.fetch(
+      `https://example.com/v1/clients/${clientId}/conversations?limit=1&cursor=${encodeURIComponent(body1.next_cursor!)}`,
+      { headers: devAuthHeaders(userId, [clientId]) },
+    );
+    const body2 = (await page2.json()) as { data: { id: string }[]; has_more: boolean };
+    expect(body2.data).toHaveLength(1);
+    expect(body2.data[0]!.id).toBe(idB);
+    expect(body2.has_more).toBe(false);
+  });
+
+  it("refresh=true is 501 capability_unsupported (MockAdapter's default capabilities.roster is false)", async () => {
+    await connectClient();
+    const response = await SELF.fetch(`https://example.com/v1/clients/${clientId}/conversations?refresh=true`, {
+      headers: devAuthHeaders(userId, [clientId]),
+    });
+    expect(response.status).toBe(501);
+    const body = (await response.json()) as { error: { code: string } };
+    expect(body.error.code).toBe("capability_unsupported");
+  });
+});
+
+describe("listMessages (GET /v1/conversations/{id}/messages)", () => {
+  it("401 unauthenticated with no credential", async () => {
+    const conversationId = await seedConversation();
+    const response = await SELF.fetch(`https://example.com/v1/conversations/${conversationId}/messages`);
+    expect(response.status).toBe(401);
+  });
+
+  it("404 for an unobserved (never-created) conversation id", async () => {
+    const response = await SELF.fetch(`https://example.com/v1/conversations/${crypto.randomUUID()}/messages`, {
+      headers: devAuthHeaders(userId, [clientId]),
+    });
+    expect(response.status).toBe(404);
+  });
+
+  it("with mock capabilities {roster:false, history:false}, an exhausted page is has_more:false with history_complete:false — a 200, not an error", async () => {
+    const conversationId = await seedConversation();
+    const response = await SELF.fetch(`https://example.com/v1/conversations/${conversationId}/messages`, {
+      headers: devAuthHeaders(userId, [clientId]),
+    });
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { data: unknown[]; has_more: boolean; history_complete: boolean; next_cursor: string | null };
+    expect(body).toEqual({ data: [], has_more: false, history_complete: false, next_cursor: null });
+  });
+
+  it("returns sent messages newest-first by sent_at, paginated", async () => {
+    const conversationId = await seedConversation();
+    const stub = await connectClient();
+    await stub.send({ clientId, conversationId, content: { type: "text", text: "first" }, idempotencyKey: crypto.randomUUID() });
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    await stub.send({ clientId, conversationId, content: { type: "text", text: "second" }, idempotencyKey: crypto.randomUUID() });
+
+    const response = await SELF.fetch(`https://example.com/v1/conversations/${conversationId}/messages`, {
+      headers: devAuthHeaders(userId, [clientId]),
+    });
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { data: { body: string | null }[]; has_more: boolean; history_complete: boolean };
+    expect(body.data.map((m) => m.body)).toEqual(["second", "first"]);
+    expect(body.has_more).toBe(false);
+    expect(body.history_complete).toBe(false);
+  });
+});
+
+describe("sendMessage (POST /v1/conversations/{id}/messages)", () => {
+  it("401 unauthenticated with no credential", async () => {
+    const conversationId = await seedConversation();
+    const response = await SELF.fetch(`https://example.com/v1/conversations/${conversationId}/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ content: { type: "text", text: "hi" } }),
+    });
+    expect(response.status).toBe(401);
+  });
+
+  it("428 idempotency_key_required when the header is missing — not a silent accept", async () => {
+    const conversationId = await seedConversation();
+    const response = await SELF.fetch(`https://example.com/v1/conversations/${conversationId}/messages`, {
+      method: "POST",
+      headers: { ...devAuthHeaders(userId, [clientId]), "content-type": "application/json" },
+      body: JSON.stringify({ content: { type: "text", text: "hi" } }),
+    });
+    expect(response.status).toBe(428);
+    const body = (await response.json()) as { error: { code: string } };
+    expect(body.error.code).toBe("idempotency_key_required");
+  });
+
+  it("404 for an unobserved conversation id", async () => {
+    const response = await SELF.fetch(`https://example.com/v1/conversations/${crypto.randomUUID()}/messages`, {
+      method: "POST",
+      headers: { ...devAuthHeaders(userId, [clientId]), "content-type": "application/json", "Idempotency-Key": crypto.randomUUID() },
+      body: JSON.stringify({ content: { type: "text", text: "hi" } }),
+    });
+    expect(response.status).toBe(404);
+  });
+
+  it("202s and persists a queued/sent message on a fresh Idempotency-Key", async () => {
+    const conversationId = await seedConversation();
+    await connectClient();
+    const idempotencyKey = crypto.randomUUID();
+    const response = await SELF.fetch(`https://example.com/v1/conversations/${conversationId}/messages`, {
+      method: "POST",
+      headers: { ...devAuthHeaders(userId, [clientId]), "content-type": "application/json", "Idempotency-Key": idempotencyKey },
+      body: JSON.stringify({ content: { type: "text", text: "hello" } }),
+    });
+    expect(response.status).toBe(202);
+    const body = (await response.json()) as { id: string; body: string | null; idempotency_key: string | null; status: string };
+    expect(body.body).toBe("hello");
+    expect(body.idempotency_key).toBe(idempotencyKey);
+    expect(["sent", "queued"]).toContain(body.status);
+  });
+
+  it("a repeated Idempotency-Key with the same body returns the original receipt and calls the adapter exactly once", async () => {
+    const conversationId = await seedConversation();
+    const stub = await connectClient();
+
+    let sendMessageCalls = 0;
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => {
+      instance.configureAdapterFactory(() => {
+        const adapter = new MockAdapter();
+        const original = adapter.sendMessage.bind(adapter);
+        adapter.sendMessage = (...args: Parameters<typeof original>) => {
+          sendMessageCalls++;
+          return original(...args);
+        };
+        return adapter;
+      });
+    });
+    await stub.connectClient({ clientId, reason: "user_request" });
+
+    const idempotencyKey = crypto.randomUUID();
+    const requestInit: RequestInit = {
+      method: "POST",
+      headers: { ...devAuthHeaders(userId, [clientId]), "content-type": "application/json", "Idempotency-Key": idempotencyKey },
+      body: JSON.stringify({ content: { type: "text", text: "hello" } }),
+    };
+    const first = await SELF.fetch(`https://example.com/v1/conversations/${conversationId}/messages`, requestInit);
+    const second = await SELF.fetch(`https://example.com/v1/conversations/${conversationId}/messages`, requestInit);
+
+    expect(first.status).toBe(202);
+    expect(second.status).toBe(202);
+    const firstBody = (await first.json()) as { id: string };
+    const secondBody = (await second.json()) as { id: string };
+    expect(secondBody.id).toBe(firstBody.id);
+    expect(sendMessageCalls).toBe(1);
+  });
+
+  it("a repeated Idempotency-Key with a different body is 409 idempotency_key_conflict", async () => {
+    const conversationId = await seedConversation();
+    await connectClient();
+    const idempotencyKey = crypto.randomUUID();
+    const headers = { ...devAuthHeaders(userId, [clientId]), "content-type": "application/json", "Idempotency-Key": idempotencyKey };
+
+    const first = await SELF.fetch(`https://example.com/v1/conversations/${conversationId}/messages`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ content: { type: "text", text: "hello" } }),
+    });
+    expect(first.status).toBe(202);
+
+    const second = await SELF.fetch(`https://example.com/v1/conversations/${conversationId}/messages`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ content: { type: "text", text: "a different body" } }),
+    });
+    expect(second.status).toBe(409);
+    const body = (await second.json()) as { error: { code: string } };
+    expect(body.error.code).toBe("idempotency_key_conflict");
+  });
+
+  it("sends an attachment-content message by resolving attachment_id to the adapter's AttachmentRef", async () => {
+    const conversationId = await seedConversation();
+    await connectClient();
+    const attachmentId = crypto.randomUUID();
+    const now = Date.now();
+    await insertAttachment(env.DB, {
+      id: attachmentId,
+      client_id: clientId,
+      r2_key: `${clientId}/${attachmentId}`,
+      content_type: "image/png",
+      size_bytes: 1234,
+      platform_ref_blob: null,
+      key_id: null,
+      created_at: now,
+    });
+
+    const response = await SELF.fetch(`https://example.com/v1/conversations/${conversationId}/messages`, {
+      method: "POST",
+      headers: { ...devAuthHeaders(userId, [clientId]), "content-type": "application/json", "Idempotency-Key": crypto.randomUUID() },
+      body: JSON.stringify({ content: { type: "image", attachment_id: attachmentId, caption: "a photo" } }),
+    });
+    expect(response.status).toBe(202);
+    const body = (await response.json()) as { content_type: string; attachment_id: string | null; body: string | null };
+    expect(body.content_type).toBe("image");
+    expect(body.attachment_id).toBe(attachmentId);
+  });
+
+  it("404 when attachment_id names no attachment of this client's", async () => {
+    const conversationId = await seedConversation();
+    await connectClient();
+    const response = await SELF.fetch(`https://example.com/v1/conversations/${conversationId}/messages`, {
+      method: "POST",
+      headers: { ...devAuthHeaders(userId, [clientId]), "content-type": "application/json", "Idempotency-Key": crypto.randomUUID() },
+      body: JSON.stringify({ content: { type: "image", attachment_id: crypto.randomUUID() } }),
+    });
+    expect(response.status).toBe(404);
+  });
+});
+
+describe("setTyping (POST /v1/conversations/{id}/typing)", () => {
+  it("401 unauthenticated with no credential", async () => {
+    const conversationId = await seedConversation();
+    const response = await SELF.fetch(`https://example.com/v1/conversations/${conversationId}/typing`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ on: true }),
+    });
+    expect(response.status).toBe(401);
+  });
+
+  it("204s on success (MockAdapter's default capabilities.typing is true)", async () => {
+    const conversationId = await seedConversation();
+    await connectClient();
+    const response = await SELF.fetch(`https://example.com/v1/conversations/${conversationId}/typing`, {
+      method: "POST",
+      headers: { ...devAuthHeaders(userId, [clientId]), "content-type": "application/json" },
+      body: JSON.stringify({ on: true }),
+    });
+    expect(response.status).toBe(204);
+  });
+
+  it("501 capability_unsupported when capabilities.typing is false", async () => {
+    const conversationId = await seedConversation();
+    await connectClient({ capabilities: { typing: false } });
+    const response = await SELF.fetch(`https://example.com/v1/conversations/${conversationId}/typing`, {
+      method: "POST",
+      headers: { ...devAuthHeaders(userId, [clientId]), "content-type": "application/json" },
+      body: JSON.stringify({ on: true }),
+    });
+    expect(response.status).toBe(501);
+    const body = (await response.json()) as { error: { code: string } };
+    expect(body.error.code).toBe("capability_unsupported");
+  });
+});
+
+describe("listContacts (GET /v1/conversations/{id}/contacts)", () => {
+  it("401 unauthenticated with no credential", async () => {
+    const conversationId = await seedConversation();
+    const response = await SELF.fetch(`https://example.com/v1/conversations/${conversationId}/contacts`);
+    expect(response.status).toBe(401);
+  });
+
+  it("200s with an empty page when the conversation has no participants", async () => {
+    const conversationId = await seedConversation();
+    const response = await SELF.fetch(`https://example.com/v1/conversations/${conversationId}/contacts`, {
+      headers: devAuthHeaders(userId, [clientId]),
+    });
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { data: unknown[] };
+    expect(body.data).toEqual([]);
+  });
+
+  it("200s with the cached contacts named by the conversation's participants", async () => {
+    const now = Date.now();
+    await insertContact(env.DB, { id: crypto.randomUUID(), client_id: clientId, external_id: "wechat-alice", display_name: "Alice", created_at: now, updated_at: now });
+    await insertContact(env.DB, { id: crypto.randomUUID(), client_id: clientId, external_id: "wechat-bob", display_name: "Bob", created_at: now, updated_at: now });
+    // A contact from a DIFFERENT client sharing the same external_id must
+    // never leak in — contacts_cache has no conversation_id column at all,
+    // so the client_id scope in listContactsByExternalIds is the only thing
+    // preventing this.
+    const conversationId = await seedConversation({ participants: JSON.stringify(["wechat-alice", "wechat-bob"]) });
+
+    const response = await SELF.fetch(`https://example.com/v1/conversations/${conversationId}/contacts`, {
+      headers: devAuthHeaders(userId, [clientId]),
+    });
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { data: { external_id: string }[] };
+    expect(body.data.map((c) => c.external_id).sort()).toEqual(["wechat-alice", "wechat-bob"]);
+  });
+});

@@ -46,6 +46,8 @@ import type {
   SubmitVerifyCodeOk,
   SubscribePairingArgs,
   SubscribePairingOk,
+  UploadMediaArgs,
+  UploadMediaOk,
   WireErrorCode,
 } from "@chat-gateway/contracts/wire";
 import {
@@ -709,6 +711,17 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     const mismatch = this.clientIdMismatch<SetTypingOk>(args.clientId);
     if (mismatch) return mismatch;
 
+    // T4.3 fix: openapi.yaml's setTyping route declares 423 (ClientNeedsReauth)
+    // as a possible response — this method never produced it before, meaning
+    // that response code was unreachable in practice. §11's fail-fast rule
+    // ("queued outbound sends... fail fast rather than silently holding for
+    // the cooldown period") reads as being about sends specifically, but a
+    // platform call is a platform call during the cooldown regardless of
+    // which RPC makes it; mirrors send()'s identical check just above.
+    if (this.status === "needs_reauth") {
+      return errResult("client_needs_reauth", false, "typing calls fail fast during the reauth cooldown (§11)");
+    }
+
     const adapter = this.getOrCreateAdapter();
     if (!adapter.capabilities.typing) {
       return errResult("capability_unsupported", false, "typing");
@@ -906,6 +919,27 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     try {
       const contacts = await adapter.listContacts(conversation.external_id);
       return { ok: true, contacts };
+    } catch (e) {
+      return errResult("platform_rejected", true, detailFromError(e));
+    }
+  }
+
+  /** Added T4.3 — see `UploadMediaArgs`'s doc comment (wire.ts) for why this
+   *  exists. A thin relay: the handler already buffered and size-capped the
+   *  upload, so this method's only job is reaching the adapter. No status
+   *  gating (openapi.yaml's `uploadMedia` route declares no `423`, unlike
+   *  `send`/`setTyping` — the gateway's own R2 copy and the platform CDN
+   *  push are treated as independent concerns here). */
+  async uploadMedia(args: UploadMediaArgs): Promise<RpcResult<UploadMediaOk>> {
+    await this.ready;
+    const mismatch = this.clientIdMismatch<UploadMediaOk>(args.clientId);
+    if (mismatch) return mismatch;
+
+    const adapter = this.getOrCreateAdapter();
+    try {
+      const stream = new Response(args.bytes).body!;
+      const ref = await adapter.uploadMedia(stream, args.mime);
+      return { ok: true, contentType: ref.contentType, sizeBytes: ref.sizeBytes };
     } catch (e) {
       return errResult("platform_rejected", true, detailFromError(e));
     }
