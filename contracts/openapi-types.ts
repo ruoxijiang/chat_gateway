@@ -946,7 +946,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description No such resource, or one outside the caller's grant. Deliberately indistinguishable from "exists but not yours" on nested reads. */
+        /** @description No such resource, or one outside the caller's grant. Deliberately indistinguishable from "exists but not yours" on nested reads. Clarification (T4.2 review, 2026-08-19): "nested reads" means a route with no distinct `403` in its own `responses:` block (e.g. a conversation/message/contact under a client the grant doesn't cover) — those fold straight into 404. A route that DOES declare both `404` and `403` (e.g. `getClient`/`deleteClient`/ `submitVerifyCode`) uses 404 only for "no such row, or it belongs to a different user" and reserves 403 (`Forbidden`, below) for "a real client of this user's, just not named by this token's grant" — see `client_not_in_grant`'s own description on that response. */
         NotFound: {
             headers: {
                 [name: string]: unknown;

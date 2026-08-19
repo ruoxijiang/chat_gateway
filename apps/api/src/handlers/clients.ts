@@ -140,7 +140,11 @@ registerHandler("listClients", async (request, env) => {
   const lastRaw = rawPage[rawPage.length - 1];
   const nextCursor = hasMore && lastRaw ? encodeCursor({ createdAt: lastRaw.created_at, id: lastRaw.id }) : null;
 
-  return jsonOk(200, { data, next_cursor: nextCursor, has_more: hasMore });
+  // T4.2 review (non-blocking): typed against the generated ClientPage
+  // shape, not `unknown` — the same structural pinning buildClientWire()
+  // already gets `Client` for free, applied to the envelope too.
+  const page: components["schemas"]["ClientPage"] = { data, next_cursor: nextCursor, has_more: hasMore };
+  return jsonOk(200, page);
 });
 
 registerHandler("createClient", async (request, env, _params, body) => {

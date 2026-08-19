@@ -1,7 +1,9 @@
 import { env } from "cloudflare:workers";
-import { SELF } from "cloudflare:test";
-import { insertUser } from "@chat-gateway/core";
+import { SELF, runInDurableObject } from "cloudflare:test";
+import { insertClient, insertUser } from "@chat-gateway/core";
+import { MockAdapter } from "@chat-gateway/adapter-mock";
 import { beforeEach, describe, expect, it } from "vitest";
+import type { ClientSessionDO } from "@chat-gateway/core";
 import { devAuthHeaders } from "../helpers/dev-auth.js";
 
 // T4.2 "Tests first": full lifecycle against MockAdapter (production wiring,
@@ -264,6 +266,71 @@ describe("submitVerifyCode — full pairing lifecycle through every state (desig
   });
 });
 
+describe("pairing failure terminal state, surfaced through the REST read/write surface (T4.2 review, blocking finding)", () => {
+  it("submitVerifyCode 202s, then the client reaches disconnected via the DO's own failure-outcome event consumption", async () => {
+    // Which script a pairing attempt drives (MockAdapter's pairingOutcome)
+    // is fixed the moment its adapter is created, inside beginPairing() —
+    // and the production wiring (client-session-do.ts) always constructs
+    // MockAdapter with no options (pairingOutcome defaults to "success"),
+    // with no REST-level seam to choose otherwise. That is not a gap to
+    // route around with a test-only backdoor in production code: WeChat's
+    // real adapter has no "outcome" concept at all — the platform's own
+    // response IS the outcome, not something a caller selects. This test
+    // reaches into the DO directly for the ONE step that has no REST
+    // equivalent (which script this pairing attempt uses), the same
+    // configureAdapterFactory() technique client-session-do.test.ts uses —
+    // then drives everything after that (submitVerifyCode, the resulting
+    // status, pairing_session_id clearing) through the real REST endpoints,
+    // proving the wire layer surfaces a failure outcome as correctly as it
+    // already does a success one.
+    const clientId = crypto.randomUUID();
+    const now = Date.now();
+    await insertClient(env.DB, {
+      id: clientId,
+      user_id: userId,
+      platform: "wechat",
+      status: "pairing",
+      label: null,
+      credential_blob: null,
+      key_id: null,
+      ilink_bot_id: null,
+      ilink_user_id: null,
+      base_url: null,
+      get_updates_buf: null,
+      allow_from: "[]",
+      last_successful_poll_at: null,
+      consecutive_failures: 0,
+      last_error_code: null,
+      health_updated_at: null,
+      created_at: now,
+      updated_at: now,
+    });
+
+    const stub = env.CLIENT_SESSION.getByName(clientId);
+    let pairingSessionId!: string;
+    await runInDurableObject<ClientSessionDO, void>(stub, async (instance) => {
+      instance.configureAdapterFactory(() => new MockAdapter({ pairingOutcome: "failure" }));
+      const result = await instance.beginPairing({ clientId, initiatedByUserId: userId });
+      if (!result.ok) throw new Error("unreachable — fresh DO, no conflicting pairing attempt");
+      pairingSessionId = result.pairingSessionId;
+    });
+
+    const authForThisClient = devAuthHeaders(userId, [clientId]);
+    const verifyResponse = await SELF.fetch(`https://example.com/v1/clients/${clientId}/verify-code`, {
+      method: "POST",
+      headers: { ...authForThisClient, "content-type": "application/json" },
+      body: JSON.stringify({ code: "000000", pairing_session_id: pairingSessionId }),
+    });
+    expect(verifyResponse.status).toBe(202);
+
+    // mock-pairing-session.ts's failure script: verify_code_required ->
+    // [blocking wait] -> failed(verify_code_blocked), which
+    // consumePairingEvents maps to setStatus("disconnected").
+    const disconnected = await pollForStatus(authForThisClient, clientId, "disconnected");
+    expect(disconnected.pairing_session_id).toBeNull();
+  });
+});
+
 describe("deleteClient (DELETE /v1/clients/{id})", () => {
   it("204s, and the row survives (§2: persisted history survives client removal) with credentials cleared", async () => {
     const { body: created } = await createClientRequest(devAuthHeaders(userId));
@@ -318,13 +385,38 @@ describe("§12: no credential material in any response field, across every clien
     }
   }
 
+  // T4.2 review (non-blocking): the recursive scan above proves no
+  // forbidden key ever appears, but the plan's own wording ("enumerating
+  // every response field") is a stronger claim — this is the literal
+  // enumeration, an explicit allowlist rather than an absence check.
+  const ALLOWED_CLIENT_FIELDS = [
+    "id",
+    "user_id",
+    "platform",
+    "status",
+    "label",
+    "ilink_bot_id",
+    "ilink_user_id",
+    "allow_from",
+    "last_successful_poll_at",
+    "consecutive_failures",
+    "last_error_code",
+    "health_updated_at",
+    "capabilities",
+    "pairing_session_id",
+    "created_at",
+    "updated_at",
+  ].sort();
+
   it("createClient / getClient / listClients response bodies", async () => {
     const { body: created } = await createClientRequest(devAuthHeaders(userId));
     assertNoCredentialMaterial(created);
+    expect(Object.keys(created).sort()).toEqual(ALLOWED_CLIENT_FIELDS);
 
     const authForThisClient = devAuthHeaders(userId, [created.id]);
     const { body: fetched } = await getClientRequest(authForThisClient, created.id);
     assertNoCredentialMaterial(fetched);
+    expect(Object.keys(fetched as object).sort()).toEqual(ALLOWED_CLIENT_FIELDS);
 
     const listResponse = await SELF.fetch("https://example.com/v1/clients", { headers: authForThisClient });
     assertNoCredentialMaterial(await listResponse.json());
