@@ -145,7 +145,9 @@ describe("handleRequest — dispatch", () => {
   });
 
   it("the real fetch() entry point reaches the router (index.ts wiring)", async () => {
-    const response = await SELF.fetch("https://example.com/v1/clients/does-not-matter");
+    // getClient (GET /v1/clients/{id}) is real as of T4.2 — this needs a
+    // route no handler module registers yet (T4.3's listConversations).
+    const response = await SELF.fetch("https://example.com/v1/clients/does-not-matter/conversations");
     expect(response.status).toBe(501);
   });
 });

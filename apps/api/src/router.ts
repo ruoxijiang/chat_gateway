@@ -115,7 +115,9 @@ export function clearHandlersForTesting(): void {
   for (const key of Object.keys(HANDLERS)) delete HANDLERS[key as OperationId];
 }
 
-function jsonError(status: number, body: unknown): Response {
+/** Exported so route handlers (T4.2+) can render a `buildApiError()` result
+ * without re-implementing the same two-line `Response` wrapper. */
+export function jsonError(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 }
 

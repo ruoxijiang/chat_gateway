@@ -11,8 +11,10 @@ describe("chat-gateway-api skeleton", () => {
     expect(response.status).toBe(404);
   });
 
-  it("a real C1.2 route reaches the router and 501s (no handler registered by this test's own imports)", async () => {
-    const response = await SELF.fetch("https://example.com/v1/clients");
+  it("a real C1.2 route reaches the router and 501s (no handler registered anywhere yet — T4.3's job)", async () => {
+    // T4.2 registered listClients (GET /v1/clients) for real, so this now
+    // has to use a route T4.3 hasn't built yet instead.
+    const response = await SELF.fetch("https://example.com/v1/clients/does-not-matter/conversations");
     expect(response.status).toBe(501);
   });
 });

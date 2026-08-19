@@ -1,5 +1,12 @@
 import { handleInboundQueueBatch } from "./inbound-queue-consumer.js";
 import { handleRequest } from "./router.js";
+// T4.2: side-effect import — this is what actually calls registerHandler()
+// for listClients/createClient/getClient/deleteClient/submitVerifyCode.
+// router.ts stays handler-agnostic (T4.1: "real handlers land … via
+// registerHandler()"); this Worker's own entry point is the one place that
+// has to know every handler module exists, same reasoning as the
+// ClientSessionDO re-export below.
+import "./handlers/clients.js";
 
 // Re-exported so wrangler's durable_objects binding (apps/api/wrangler.jsonc)
 // can resolve the class from this Worker's main script. T4.2: this is the
