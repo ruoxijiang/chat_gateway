@@ -340,6 +340,17 @@ export type SetTypingOk = Record<never, never>;
  * T3.2's requirement). That is exactly why this RPC exists alongside the
  * columns: the columns answer "which clients are stuck?" across all clients
  * in one query, this answers "what is *this* client doing right now?".
+ *
+ * **Correction (T4.2, 2026-08-19):** added `capabilities`. `GET /v1/clients/
+ * {id}`'s wire response (`openapi.yaml`'s `Client` schema) requires a
+ * `capabilities` field, documented there as "Not a D1 column — read from
+ * the adapter at request time" — there was no RPC that could actually
+ * supply it: this file's own comment above already anticipated T4.2 would
+ * serve `Client` from this RPC "with no field-level translation," but that
+ * was written before anyone checked whether every field `Client` needs was
+ * actually present here. It wasn't. Adding a second RPC for one read-only,
+ * always-available-alongside-health field would duplicate this one's DO
+ * wake-up for no reason; folding it in here is the minimal fix.
  */
 export interface ClientHealth {
   clientId: string;
@@ -362,6 +373,11 @@ export interface ClientHealth {
    *  T6.4/T11.1 need "how long until this client tries again" and it is not
    *  derivable from the columns above. */
   reauthCooldownUntil: number | null;
+  /** §6's adapter `capabilities` record, read live off the adapter this DO
+   *  currently holds (never cached/persisted — a capability set is a
+   *  property of the platform+adapter, not connection state, but nothing
+   *  outside the DO can see it without asking). */
+  capabilities: { roster: boolean; history: boolean; typing: boolean };
 }
 
 export type GetHealthOk = { health: ClientHealth };

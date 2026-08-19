@@ -358,6 +358,23 @@ describe("getHealth", () => {
       incarnation: 1,
     });
   });
+
+  it("T4.2: capabilities are read live off the adapter, not cached or defaulted", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    // WeChat's real defaults (mock-adapter.ts WECHAT_CAPABILITIES) are
+    // {roster:false, history:false, typing:true} — deliberately override
+    // every field away from that default so a bug that hardcoded the
+    // default instead of reading this adapter's own capabilities would
+    // fail this test, not pass it by coincidence.
+    await injectMockAdapter(stub, { capabilities: { roster: true, history: true, typing: false } });
+    await stub.connectClient({ clientId, reason: "user_request" });
+
+    const result = await stub.getHealth({ clientId });
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error("unreachable");
+    expect(result.health.capabilities).toEqual({ roster: true, history: true, typing: false });
+  });
 });
 
 describe("beginPairing / submitVerifyCode / subscribePairing", () => {

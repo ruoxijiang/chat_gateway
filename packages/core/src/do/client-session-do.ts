@@ -724,6 +724,11 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
       nextPollAt: this.health.nextPollAt,
       incarnation: this.incarnation,
       reauthCooldownUntil: this.health.reauthCooldownUntil,
+      // Correction (T4.2, wire.ts): read live off the adapter, never
+      // cached — a capability set is a property of the platform+adapter,
+      // not connection state (openapi.yaml's ClientCapabilities: "Not a D1
+      // column — read from the adapter at request time").
+      capabilities: this.getOrCreateAdapter().capabilities,
     };
     return { ok: true, health };
   }
