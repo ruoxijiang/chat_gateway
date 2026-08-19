@@ -47,6 +47,9 @@ importers:
 
   apps/api:
     dependencies:
+      '@chat-gateway/contracts':
+        specifier: workspace:*
+        version: link:../../contracts
       '@chat-gateway/core':
         specifier: workspace:*
         version: link:../../packages/core

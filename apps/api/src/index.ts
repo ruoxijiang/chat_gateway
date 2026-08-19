@@ -1,17 +1,20 @@
-import { ClientSessionDO, CORE_PACKAGE_NAME } from "@chat-gateway/core";
+import { ClientSessionDO } from "@chat-gateway/core";
 import { handleInboundQueueBatch } from "./inbound-queue-consumer.js";
+import { handleRequest } from "./router.js";
 
 // Re-exported so wrangler's durable_objects binding (apps/api/wrangler.jsonc)
 // can resolve the class from this Worker's main script. Real behaviour is
 // T3.2's job — see packages/core/src/do/client-session-do.ts.
 export { ClientSessionDO };
 
-// T2.1 skeleton. Routing (T4.1), auth, and every real endpoint land in Phase 4+.
 export default {
-  async fetch(): Promise<Response> {
-    return new Response(`chat-gateway-api not yet implemented (${CORE_PACKAGE_NAME})`, {
-      status: 501,
-    });
+  // T4.1: every C1.2 route now dispatches through the router (§8's full
+  // registry, not a blanket placeholder) — a matched route with no
+  // registered handler yet still 501s per-operation (router.ts), which is
+  // what T2.1's original catch-all did for literally everything. Auth
+  // (Phase 7/8) and every real endpoint body land on top of this in Phase 4+.
+  async fetch(request: Request, env: Env): Promise<Response> {
+    return handleRequest(request, env);
   },
   // T3.4: the inbound queue consumer (design-spec §10). `batch`'s real
   // runtime Body is always a string here — this Worker's own producer

@@ -1,11 +1,18 @@
 import { SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
-// Proves the L1 (workerd/Miniflare) pool is wired end-to-end (T2.1). Real
-// routing/behaviour tests replace this starting at T4.1.
+// Proves the L1 (workerd/Miniflare) pool is wired end-to-end through the real
+// `fetch()` entry point (T2.1), now via T4.1's router — router.test.ts covers
+// routing/DO-addressing/validation behaviour in depth; this file only proves
+// the Worker's exported `fetch()` actually reaches it.
 describe("chat-gateway-api skeleton", () => {
-  it("responds, unimplemented", async () => {
+  it("an unrouted path is a 404, not a silent pass-through", async () => {
     const response = await SELF.fetch("https://example.com/");
+    expect(response.status).toBe(404);
+  });
+
+  it("a real C1.2 route reaches the router and 501s (no handler registered by this test's own imports)", async () => {
+    const response = await SELF.fetch("https://example.com/v1/clients");
     expect(response.status).toBe(501);
   });
 });

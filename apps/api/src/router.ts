@@ -1,0 +1,157 @@
+// T4.1 — routing and DO addressing (design-spec §4, §8; implementation-plan.md
+// Phase 4). Two deliverables:
+//
+//   1. A typed router over C1.2's full route registry (public + auth +
+//      streaming, 23 operations) — matched against `contracts/auth.ts`'s
+//      `ROUTE_SCOPE_TABLE`, never a second hand-copied route list, so this
+//      file cannot drift from C1.2 the way v1's router-drift guard could
+//      (implementation-plan.md's own retrospective on why C1.2 got a
+//      three-part registry in the first place). Every route in the table
+//      always matches (`router.test.ts`'s drift test); a matched-but-not-yet-
+//      implemented operation returns a plain 501, same placeholder shape
+//      T2.1's original blanket handler used, just now scoped per operation
+//      instead of every path. Real handlers land with T4.2/T4.3/T4.4/T7.x/T10.x
+//      via `registerHandler()`.
+//   2. `clientSessionStub()` — the one place apps/api turns a `clients.id`
+//      into a Durable Object address (`idFromName`, per this task's own
+//      "Implementation" line) — so "the API Worker always routes through the
+//      owning client's DO by ID" (§4) has exactly one call site to audit.
+//
+// Request-body validation (also part of this task's "Implementation" line)
+// lives in request-validation.ts; this file wires it in before dispatch.
+import { buildApiError } from "@chat-gateway/core/errors";
+import { ROUTE_SCOPE_TABLE, type OperationId, type RouteScopeEntry } from "@chat-gateway/contracts/auth";
+import { REQUEST_SCHEMAS, validateRequestBody } from "./request-validation.js";
+
+// ============================================================================
+// Route table — compiled once from ROUTE_SCOPE_TABLE, not re-declared.
+// ============================================================================
+
+interface CompiledRoute {
+  entry: RouteScopeEntry;
+  paramNames: readonly string[];
+  pattern: RegExp;
+}
+
+function compileRoute(entry: RouteScopeEntry): CompiledRoute {
+  const paramNames: string[] = [];
+  const patternSource = entry.path
+    .split("/")
+    .map((segment) => {
+      const param = /^\{([^}]+)\}$/.exec(segment);
+      if (!param) return segment.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      paramNames.push(param[1]!);
+      return "([^/]+)";
+    })
+    .join("/");
+  return { entry, paramNames, pattern: new RegExp(`^${patternSource}$`) };
+}
+
+const ROUTES: readonly CompiledRoute[] = ROUTE_SCOPE_TABLE.map(compileRoute);
+
+export interface RouteMatch {
+  operationId: OperationId;
+  registry: RouteScopeEntry["registry"];
+  params: Readonly<Record<string, string>>;
+}
+
+/** Exported for router.test.ts's drift/non-drift checks — production code
+ * should go through `handleRequest()` below, not call this directly. */
+export function matchRoute(method: string, pathname: string): RouteMatch | undefined {
+  for (const route of ROUTES) {
+    if (route.entry.method !== method) continue;
+    const match = route.pattern.exec(pathname);
+    if (!match) continue;
+    const params: Record<string, string> = {};
+    route.paramNames.forEach((name, i) => {
+      params[name] = decodeURIComponent(match[i + 1]!);
+    });
+    return { operationId: route.entry.operationId, registry: route.entry.registry, params };
+  }
+  return undefined;
+}
+
+// ============================================================================
+// Handler dispatch — empty until T4.2/T4.3/T4.4/T7.x/T10.x register into it.
+// ============================================================================
+
+export type RouteHandler = (
+  request: Request,
+  env: Env,
+  params: Readonly<Record<string, string>>,
+  body: unknown,
+) => Promise<Response>;
+
+const HANDLERS: Partial<Record<OperationId, RouteHandler>> = {};
+
+/** Downstream tasks call this once, at module load, to wire a real handler
+ * in for an operation this router already knows how to route to. Throws on
+ * a duplicate registration — a silent overwrite would hide a real bug (two
+ * modules both claiming the same operationId) far more cheaply than this
+ * check does. */
+export function registerHandler(operationId: OperationId, handler: RouteHandler): void {
+  if (HANDLERS[operationId]) {
+    throw new Error(`registerHandler: ${operationId} is already registered`);
+  }
+  HANDLERS[operationId] = handler;
+}
+
+// Test-only: router.test.ts needs to reset registrations between cases
+// without every other suite file's module-load-time registerHandler() calls
+// piling up across the shared module instance vitest reuses within a file.
+export function clearHandlersForTesting(): void {
+  for (const key of Object.keys(HANDLERS)) delete HANDLERS[key as OperationId];
+}
+
+function jsonError(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+}
+
+export async function handleRequest(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  const match = matchRoute(request.method, url.pathname);
+  if (!match) {
+    const err = buildApiError("not_found", { message: "No such route." });
+    return jsonError(err.status, err.body);
+  }
+
+  let body: unknown = undefined;
+  const schema = REQUEST_SCHEMAS[match.operationId];
+  if (schema) {
+    try {
+      body = await request.clone().json();
+    } catch {
+      const err = buildApiError("invalid_request", { message: "Request body is not valid JSON." });
+      return jsonError(err.status, err.body);
+    }
+    const errors = validateRequestBody(schema, body);
+    if (errors.length > 0) {
+      const err = buildApiError("invalid_request", { details: { errors } });
+      return jsonError(err.status, err.body);
+    }
+  }
+
+  const handler = HANDLERS[match.operationId];
+  if (!handler) {
+    return new Response(`${match.operationId} not yet implemented`, { status: 501 });
+  }
+  return handler(request, env, match.params, body);
+}
+
+// ============================================================================
+// DO addressing (§4: "the API Worker never talks to a platform directly; it
+// always routes through the owning client's DO by ID").
+// ============================================================================
+
+/** `clients.id` (a stable UUID, C1.1) is the Durable Object name — the same
+ * clientId every RPC call already carries (C1.5's `ConnectArgs`/`SendArgs`/…
+ * all key off it), so re-addressing the same client always resolves to the
+ * same object regardless of which route or Worker instance is handling the
+ * request. */
+export function clientSessionId(env: Env, clientId: string): DurableObjectId {
+  return env.CLIENT_SESSION.idFromName(clientId);
+}
+
+export function clientSessionStub(env: Env, clientId: string) {
+  return env.CLIENT_SESSION.get(clientSessionId(env, clientId));
+}
