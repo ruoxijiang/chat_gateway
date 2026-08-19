@@ -5,11 +5,9 @@
   "version": "0.0.0",
   "description": "API Worker — all business logic, OAuth AS (design-spec.md §4). May import @chat-gateway/core, never packages/core's decrypt path.",
   "dependencies": {
+    "@chat-gateway/adapter-mock": "workspace:*",
     "@chat-gateway/contracts": "workspace:*",
     "@chat-gateway/core": "workspace:*"
-  },
-  "devDependencies": {
-    "@chat-gateway/adapter-mock": "workspace:*"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

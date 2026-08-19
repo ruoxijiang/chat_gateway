@@ -47,16 +47,15 @@ importers:
 
   apps/api:
     dependencies:
+      '@chat-gateway/adapter-mock':
+        specifier: workspace:*
+        version: link:../../packages/adapters/mock
       '@chat-gateway/contracts':
         specifier: workspace:*
         version: link:../../contracts
       '@chat-gateway/core':
         specifier: workspace:*
         version: link:../../packages/core
-    devDependencies:
-      '@chat-gateway/adapter-mock':
-        specifier: workspace:*
-        version: link:../../packages/adapters/mock
 
   apps/mcp: {}
 

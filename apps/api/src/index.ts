@@ -1,11 +1,12 @@
-import { ClientSessionDO } from "@chat-gateway/core";
 import { handleInboundQueueBatch } from "./inbound-queue-consumer.js";
 import { handleRequest } from "./router.js";
 
 // Re-exported so wrangler's durable_objects binding (apps/api/wrangler.jsonc)
-// can resolve the class from this Worker's main script. Real behaviour is
-// T3.2's job — see packages/core/src/do/client-session-do.ts.
-export { ClientSessionDO };
+// can resolve the class from this Worker's main script. T4.2: this is the
+// apps/api subclass (client-session-do.ts), not packages/core's class
+// directly — the subclass is where MockAdapter gets wired in as the
+// production default (see that file's header for why it can't live in core).
+export { ClientSessionDO } from "./client-session-do.js";
 
 export default {
   // T4.1: every C1.2 route now dispatches through the router (§8's full

@@ -189,8 +189,9 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
   private readonly inFlightSends = new Map<string, Promise<RpcResult<SendOk>>>();
   private adapterFactory: () => PlatformAdapter = () => {
     throw new Error(
-      "ClientSessionDO: no PlatformAdapterFactory registered. Production adapter selection (by clients.platform) " +
-        "is a later phase's job (Phase 4/5) — tests must call setAdapterFactoryForTesting() first.",
+      "ClientSessionDO: no PlatformAdapterFactory registered. A production subclass must call " +
+        "configureAdapterFactory() from its own constructor (apps/api/src/client-session-do.ts) " +
+        "before any RPC that touches the adapter — tests call the same method directly.",
     );
   };
   /** T3.4: how many inbound events this incarnation has enqueued so far —
@@ -228,18 +229,32 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     });
   }
 
-  // ==========================================================================
-  // Test-only surface — not part of ClientSessionRpc (C1.5). Mirrors
-  // packages/adapters/mock's precedent for a clearly-named, clearly-scoped
-  // test seam rather than a constructor-injection hack (Cloudflare calls
-  // `new ClientSessionDO(ctx, env)` with a fixed signature at runtime, so
-  // there is no other seam for swapping in MockAdapter).
-  // ==========================================================================
-
-  setAdapterFactoryForTesting(factory: () => PlatformAdapter): void {
+  /**
+   * The adapter-selection seam — used by both a production subclass and
+   * tests, not "test-only" despite this method having originally been named
+   * `setAdapterFactoryForTesting` (T4.2 review: Cloudflare calls `new
+   * ClientSessionDO(ctx, env)` with a fixed signature at runtime, so there is
+   * no constructor-injection point from outside this class — but a *subclass*
+   * IS a real seam, and is exactly what apps/api/src/client-session-do.ts
+   * uses this method for: its constructor calls this once, immediately after
+   * `super()`, to wire `MockAdapter` in as the production default (the only
+   * adapter that exists pre-Phase-5 — WeChat's real adapter is unbuilt).
+   * `packages/core` cannot default to `MockAdapter` itself:
+   * `@chat-gateway/adapter-mock` already depends on `@chat-gateway/core`
+   * (its own package.json), so the reverse edge would be a circular
+   * workspace dependency — the subclass, in `apps/api` (which can depend on
+   * both), is the only place this composition can live without restructuring
+   * package boundaries.
+   */
+  configureAdapterFactory(factory: () => PlatformAdapter): void {
     this.adapterFactory = factory;
     this.adapter = undefined;
   }
+
+  // ==========================================================================
+  // Test-only surface — not part of ClientSessionRpc (C1.5), and (unlike
+  // configureAdapterFactory above) genuinely never called by production code.
+  // ==========================================================================
 
   /** T3.4: overrides `env.INBOUND_QUEUE` for a test — see `queueOverride`'s
    * header. */

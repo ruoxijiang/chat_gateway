@@ -61,14 +61,14 @@ function stubFor(id: string) {
 
 /** Injects a fresh MockAdapter into the DO instance the stub currently
  * addresses. Must be called (again, after any eviction) before an RPC that
- * needs the adapter — the factory is heap-only by design (T3.2's own
- * "Test-only surface" header comment). */
+ * needs the adapter — the factory is heap-only by design (never persisted;
+ * `configureAdapterFactory()`'s own doc comment, client-session-do.ts). */
 async function injectMockAdapter(
   stub: ReturnType<typeof stubFor>,
   options?: ConstructorParameters<typeof MockAdapter>[0],
 ) {
   await runInDurableObject<ClientSessionDO, void>(stub, (instance) => {
-    instance.setAdapterFactoryForTesting(() => new MockAdapter(options));
+    instance.configureAdapterFactory(() => new MockAdapter(options));
   });
 }
 
@@ -260,7 +260,7 @@ describe("send", () => {
 
     let sendMessageCalls = 0;
     await runInDurableObject<ClientSessionDO, void>(stub, (instance) => {
-      instance.setAdapterFactoryForTesting(() => {
+      instance.configureAdapterFactory(() => {
         const adapter = new MockAdapter();
         const original = adapter.sendMessage.bind(adapter);
         adapter.sendMessage = (...args: Parameters<typeof original>) => {
@@ -302,7 +302,7 @@ describe("errResult() detail redaction (review round 1, T3.2 — the §12 module
     await seedClient();
     const stub = stubFor(clientId);
     await runInDurableObject<ClientSessionDO, void>(stub, (instance) => {
-      instance.setAdapterFactoryForTesting(() => {
+      instance.configureAdapterFactory(() => {
         const adapter = new MockAdapter();
         adapter.connect = () => Promise.reject(new Error("platform rejected: Bearer abcd1234efgh5678wxyz"));
         return adapter;
@@ -491,7 +491,7 @@ describe("beginPairing / submitVerifyCode / subscribePairing", () => {
 
     let beginPairingCalls = 0;
     await runInDurableObject<ClientSessionDO, void>(stub, (instance) => {
-      instance.setAdapterFactoryForTesting(() => {
+      instance.configureAdapterFactory(() => {
         const adapter = new MockAdapter({ pairingOutcome: "success" });
         const original = adapter.beginPairing.bind(adapter);
         adapter.beginPairing = (...args: Parameters<typeof original>) => {
@@ -706,7 +706,7 @@ describe("inbound event production (T3.4: DO producer half of the inbound queue 
     const queue = capturingQueue();
 
     await runInDurableObject<ClientSessionDO, void>(stub, (instance) => {
-      instance.setAdapterFactoryForTesting(() => adapter);
+      instance.configureAdapterFactory(() => adapter);
       instance.setQueueForTesting(queue);
     });
     await stub.connectClient({ clientId, reason: "user_request" });
@@ -759,7 +759,7 @@ describe("inbound event production (T3.4: DO producer half of the inbound queue 
     const queue = capturingQueue();
 
     await runInDurableObject<ClientSessionDO, void>(stub, (instance) => {
-      instance.setAdapterFactoryForTesting(() => adapter);
+      instance.configureAdapterFactory(() => adapter);
       instance.setQueueForTesting(queue);
     });
     await stub.connectClient({ clientId, reason: "user_request" });
@@ -801,7 +801,7 @@ describe("inbound event production (T3.4: DO producer half of the inbound queue 
     const queue = capturingQueue();
 
     await runInDurableObject<ClientSessionDO, void>(stub, (instance) => {
-      instance.setAdapterFactoryForTesting(() => adapter);
+      instance.configureAdapterFactory(() => adapter);
       instance.setQueueForTesting(queue);
     });
 
@@ -839,7 +839,7 @@ describe("inbound event production (T3.4: DO producer half of the inbound queue 
     const queue = capturingQueue();
 
     await runInDurableObject<ClientSessionDO, void>(stub, (instance) => {
-      instance.setAdapterFactoryForTesting(() => adapter);
+      instance.configureAdapterFactory(() => adapter);
       instance.setQueueForTesting(queue);
     });
     await stub.connectClient({ clientId, reason: "user_request" });
@@ -872,7 +872,7 @@ describe("inbound event production (T3.4: DO producer half of the inbound queue 
     const adapter = new MockAdapter();
 
     await runInDurableObject<ClientSessionDO, void>(stub, (instance) => {
-      instance.setAdapterFactoryForTesting(() => adapter);
+      instance.configureAdapterFactory(() => adapter);
       instance.setQueueForTesting({
         send: () => Promise.reject(new Error("simulated queue outage")),
       });
