@@ -63,9 +63,21 @@ export function matchRoute(method: string, pathname: string): RouteMatch | undef
     const match = route.pattern.exec(pathname);
     if (!match) continue;
     const params: Record<string, string> = {};
-    route.paramNames.forEach((name, i) => {
-      params[name] = decodeURIComponent(match[i + 1]!);
-    });
+    // T4.1 round-1 review: `URL` does not reject malformed percent-encoding
+    // (a lone trailing `%` passes through into `.pathname` verbatim), so
+    // `decodeURIComponent` can throw `URIError` here — confirmed
+    // reproducible against a real request (`GET /v1/clients/%`); left
+    // uncaught it would blow past every C1.2 error envelope as an
+    // unhandled exception. A route whose path param can't be decoded is
+    // treated the same as a route that doesn't match at all — falls
+    // through to `handleRequest`'s 404, not a 500.
+    try {
+      route.paramNames.forEach((name, i) => {
+        params[name] = decodeURIComponent(match[i + 1]!);
+      });
+    } catch {
+      continue;
+    }
     return { operationId: route.entry.operationId, registry: route.entry.registry, params };
   }
   return undefined;

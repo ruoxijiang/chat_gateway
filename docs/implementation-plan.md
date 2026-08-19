@@ -943,6 +943,32 @@ exists, so both swap in against a suite that already passes.
 - **Implementation**: typed router, `clientId → DO id` via `idFromName` on a
   stable client UUID, request/response validation generated from C1.2.
 - **Depends on**: C1.2, T2.7, T3.2.
+- **DEVIATION, adopted (T4.1 round-1 review, 2026-08-19):** "request/response
+  validation generated from C1.2" shipped as **request-body validation,
+  hand-mirrored from C1.2** (`apps/api/src/request-validation.ts`), not
+  generated, and with **no response validation at all** yet. Neither
+  narrowing was disclosed in a plan/spec doc when the code landed — only in
+  that file's own header comment — which the review correctly flagged as a
+  CLAUDE.md §4 process gap (the doc note is supposed to land with the code,
+  not be inferable only from a source comment). Recorded here after the
+  fact, per that same rule, rather than left silent going forward.
+  Reasoning, unchanged from the original comment: `openapi-typescript`
+  (already used for `openapi-types.ts`) only emits compile-time TS types,
+  not a runtime validator, and adding a generic JSON-Schema-runtime library
+  (ajv or similar) is a new third-party dependency subject to `CLAUDE.md`
+  §7's install-review process — out of proportion for the five request
+  bodies Phase 4 needs validated so far (`createClient`, `submitVerifyCode`,
+  `sendMessage`, `setTyping`; `uploadMedia`'s multipart body and the four
+  auth-registry JSON bodies are explicitly out of this task's scope, see
+  that file's header). Kept honest against drift by a cross-check test
+  (`test/request-validation.test.ts`) that re-parses `openapi.yaml`'s own
+  text, the same technique `contracts/auth.route-table.test.ts` already
+  uses for `ROUTE_SCOPE_TABLE`. Response validation is deferred, not
+  dropped: there is nothing to validate yet — no handler produces a real
+  response body until T4.2/T4.3 land — so it is each of those tasks'
+  responsibility to validate its own response shape against C1.2 as it
+  builds the real handler, not a gap T4.1 could have meaningfully filled
+  with no response to check.
 
 ### T4.2 [BUILD] Client lifecycle endpoints
 - **Tests first**: full lifecycle against `MockAdapter` including every pairing

@@ -12,19 +12,36 @@ describe("findOutboundFetchUsage (inline good/bad inputs)", () => {
     ['fetch("https://weixin.qq.com")', "bare call"],
     ["await fetch(url, { method: 'POST' })", "awaited call with options"],
     ["const res = fetch(\n  url,\n)", "call split across lines"],
+    // Round-1 review: the original version's "preceded by `.` or a word
+    // character" exclusion (meant only to spare SELF.fetch/stub.fetch, per
+    // git history) was broad enough to blind the check to exactly the
+    // bypasses that matter — a real platform call dressed up as a member
+    // access. These three must all still flag after the fix.
+    ["await SELF.fetch(url)", "member-access call is not exempt just for being dotted"],
+    ["await stub.fetch(request)", "same — a DO stub's own fetch is still a real network call"],
+    ["await self.fetch(\"https://weixin.qq.com\")", "the global-scope alias for fetch()"],
+    ["await globalThis.fetch(\"https://weixin.qq.com\")", "another global-scope alias"],
   ];
   it.each(bad)("flags: %s (%s)", (snippet) => {
     expect(findOutboundFetchUsage(snippet)).toBe(true);
   });
 
   const good = [
-    ["await SELF.fetch(url)", "the vitest-pool-workers test helper, not a bare call"],
-    ["await stub.fetch(request)", "a Durable Object stub's own fetch handler, not a network call"],
     ["const refetchData = () => {}", "an identifier that merely contains the word fetch"],
+    ["async fetch(request: Request, env: Env): Promise<Response> {", "the Workers ExportedHandler.fetch() method declaration itself"],
     ["", "empty file"],
   ];
   it.each(good)("does not flag: %s (%s)", (snippet) => {
     expect(findOutboundFetchUsage(snippet)).toBe(false);
+  });
+
+  // Disclosed, unfixed limitation (documented in no-outbound-fetch.mjs's own
+  // header, same class as no-bare-console.mjs's comment-blindness): this is
+  // a text scan, not a parser, so aliasing evades it. Asserted here so the
+  // gap is visible and intentional, not silently reintroduced as "fixed"
+  // later without anyone noticing it never was.
+  it("known gap: aliasing fetch to another name before calling it is NOT detected", () => {
+    expect(findOutboundFetchUsage("const f = fetch; f(url)")).toBe(false);
   });
 });
 

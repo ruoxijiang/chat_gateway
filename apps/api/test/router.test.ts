@@ -49,12 +49,18 @@ describe("router-drift: every C1.2 path is routed", () => {
     expect(match?.params).toEqual({ id: "u-1", cid: "c-1", cvid: "cv-1" });
   });
 
-  it("covers exactly ROUTE_SCOPE_TABLE's 23 operations, no more, no fewer", () => {
-    const matched = new Set(
-      ROUTE_SCOPE_TABLE.map((e) => matchRoute(e.method, concretePath(e.path))?.operationId).filter(Boolean),
-    );
-    expect(matched.size).toBe(ROUTE_SCOPE_TABLE.length);
+  it("ROUTE_SCOPE_TABLE itself has no duplicate operationId (round-1 review: the preceding it.each block proves every entry matches ITSELF correctly, which can't detect two entries accidentally sharing one operationId — this checks the data, not the router)", () => {
+    const ids = ROUTE_SCOPE_TABLE.map((e) => e.operationId);
+    expect(new Set(ids).size).toBe(ids.length);
   });
+
+  // No two of the 23 templates can ambiguously match the same concrete path:
+  // each `{param}` segment compiles to `[^/]+`, which can never cross a
+  // literal `/`, so two templates only collide if they have the identical
+  // segment *count* and *shape* end to end — verified by hand across all 23
+  // entries (round-1 review) rather than asserted here, since building a
+  // synthetic colliding route table just to exercise this would test a
+  // fixture, not the real one.
 });
 
 describe("router-drift: no route exists outside C1.2's registry (§2 non-goals, mechanically)", () => {
@@ -77,6 +83,15 @@ describe("handleRequest — dispatch", () => {
     expect(response.status).toBe(404);
     const body = await response.json();
     expect(body).toMatchObject({ error: { code: "not_found" } });
+  });
+
+  it("round-1 review regression: malformed percent-encoding in a path param is a clean 404, not an uncaught URIError", async () => {
+    // `URL` does not reject a lone trailing `%` — it survives into
+    // `.pathname` verbatim, and `decodeURIComponent` throws on it. Before
+    // the fix this call threw all the way out of handleRequest instead of
+    // producing any Response at all.
+    const response = await handleRequest(new Request("https://example.com/v1/clients/%"), env);
+    expect(response.status).toBe(404);
   });
 
   it("a matched operation with no registered handler is 501, naming the operation", async () => {

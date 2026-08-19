@@ -6,24 +6,39 @@
 // not a parser — same disclosed limitation (a `fetch(` inside a comment
 // still flags; false positives are the safe direction for this check).
 //
-// Two exclusions, both needed because "declares a method named fetch" and
-// "calls a function named fetch" are textually identical at the call site
-// and only distinguishable by what comes immediately around them:
-//   1. `fetch(` immediately preceded by `.` or a word character (a negative
-//      lookbehind, not just `\b` — `\b` alone treats "." as a boundary too)
-//      — excludes `SELF.fetch(...)` (the vitest-pool-workers test helper)
-//      and any Durable Object stub's own `stub.fetch(...)` RPC-style call,
-//      neither of which is an outbound network call to a platform host.
-//   2. `fetch(` immediately followed by a bare identifier then `:` — the
-//      shape of a TS parameter's type annotation (`fetch(request: Request`)
-//      — excludes the Workers `ExportedHandler.fetch(request, env)` method
-//      *declaration* apps/api/src/index.ts itself must have. A real call's
-//      first argument is never `identifier:` (that's only valid syntax
-//      inside a parameter list or an object literal, and an object literal
-//      argument starts with `{`, not a bare identifier).
+// **Round-1 review fix**: the original version excluded `fetch(` whenever it
+// was preceded by `.` or any word character, meant to let through
+// `SELF.fetch(...)`/`stub.fetch(...)` — but nothing in real apps/api/src
+// actually calls either of those (confirmed: grep finds zero `.fetch(`
+// call sites outside test files, which this check never scans). That broad
+// exclusion instead silently let through the exact bypasses that matter —
+// `self.fetch(...)`, `globalThis.fetch(...)`, or any `x.fetch(...)` alias —
+// which is precisely how a real platform call dressed up to look
+// "member-style" would evade this check. Fixed by dropping that exclusion
+// entirely: this check now flags **every** `fetch(` call, dotted or not,
+// erring toward the same "false positives are the safe direction" the file
+// header already commits to. The one remaining exclusion (declaration
+// shape, below) stays, because `apps/api/src/index.ts`'s own
+// `ExportedHandler.fetch(request: Request, ...)` method declaration is a
+// real, permanent false positive otherwise, not a hypothetical one.
+//
+// Still-disclosed, unfixed limitation (same class as no-bare-console.mjs's
+// comment-blindness): aliasing defeats this regardless of the exclusion
+// rule — `const f = fetch; f(url)` never contains the literal substring
+// `fetch(`, so no text-scanning check catches it. Fixing that would need a
+// real parser, out of proportion for this check (same reasoning
+// no-bare-console.mjs's own header already gives for its own blind spot).
+//
+// `fetch(` immediately followed by a bare identifier then `:` is excluded —
+// the shape of a TS parameter's type annotation (`fetch(request: Request`)
+// — because that's the Workers `ExportedHandler.fetch(request, env)` method
+// *declaration* apps/api/src/index.ts must have. A real call's first
+// argument is never `identifier:` (only valid inside a parameter list or an
+// object literal, and an object literal argument starts with `{`, not a
+// bare identifier).
 import { scanTsFiles } from "./_scan-files.mjs";
 
-const FETCH_CALL = /(?<![.\w])fetch\s*\((?!\s*\w+\s*:)/;
+const FETCH_CALL = /\bfetch\s*\((?!\s*\w+\s*:)/;
 
 /** @param {string} sourceText @returns {boolean} */
 export function findOutboundFetchUsage(sourceText) {

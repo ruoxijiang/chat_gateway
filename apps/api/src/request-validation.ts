@@ -111,7 +111,15 @@ function validateObject(schema: ObjectSchema, value: unknown, path: string): str
       errors.push(`${path}.${key} is not a recognized property`);
       continue;
     }
-    if (obj[key] === undefined) continue; // required-check above already covers absence
+    // Unreachable from the real HTTP path (round-1 review): `body` always
+    // comes from `request.clone().json()` in router.ts, and JSON.parse can
+    // never produce an own-property whose value is `undefined` — only a
+    // direct unit-test call to validateRequestBody() with a hand-built
+    // object can hit this. Kept anyway: the required-check above already
+    // covers true key absence, so a present-but-undefined value falling
+    // through to validateField() would misreport it as a type mismatch
+    // rather than skip it cleanly.
+    if (obj[key] === undefined) continue;
     errors.push(...validateField(field, obj[key], `${path}.${key}`));
   }
   return errors;
