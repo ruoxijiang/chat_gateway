@@ -19,7 +19,17 @@ import { badRequest, jsonOk, lookupAuthorizedClient, unauthenticated, wireErrorR
 import { clientSessionStub, jsonError, registerHandler } from "../router.js";
 
 /** S0.4's recommendation (schema.sql's own `Attachment.size_bytes` comment):
- * 10 MiB hard maximum, well under the DO memory ceiling. */
+ * 10 MiB hard maximum, well under the DO memory ceiling.
+ *
+ * Round-1 review (T4.3): this check runs *after* `request.formData()` has
+ * already fully buffered the upload — `formData()` has to parse the whole
+ * multipart body before `file.size` exists, so an oversized upload from any
+ * authenticated caller pays that parse/allocation cost before getting a
+ * clean `413`. Not an open-ended DoS (Cloudflare's own platform-level
+ * request-size ceiling bounds the real worst case), but this comment is the
+ * disclosure that this cap is not the first line of defense the code
+ * layout might suggest — a streaming multipart parser that could reject
+ * mid-stream would be, and isn't worth building for phase 4. */
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 
 registerHandler("uploadMedia", async (request, env) => {
@@ -56,6 +66,15 @@ registerHandler("uploadMedia", async (request, env) => {
   // becomes the adapter's mime... defaulting to application/octet-stream."
   const mime = file.type.length > 0 ? file.type : "application/octet-stream";
 
+  // No compensation across this DO call -> R2 put -> D1 insert sequence
+  // (round-1 review, T4.3, disclosed rather than silently accepted): if the
+  // adapter call succeeds but the R2 put or D1 insert below throws, the
+  // caller sees a 500 with no attachment row, and (for a real future
+  // adapter that pushes to a platform CDN) a live upload with nothing on
+  // our side to show for it. Today's only adapter (MockAdapter) has no
+  // external side effect from this call, so the worst case is an orphaned
+  // R2 object — real but low-severity; not worth a saga/rollback for a
+  // phase-4 dev-auth vertical slice.
   const result = await clientSessionStub(env, client.id).uploadMedia({ clientId: client.id, bytes, mime });
   if (!result.ok) return wireErrorResponse(result.error);
 

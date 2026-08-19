@@ -81,6 +81,10 @@ export interface MessageRow {
   content_type: string;
   body: string | null;
   attachment_id: string | null;
+  /** T4.3 addition (schema.sql's own "Correction" comment has the full
+   *  reasoning) — outbound attachment messages only, internal to the
+   *  idempotency-replay check, never returned over the wire. */
+  caption: string | null;
   external_id: string | null;
   idempotency_key: string | null;
   sent_at: number;

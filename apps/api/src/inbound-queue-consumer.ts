@@ -208,6 +208,7 @@ async function consumeOne(message: Message<string>, env: InboundQueueConsumerEnv
         // R2 persistence of inbound attachments is T5.5's job, not T3.4's
         // (wire.ts InboundEventEnvelope.message.attachment's own comment).
         attachment_id: null,
+        caption: null,
         external_id: externalId,
         idempotency_key: null,
         sent_at: envelope.message.sentAt,

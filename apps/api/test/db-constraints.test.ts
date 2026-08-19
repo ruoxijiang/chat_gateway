@@ -70,6 +70,7 @@ function baseMessage() {
     content_type: "text",
     body: "hi",
     attachment_id: null,
+    caption: null,
     sent_at: now,
     created_at: now,
   };
@@ -159,6 +160,7 @@ describe("messages outbound dedup: UNIQUE(client_id, idempotency_key)", () => {
         content_type: "text",
         body: "hi",
         attachment_id: null,
+        caption: null,
         sent_at: Date.now(),
         created_at: Date.now(),
         direction: "outbound",

@@ -687,6 +687,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
         content_type: args.content.type,
         body: args.content.type === "text" ? args.content.text : null,
         attachment_id: args.content.type === "text" ? null : (args.content.attachment.id ?? null),
+        caption: args.content.type === "text" ? null : (args.content.caption ?? null),
         external_id: receipt.externalId ?? null,
         idempotency_key: args.idempotencyKey,
         sent_at: receipt.sentAt,
@@ -926,10 +927,20 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
 
   /** Added T4.3 — see `UploadMediaArgs`'s doc comment (wire.ts) for why this
    *  exists. A thin relay: the handler already buffered and size-capped the
-   *  upload, so this method's only job is reaching the adapter. No status
-   *  gating (openapi.yaml's `uploadMedia` route declares no `423`, unlike
-   *  `send`/`setTyping` — the gateway's own R2 copy and the platform CDN
-   *  push are treated as independent concerns here). */
+   *  upload, so this method's only job is reaching the adapter.
+   *
+   *  No reauth-cooldown gating, unlike `send`/`setTyping`. Round-1 review
+   *  (T4.3): §11's rule ("pauses all API calls for that client for an hour")
+   *  reads as covering this too — `adapter.uploadMedia` is exactly as much
+   *  a platform call as `adapter.setTyping`, and the earlier framing here
+   *  ("the gateway's own R2 copy and the platform CDN push are independent
+   *  concerns") didn't actually engage with that. The real reason this is
+   *  left ungated is narrower: `openapi.yaml`'s `uploadMedia` route (C1.2,
+   *  FINAL) declares no `423` response, so gating it now would mean either
+   *  returning an error shape no caller is contractually told to expect, or
+   *  reopening C1.2 to add one — both bigger than this review round's
+   *  scope. Left as a known, disclosed gap rather than silently
+   *  "independent concerns" reasoning that doesn't hold up. */
   async uploadMedia(args: UploadMediaArgs): Promise<RpcResult<UploadMediaOk>> {
     await this.ready;
     const mismatch = this.clientIdMismatch<UploadMediaOk>(args.clientId);

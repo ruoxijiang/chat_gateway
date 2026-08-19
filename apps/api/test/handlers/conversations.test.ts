@@ -324,6 +324,41 @@ describe("sendMessage (POST /v1/conversations/{id}/messages)", () => {
     expect(body.attachment_id).toBe(attachmentId);
   });
 
+  it("a repeated Idempotency-Key with the same attachment but a different caption is 409, not a silent match (round-1 review fix)", async () => {
+    const conversationId = await seedConversation();
+    await connectClient();
+    const attachmentId = crypto.randomUUID();
+    const now = Date.now();
+    await insertAttachment(env.DB, {
+      id: attachmentId,
+      client_id: clientId,
+      r2_key: `${clientId}/${attachmentId}`,
+      content_type: "image/png",
+      size_bytes: 1234,
+      platform_ref_blob: null,
+      key_id: null,
+      created_at: now,
+    });
+    const idempotencyKey = crypto.randomUUID();
+    const headers = { ...devAuthHeaders(userId, [clientId]), "content-type": "application/json", "Idempotency-Key": idempotencyKey };
+
+    const first = await SELF.fetch(`https://example.com/v1/conversations/${conversationId}/messages`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ content: { type: "image", attachment_id: attachmentId, caption: "first caption" } }),
+    });
+    expect(first.status).toBe(202);
+
+    const second = await SELF.fetch(`https://example.com/v1/conversations/${conversationId}/messages`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ content: { type: "image", attachment_id: attachmentId, caption: "a different caption" } }),
+    });
+    expect(second.status).toBe(409);
+    const body = (await second.json()) as { error: { code: string } };
+    expect(body.error.code).toBe("idempotency_key_conflict");
+  });
+
   it("404 when attachment_id names no attachment of this client's", async () => {
     const conversationId = await seedConversation();
     await connectClient();
@@ -345,6 +380,27 @@ describe("setTyping (POST /v1/conversations/{id}/typing)", () => {
       body: JSON.stringify({ on: true }),
     });
     expect(response.status).toBe(401);
+  });
+
+  it("404 for an unobserved conversation id", async () => {
+    const response = await SELF.fetch(`https://example.com/v1/conversations/${crypto.randomUUID()}/typing`, {
+      method: "POST",
+      headers: { ...devAuthHeaders(userId, [clientId]), "content-type": "application/json" },
+      body: JSON.stringify({ on: true }),
+    });
+    expect(response.status).toBe(404);
+  });
+
+  it("403 for a real client of this user's not covered by the grant", async () => {
+    const conversationId = await seedConversation();
+    const response = await SELF.fetch(`https://example.com/v1/conversations/${conversationId}/typing`, {
+      method: "POST",
+      headers: { ...devAuthHeaders(userId, []), "content-type": "application/json" },
+      body: JSON.stringify({ on: true }),
+    });
+    expect(response.status).toBe(403);
+    const body = (await response.json()) as { error: { code: string } };
+    expect(body.error.code).toBe("client_not_in_grant");
   });
 
   it("204s on success (MockAdapter's default capabilities.typing is true)", async () => {
@@ -377,6 +433,23 @@ describe("listContacts (GET /v1/conversations/{id}/contacts)", () => {
     const conversationId = await seedConversation();
     const response = await SELF.fetch(`https://example.com/v1/conversations/${conversationId}/contacts`);
     expect(response.status).toBe(401);
+  });
+
+  it("404 for an unobserved conversation id", async () => {
+    const response = await SELF.fetch(`https://example.com/v1/conversations/${crypto.randomUUID()}/contacts`, {
+      headers: devAuthHeaders(userId, [clientId]),
+    });
+    expect(response.status).toBe(404);
+  });
+
+  it("403 for a real client of this user's not covered by the grant", async () => {
+    const conversationId = await seedConversation();
+    const response = await SELF.fetch(`https://example.com/v1/conversations/${conversationId}/contacts`, {
+      headers: devAuthHeaders(userId, []),
+    });
+    expect(response.status).toBe(403);
+    const body = (await response.json()) as { error: { code: string } };
+    expect(body.error.code).toBe("client_not_in_grant");
   });
 
   it("200s with an empty page when the conversation has no participants", async () => {

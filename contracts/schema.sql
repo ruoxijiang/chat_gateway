@@ -190,6 +190,21 @@ CREATE TABLE messages (
   body             TEXT,
   attachment_id    TEXT REFERENCES attachments(id),
 
+  -- Correction (T4.3, 2026-08-19): `AttachmentContentInput.caption`
+  -- (openapi.yaml, `sendMessage`'s request body) was always accepted but had
+  -- nowhere to persist — `body` is contractually "null for attachment
+  -- messages" (Message.body's own description), so it cannot double as
+  -- caption storage without contradicting that. Found by T4.3 round-1
+  -- review: without this column, a replayed `Idempotency-Key` carrying the
+  -- same `attachment_id` but a *different* caption was indistinguishable
+  -- from a true replay — `idempotency_key_conflict` could never fire for a
+  -- caption-only difference, silently treating it as a match. Outbound
+  -- attachment messages only; NULL for text messages and for attachment
+  -- messages sent with no caption. Never returned over the wire (`Message`
+  -- has no `caption` field, `additionalProperties: false`) — internal to
+  -- the idempotency-replay check (`sendMatchesReplay`, apps/api).
+  caption          TEXT,
+
   -- Inbound: the platform's own message ID (WeChat: message_id / msg_id).
   -- Outbound: NULL until the platform assigns one (if it ever does); the
   -- durable outbound identity is idempotency_key, not external_id.

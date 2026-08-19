@@ -348,7 +348,15 @@ export async function updateContextTokenIfNewest(
  * external_id` values. Callers pass that array already parsed. An empty
  * array short-circuits to an empty page — an `IN ()` clause is invalid SQL,
  * and a participant-less conversation legitimately has none to page
- * through. */
+ * through.
+ *
+ * `externalIds.length` is unbounded here (round-1 review, T4.3, disclosed):
+ * a conversation with a very large `participants` array binds a matching
+ * number of `IN (...)` placeholders, which could hit D1/SQLite's own
+ * bound-parameter ceiling. Every value is still bound, never interpolated —
+ * no injection risk, purely a scale edge case — and no WeChat group size
+ * makes it likely today; worth a cap if a platform with much larger groups
+ * lands. */
 export async function listContactsByExternalIds(
   db: D1Database,
   clientId: string,
@@ -418,9 +426,9 @@ export async function insertMessage(db: D1Database, row: MessageRow): Promise<vo
   await db
     .prepare(
       `INSERT INTO messages (
-        id, conversation_id, client_id, direction, content_type, body, attachment_id,
+        id, conversation_id, client_id, direction, content_type, body, attachment_id, caption,
         external_id, idempotency_key, sent_at, status, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
       row.id,
@@ -430,6 +438,7 @@ export async function insertMessage(db: D1Database, row: MessageRow): Promise<vo
       row.content_type,
       row.body,
       row.attachment_id,
+      row.caption,
       row.external_id,
       row.idempotency_key,
       row.sent_at,

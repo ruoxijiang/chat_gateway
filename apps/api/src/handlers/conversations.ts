@@ -24,6 +24,7 @@ import {
   type MessageRow,
 } from "@chat-gateway/core";
 import { buildApiError } from "@chat-gateway/core/errors";
+import { checkCapability } from "@chat-gateway/core/capability-gate";
 import type { OutboundContent } from "@chat-gateway/contracts/adapter";
 import type { components } from "@chat-gateway/contracts/openapi-types";
 import { buildContactWire, buildConversationWire, buildMessageWire } from "../conversation-view.js";
@@ -91,10 +92,8 @@ registerHandler("listConversations", async (request, env, params) => {
     // here, not silently left as a TODO.
     const healthResult = await clientSessionStub(env, clientId).getHealth({ clientId });
     if (!healthResult.ok) return wireErrorResponse(healthResult.error);
-    if (!healthResult.health.capabilities.roster) {
-      const err = buildApiError("capability_unsupported", { message: 'This platform adapter does not support "roster".', details: { capability: "roster" } });
-      return jsonError(err.status, err.body);
-    }
+    const capabilityError = checkCapability(healthResult.health.capabilities, "roster");
+    if (capabilityError) return jsonError(capabilityError.status, capabilityError.body);
   }
 
   const fetched = await listConversationsForClient(env.DB, clientId, {
@@ -167,7 +166,15 @@ registerHandler("listMessages", async (request, env, params) => {
  * `messages.idempotency_key` is unique per client only (schema.sql), not per
  * (client, conversation), so a caller reusing a key against a different
  * conversation is a real conflict, not a valid replay, even if the content
- * happens to be byte-identical. */
+ * happens to be byte-identical.
+ *
+ * Round-1 review (T4.3, 2026-08-19): the attachment branch originally
+ * compared only `type`/`attachment_id`, silently treating a caption-only
+ * difference as a matching replay — a caller retrying the same attachment
+ * with a *different* caption got the original receipt back with no
+ * indication their new caption was never sent. Fixed by persisting
+ * `caption` (`messages.caption`, schema.sql's own "Correction" comment) and
+ * comparing it here too. */
 function sendMatchesReplay(
   row: MessageRow,
   conversationId: string,
@@ -175,7 +182,11 @@ function sendMatchesReplay(
 ): boolean {
   if (row.conversation_id !== conversationId) return false;
   if (content.type === "text") return row.content_type === "text" && row.body === content.text;
-  return row.content_type === content.type && row.attachment_id === content.attachment_id;
+  return (
+    row.content_type === content.type &&
+    row.attachment_id === content.attachment_id &&
+    row.caption === (content.caption ?? null)
+  );
 }
 
 registerHandler("sendMessage", async (request, env, params, body) => {
