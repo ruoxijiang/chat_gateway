@@ -1313,6 +1313,34 @@ describe("alarm() — demand-scaled poll loop (T3.3, design-spec §4.1/§4.2)", 
     expect(delivered).toEqual(cycles.map((_, i) => `wx-msg-alarm-${i}`));
   });
 
+  it("registerInterest() landing mid-firing is not clobbered by that firing's own end-of-loop re-arm (round-1 review regression)", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    // A real (if short) delay so registerInterest() has a genuine window to
+    // land while this firing's single cycle is suspended on pollOnce() —
+    // not a contrived interleaving, exactly what T6.2's future webhook/MCP
+    // interest wiring will produce if it happens to fire mid-poll.
+    const adapter = new MockAdapter({ inboundDelayMs: 50 });
+    adapter.scriptPollCycles([[pollMessage(0)]]);
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => instance.configureAdapterFactory(() => adapter));
+    const connect = await stub.connectClient({ clientId, reason: "user_request" });
+    expect(connect.ok).toBe(true);
+    // Idle tier (no interest registered yet) — this is the firing whose
+    // rearm plan must NOT ignore the registerInterest() call landing during
+    // it, per the assertion below.
+    const firing = runDurableObjectAlarm(stub);
+    const interest = await stub.registerInterest({ clientId, ttlMs: 5 * 60_000 });
+    expect(interest.ok).toBe(true);
+    expect(await firing).toBe(true);
+
+    const after = await runInDurableObject<ClientSessionDO, DebugState>(stub, (instance) => instance.getDebugStateForTesting());
+    // Before the round-1 fix, alarm()'s rearm plan used an `interest`
+    // snapshot captured before the loop started (still idle at that
+    // point) — nextPollAt would land minutes out instead of the hot
+    // cadence registerInterest() actually asked for.
+    expect(after.health.nextPollAt! - Date.now()).toBeLessThan(60_000);
+  });
+
   it("backs off after a poll failure — the re-armed cadence is slower than the base hot cadence, and the firing runs only one cycle", async () => {
     await seedClient();
     const stub = stubFor(clientId);

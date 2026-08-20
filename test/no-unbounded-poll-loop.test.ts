@@ -14,6 +14,17 @@ import { describe, expect, it } from "vitest";
 // whole file, is what keeps it a real assertion about §4.1's actual concern
 // instead of a blunt rule that would also have to special-case
 // consumePairingEvents away.
+//
+// Known limitation (review round 1, T3.3), not fixed here: this check only
+// sees `while(true)`/`for(;;)` written literally inside `alarm()`'s own
+// method body. A future refactor that moves the polling loop into a
+// helper method `alarm()` calls would make this test vacuously pass even
+// if that helper contained the forbidden pattern — the check is textual,
+// not a real call-graph analysis. Accepted for now: `alarm()` is a single
+// small method by design (this file's own third `it()` below pins the
+// exact bounded-loop shape it should contain), so a helper-hiding refactor
+// would be a deliberate, visible change to review, not an accidental one
+// this test would need to catch silently.
 
 const SOURCE_PATH = "packages/core/src/do/client-session-do.ts";
 const ANTI_PATTERNS = [/while\s*\(\s*true\s*\)/, /for\s*\(\s*;\s*;\s*\)/];

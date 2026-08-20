@@ -308,9 +308,10 @@ export interface PollCycleResult {
    *  the input cursor on a quiet cycle. */
   cursor: string | null;
   /** How many inbound messages this cycle delivered via `onInboundMessage`.
-   *  Purely informational (health/observability) — the caller does not use
-   *  this to decide anything, since delivery already happened by the time
-   *  this resolves. */
+   *  Not consumed by anything yet (T3.3's `alarm()` discards it) — reserved
+   *  for a future health/observability consumer, not a promise one already
+   *  exists. Never used to decide anything: delivery already happened
+   *  (via `onInboundMessage`) by the time this resolves. */
   delivered: number;
 }
 

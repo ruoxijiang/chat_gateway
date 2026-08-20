@@ -913,6 +913,26 @@ the plan, and nothing in Phase 4 depends on it.
   error. The L2 harness with incarnation detection is the only thing that catches
   it, and it is also the least transferable work in the plan if OQ5 fails
   (plan §2).
+- **DEVIATION, adopted (T3.3 round-1 review, 2026-08-20):** the L1
+  static-analysis check's actual scope is narrower than this entry's own
+  "no unbounded loop in the DO package" wording — it checks specifically
+  `alarm()`'s own method body (brace-matched, `test/no-unbounded-poll-loop.
+  test.ts`), not every file under `packages/core/src/do/`. A literal
+  whole-package grep would also have to special-case `consumePairingEvents`'
+  pre-existing `for (;;)` (draining a `PairingSession` generator, bounded by
+  the pairing TTL — a different device than eviction-clock-relevant polling,
+  not the anti-pattern §4.1 names). Scoping to `alarm()` is deliberate, not
+  an oversight, but this entry never said so; recorded here per CLAUDE.md §4
+  rather than left as a silent gap between plan wording and shipped test.
+- **T3.3 status (2026-08-20): L0 and L1 done and green** (`poll-scheduler.ts`
+  + `poll-scheduler.test.ts`; `alarm()`/`registerInterest()` +
+  `client-session-do.test.ts`'s new describe blocks;
+  `no-unbounded-poll-loop.test.ts`), two review rounds converged. **L2 not
+  done** — per `spikes/s0.3-do-eviction/README.md`'s own documented
+  limitation, no tool available to the implementing agent can run `wrangler
+  deploy`; a human has to drive the real deployed-dev-env characterization
+  run before this task's L2 acceptance criteria can be observably met. This
+  task is not fully closed until that happens.
 
 ### T3.4 [BUILD] Inbound event path (DO → Queue → D1)
 - **Implements contract**: **C1.5** (queue envelopes), **C1.1**.

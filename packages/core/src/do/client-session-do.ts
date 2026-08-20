@@ -77,7 +77,7 @@ import { redactString } from "../redact/redact.js";
 import { SafeLogger } from "../redact/safe-logger.js";
 import { shouldWriteThroughHealth } from "./health-throttle.js";
 import { InMemoryPairingRegistry } from "./pairing-registry.js";
-import { nextPollPlan } from "./poll-scheduler.js";
+import { nextPollPlan, type InterestState, type PollSchedulerState } from "./poll-scheduler.js";
 
 // DurableObject<Env = Cloudflare.Env> defaults its env generic to the
 // ambient, globally-mergeable Cloudflare.Env — the same interface
@@ -408,6 +408,23 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
   // Internal helpers
   // ==========================================================================
 
+  /** `nextPollPlan`'s two mutable inputs, read live off DO state every time
+   * — never snapshotted and reused across an `await` (review round 1,
+   * T3.3: a snapshot taken before `alarm()`'s cycle loop went stale by the
+   * time the loop's own rearm plan needed it, since another RPC can run to
+   * completion on this instance while the loop is suspended on an await).
+   * Also the single place these two object shapes get constructed, so
+   * `poll-scheduler.ts`'s own claim to be "the executable form of the
+   * table, not a second source of truth" has one real call-site pattern to
+   * back it, not three ad hoc ones. */
+  private schedulerState(): PollSchedulerState {
+    return { consecutiveFailures: this.health.consecutiveFailures };
+  }
+
+  private interestState(): InterestState {
+    return { expiresAt: this.interestExpiresAt };
+  }
+
   private getOrCreateAdapter(): PlatformAdapter {
     if (!this.adapter) {
       this.adapter = this.adapterFactory();
@@ -602,11 +619,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     // failed nondeterministically until this was changed from `Date.now()`
     // to a computed delay).
     if (state === "connected" && !wasConnected) {
-      const plan = nextPollPlan(
-        { consecutiveFailures: this.health.consecutiveFailures },
-        Date.now(),
-        { expiresAt: this.interestExpiresAt },
-      );
+      const plan = nextPollPlan(this.schedulerState(), Date.now(), this.interestState());
       this.health.nextPollAt = Date.now() + plan.cadenceMs;
       await this.persistHealth(false);
       await this.ctx.storage.setAlarm(this.health.nextPollAt);
@@ -1115,27 +1128,54 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     }
 
     const adapter = this.getOrCreateAdapter();
-    const interest: { expiresAt: number | null } = { expiresAt: this.interestExpiresAt };
-    const firingPlan = nextPollPlan({ consecutiveFailures: this.health.consecutiveFailures }, Date.now(), interest);
+    // Deliberately NOT captured once and reused for both the firing plan
+    // and the rearm plan below (review round 1, T3.3): `pollOnce` awaits
+    // real I/O, and Workers RPC lets another method (registerInterest(),
+    // disconnect()) run to completion on this same instance while this
+    // await is suspended — DO methods are not mutually exclusive across
+    // await points, the same reasoning `send()`'s inFlightSends guard
+    // exists for. If the rearm plan used a snapshot taken before the loop,
+    // a registerInterest() call that lands mid-firing (exactly what T6.2's
+    // future webhook/MCP wiring will do — a listener attaching right as a
+    // scheduled poll happens to fire) would have its "wake up immediately"
+    // effect silently overwritten by this method's own end-of-firing
+    // re-arm, computed against stale (pre-registration) interest state.
+    // Re-reading `this.interestExpiresAt` fresh for the rearm plan — the
+    // same treatment `consecutiveFailures` already got — closes that.
+    const firingPlan = nextPollPlan(this.schedulerState(), Date.now(), this.interestState());
 
     for (let cycle = 0; cycle < firingPlan.cyclesThisFiring; cycle++) {
       try {
         const result = await adapter.pollOnce(this.pollCursor);
         this.pollCursor = result.cursor;
-        // Rule 3: persist immediately, every cycle — not batched, not
-        // deferred to this method's return.
-        await this.ctx.storage.put("pollCursor", this.pollCursor);
         this.health.lastSuccessfulPollAt = Date.now();
         this.health.consecutiveFailures = 0;
         this.health.lastErrorCode = null;
       } catch (e) {
         this.health.consecutiveFailures += 1;
         this.health.lastErrorCode = detailFromError(e);
+        // Rule 3: persist immediately, every cycle — not batched, not
+        // deferred to this method's return. Cursor AND the health fields
+        // that just changed (review round 1, T3.3: an eviction between
+        // this cycle and the loop's natural end must not silently reset
+        // backoff progress against a platform that is actively failing).
+        await this.ctx.storage.put("pollCursor", this.pollCursor);
+        await this.ctx.storage.put("health", this.health);
         break;
       }
+      await this.ctx.storage.put("pollCursor", this.pollCursor);
+      await this.ctx.storage.put("health", this.health);
     }
 
-    const rearmPlan = nextPollPlan({ consecutiveFailures: this.health.consecutiveFailures }, Date.now(), interest);
+    // Re-check status: a concurrent disconnect()/setStatus() transition
+    // could have run (and cancelled the alarm) while this firing's loop
+    // was suspended on an await above (review round 1, T3.3) — re-arming
+    // here would undo that cancellation for a client with nothing left to
+    // poll. Bounded either way (the next firing's guard above would just
+    // no-op), but not arming it at all is strictly more correct.
+    if (this.status !== "connected") return;
+
+    const rearmPlan = nextPollPlan(this.schedulerState(), Date.now(), this.interestState());
     this.health.nextPollAt = Date.now() + rearmPlan.cadenceMs;
     await this.persistHealth(false);
     await this.ctx.storage.setAlarm(this.health.nextPollAt);
