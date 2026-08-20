@@ -41,11 +41,12 @@
 # yet built) will need the same `CsrfToken` parameter when it lands — not
 # added here pre-emptively, to avoid committing a route's shape ahead of the
 # task that actually builds it. A missing/mismatched token is `400
-# invalid_request` (the `router` layer per `auth.ts`'s
-# `ERROR_CODE_OWNERSHIP` — request-shape validation before any handler
-# runs), not folded into `Forbidden`, whose description is specifically
-# scoped to OAuth scope/grant checks and would be overloaded by a third,
-# unrelated meaning.
+# invalid_request` per `auth.ts`'s `ERROR_CODE_OWNERSHIP` — request-shape
+# validation, checked before the mutating logic in the handler runs (in
+# `apps/ui`, which has no separate router module, that means inside
+# `handleLogout` itself, ahead of any `SessionProvider` call) — not folded
+# into `Forbidden`, whose description is specifically scoped to OAuth
+# scope/grant checks and would be overloaded by a third, unrelated meaning.
 #
 # CORRECTION (T4.2, 2026-08-19 — two, same implementation; see
 # docs/contracts/README.md's C1.5 row for the wire.ts half of each):
@@ -1371,14 +1372,28 @@ components:
     CsrfToken:
       name: X-CSRF-Token
       in: header
-      required: true
+      # Not `required: true` at the OpenAPI level (round-1 T7.1 review,
+      # 2026-08-20): OpenAPI 3.1 has no "required unless X" construct, and
+      # marking this unconditionally required would mismatch the one case
+      # this parameter is deliberately NOT enforced — a caller with no
+      # `cg_session` cookie at all (`/logout` on an already-logged-out
+      # session), which stays a plain idempotent `204` with no CSRF check,
+      # per this operation's own description below. A strict client
+      # generated from `required: true` would wrongly treat the header as
+      # mandatory on every call. The conditional rule is prose-only; see
+      # `description`.
+      required: false
       description: >-
         T7.1 addition (see file header's ADDITION note) — double-submit CSRF
         proof, required on every mutating `sessionCookie`-authenticated
-        route. Must equal the `cg_csrf` cookie value `/login` set for this
-        session. Missing or mismatched ⇒ `400 invalid_request`, not `401`
-        (the session cookie itself may be perfectly valid — this is a
-        separate proof of same-origin intent, not an authentication check).
+        route **whenever a session cookie is present**. Must equal the
+        `cg_csrf` cookie value `/login` set for this session. Missing or
+        mismatched while a session cookie IS present ⇒ `400
+        invalid_request`, not `401` (the session cookie itself may be
+        perfectly valid — this is a separate proof of same-origin intent,
+        not an authentication check). Omit entirely when there is no
+        session cookie to protect (e.g. logging out an already-ended
+        session) — that case is not a CSRF check, it's a no-op.
       schema:
         type: string
     IdempotencyKey:

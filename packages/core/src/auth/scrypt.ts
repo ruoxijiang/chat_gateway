@@ -15,11 +15,14 @@
 // `Buffer.prototype.toString(encoding)` resolve to a narrower overload
 // (found by hand: `tsc` rejected `buf.toString("base64")` with "Expected 0
 // arguments, but got 1"). Converting to plain Uint8Array immediately after
-// every node:crypto call sidesteps the whole ambiguity — and matches
-// packages/core/src/crypto/key-ring.ts's own bytesToBase64/base64ToBytes
-// convention (duplicated locally, not imported, to keep auth/ decoupled
-// from crypto/'s internals — both are two-line functions).
+// every node:crypto call sidesteps the whole ambiguity.
 import { randomBytes, scrypt as scryptCallback, timingSafeEqual } from "node:crypto";
+// T7.1 round-1 review (2026-08-20): these were duplicated locally on the
+// theory that auth/ should stay decoupled from crypto/'s "internals" — but
+// bytesToBase64/base64ToBytes are already public exports of a sibling
+// module in this same package, not internals; importing them is an
+// ordinary same-package import, not a layering risk. Reusing them instead.
+import { base64ToBytes, bytesToBase64 } from "../crypto/key-ring.js";
 
 const SCRYPT_N = 16384; // cost — 2^14, OWASP's current minimum recommendation
 const SCRYPT_R = 8; // block size
@@ -32,16 +35,6 @@ const KEY_BYTES = 64;
 // exceeding a raised-without-noticing default.
 const SCRYPT_MAXMEM = 32 * 1024 * 1024;
 const ZERO_SALT = new Uint8Array(SALT_BYTES);
-
-function base64ToBytes(b64: string): Uint8Array {
-  return Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-}
-
-function bytesToBase64(bytes: Uint8Array): string {
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary);
-}
 
 function scrypt(password: string, salt: Uint8Array, keylen: number, N: number, r: number, p: number): Promise<Uint8Array> {
   return new Promise((resolve, reject) => {

@@ -46,7 +46,7 @@ export default defineConfig({
       // number up is a deliberate local/reviewed action, not a side effect
       // of a CI run.
       thresholds: {
-        lines: 99.1,
+        lines: 99.39,
         autoUpdate: true,
       },
     },

@@ -1061,7 +1061,7 @@ export interface components {
         Cursor: string;
         /** @description Maximum items in the page. */
         Limit: number;
-        /** @description T7.1 addition (see file header's ADDITION note) — double-submit CSRF proof, required on every mutating `sessionCookie`-authenticated route. Must equal the `cg_csrf` cookie value `/login` set for this session. Missing or mismatched ⇒ `400 invalid_request`, not `401` (the session cookie itself may be perfectly valid — this is a separate proof of same-origin intent, not an authentication check). */
+        /** @description T7.1 addition (see file header's ADDITION note) — double-submit CSRF proof, required on every mutating `sessionCookie`-authenticated route **whenever a session cookie is present**. Must equal the `cg_csrf` cookie value `/login` set for this session. Missing or mismatched while a session cookie IS present ⇒ `400 invalid_request`, not `401` (the session cookie itself may be perfectly valid — this is a separate proof of same-origin intent, not an authentication check). Omit entirely when there is no session cookie to protect (e.g. logging out an already-ended session) — that case is not a CSRF check, it's a no-op. */
         CsrfToken: string;
         /** @description **Required on every send.** Caller-generated, unique per logical send, ≤255 chars; persisted to `messages.idempotency_key` and unique-constrained per client (`UNIQUE(client_id, idempotency_key)`, C1.1). Outbound-queue retries reuse it (§5/§6/§10) — without it a retry duplicates the message on the platform. Absent ⇒ `428`, not a server-generated substitute. */
         IdempotencyKey: string;
@@ -1716,9 +1716,9 @@ export interface operations {
     logout: {
         parameters: {
             query?: never;
-            header: {
-                /** @description T7.1 addition (see file header's ADDITION note) — double-submit CSRF proof, required on every mutating `sessionCookie`-authenticated route. Must equal the `cg_csrf` cookie value `/login` set for this session. Missing or mismatched ⇒ `400 invalid_request`, not `401` (the session cookie itself may be perfectly valid — this is a separate proof of same-origin intent, not an authentication check). */
-                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            header?: {
+                /** @description T7.1 addition (see file header's ADDITION note) — double-submit CSRF proof, required on every mutating `sessionCookie`-authenticated route **whenever a session cookie is present**. Must equal the `cg_csrf` cookie value `/login` set for this session. Missing or mismatched while a session cookie IS present ⇒ `400 invalid_request`, not `401` (the session cookie itself may be perfectly valid — this is a separate proof of same-origin intent, not an authentication check). Omit entirely when there is no session cookie to protect (e.g. logging out an already-ended session) — that case is not a CSRF check, it's a no-op. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
             };
             path?: never;
             cookie?: never;
