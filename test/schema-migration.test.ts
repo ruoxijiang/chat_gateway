@@ -56,6 +56,16 @@ function namedIndexes(db: DatabaseSync): { name: string; sql: string }[] {
 // schema's CHECK clauses can nest one level (e.g. `CHECK (is_admin IN (0,
 // 1))`), so a balanced-paren scan is used rather than a `[^)]*` regex, which
 // would truncate at the first inner `)`.
+//
+// Known limitation (round-2 review, T3.3's L2 run, 2026-08-20), not fixed
+// here: the scan counts every `(`/`)` including ones inside a quoted string
+// literal, so a CHECK clause containing a literal paren in a string constant
+// (e.g. `CHECK (note NOT LIKE '%(deprecated)%')`) would desync the depth
+// counter. No CHECK clause in contracts/schema.sql does this today (all are
+// `IN (...)` over bare tokens/numbers) — accepted for now, same "textual,
+// not a real parser" tradeoff as test/no-unbounded-poll-loop.test.ts's own
+// documented limitation, for the same reason: adding a full SQL tokenizer
+// for one drift test isn't worth it while nothing exercises the gap.
 function checkClausesOf(db: DatabaseSync, table: string): string[] {
   const row = db
     .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?")
@@ -104,6 +114,25 @@ function uniqueColumnSetsOf(db: DatabaseSync, table: string): string[] {
   return sets.sort();
 }
 
+// Round-2 review finding: none of the checks above surface FOREIGN KEY
+// clauses — a migration that silently dropped a REFERENCES constraint
+// (column stays, enforcement disappears) would pass every check so far.
+// PRAGMA foreign_key_list is structural (table/from-column/to-column/
+// on-delete/on-update), so it doesn't depend on how the constraint was
+// spelled (inline `REFERENCES` vs. a table-level `FOREIGN KEY(...)`).
+function foreignKeysOf(db: DatabaseSync, table: string): string[] {
+  const rows = db.prepare(`PRAGMA foreign_key_list(${table})`).all() as {
+    table: string;
+    from: string;
+    to: string;
+    on_update: string;
+    on_delete: string;
+  }[];
+  return rows
+    .map((r) => `${r.from}->${r.table}.${r.to} update:${r.on_update} delete:${r.on_delete}`)
+    .sort();
+}
+
 // Relies on lexicographic sort matching numeric order, which only holds
 // because every migration filename is zero-padded to 4 digits — asserted
 // here so a future non-padded or non-numeric-prefixed file in migrations/
@@ -131,6 +160,7 @@ describe("migrations/ (applied in order) matches contracts/schema.sql (C1.1 drif
       expect(columnsOf(fromMigrations, table)).toEqual(columnsOf(fromContract, table));
       expect(checkClausesOf(fromMigrations, table)).toEqual(checkClausesOf(fromContract, table));
       expect(uniqueColumnSetsOf(fromMigrations, table)).toEqual(uniqueColumnSetsOf(fromContract, table));
+      expect(foreignKeysOf(fromMigrations, table)).toEqual(foreignKeysOf(fromContract, table));
     }
     expect(namedIndexes(fromMigrations)).toEqual(namedIndexes(fromContract));
   });
