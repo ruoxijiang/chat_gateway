@@ -754,6 +754,18 @@ the setting now and re-adding it later.
 - **Done when**: those pass, plus a drift test asserting the applied schema
   matches `contracts/schema.sql`.
 - **Depends on**: T2.3, C1.1.
+- **Correction (`docs/decisions/0004-migrations-append-only.md`, found via
+  T3.3's L2 run, 2026-08-20)**: this task's original discipline — keep
+  `migrations/0001_init.sql` byte-identical to `contracts/schema.sql` by
+  editing it in place whenever the schema changes — only holds before the
+  first real deploy. T4.2 and T4.3 both followed it correctly and it still
+  produced a real bug: the real dev D1 database, migrated once on
+  2026-08-18, silently never received either post-deploy column, because
+  Wrangler tracks "applied" by filename and both edits landed inside the
+  already-applied `0001_init.sql`. Migrations are append-only from here on
+  (`0001_init.sql` is now frozen; schema changes land as new `000N_*.sql`
+  files); the drift test now replays the full migration sequence instead of
+  diffing one file. See the decision doc for full detail.
 
 ### T2.5 [BUILD] Redaction module — **ships before the first adapter line**
 - **Tests first** (L0): a property/fuzz suite feeding synthetic secrets — bearer

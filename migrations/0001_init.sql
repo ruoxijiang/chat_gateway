@@ -1,8 +1,16 @@
 -- Chat Gateway — D1 schema (C1.1)
 -- Status: FINAL, signed off rj, 2026-08-18. See docs/contracts/README.md for
--- review history. migrations/0001_init.sql is derived mechanically from this
--- file (T2.4) — a copy, not a re-transcription; drift between them is a bug.
+-- review history.
 -- Implements: design-spec.md §5, §7, §10, §12, §13.
+--
+-- Correction (decision 0004, 2026-08-20): this file no longer mirrors
+-- contracts/schema.sql. It is frozen at what was actually applied to the
+-- real dev database on 2026-08-18 — later schema changes land as new
+-- migrations/000N_*.sql files instead (see migrations/0002_clients_label.sql,
+-- migrations/0003_messages_caption.sql). contracts/schema.sql stays the
+-- current full declarative schema; the applied-schema-matches-the-contract
+-- property now holds across the whole migrations/ sequence, not this one
+-- file alone. Full reasoning: docs/decisions/0004-migrations-append-only.md.
 --
 -- Conventions:
 --   - All IDs are TEXT (UUIDv4, generated application-side), except
@@ -56,14 +64,6 @@ CREATE TABLE clients (
   status                    TEXT NOT NULL CHECK (
                                status IN ('pairing', 'connected', 'disconnected', 'needs_reauth')
                              ),
-
-  -- Correction (T4.2, 2026-08-19): openapi.yaml's CreateClientRequest has
-  -- always accepted an optional `label` ("human label for the UI, e.g.
-  -- 'Alice's WeChat'"), but this table had no column to persist it into —
-  -- found implementing T4.2's createClient handler, which would otherwise
-  -- have had to silently discard a field the request schema promises to
-  -- accept. Nullable: existing/unlabelled clients have none.
-  label                     TEXT,
 
   -- Encrypted credential blob + rotation support (design-spec §12: "add a
   -- key_id column so keys can be rotated without a data migration").
@@ -189,21 +189,6 @@ CREATE TABLE messages (
   content_type     TEXT NOT NULL, -- 'text' | 'image' | 'file' | 'video' | 'voice'
   body             TEXT,
   attachment_id    TEXT REFERENCES attachments(id),
-
-  -- Correction (T4.3, 2026-08-19): `AttachmentContentInput.caption`
-  -- (openapi.yaml, `sendMessage`'s request body) was always accepted but had
-  -- nowhere to persist — `body` is contractually "null for attachment
-  -- messages" (Message.body's own description), so it cannot double as
-  -- caption storage without contradicting that. Found by T4.3 round-1
-  -- review: without this column, a replayed `Idempotency-Key` carrying the
-  -- same `attachment_id` but a *different* caption was indistinguishable
-  -- from a true replay — `idempotency_key_conflict` could never fire for a
-  -- caption-only difference, silently treating it as a match. Outbound
-  -- attachment messages only; NULL for text messages and for attachment
-  -- messages sent with no caption. Never returned over the wire (`Message`
-  -- has no `caption` field, `additionalProperties: false`) — internal to
-  -- the idempotency-replay check (`sendMatchesReplay`, apps/api).
-  caption          TEXT,
 
   -- Inbound: the platform's own message ID (WeChat: message_id / msg_id).
   -- Outbound: NULL until the platform assigns one (if it ever does); the

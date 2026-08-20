@@ -29,9 +29,13 @@ describe("migrations smoke", () => {
     // T2.4's idempotency requirement.
     await expect(applyD1Migrations(env.DB, env.TEST_MIGRATIONS)).resolves.toBeUndefined();
 
-    const { results } = await env.DB.prepare("SELECT name FROM d1_migrations").all<{
+    const { results } = await env.DB.prepare("SELECT name FROM d1_migrations ORDER BY id").all<{
       name: string;
     }>();
-    expect(results).toEqual([{ name: "0001_init.sql" }]);
+    expect(results).toEqual([
+      { name: "0001_init.sql" },
+      { name: "0002_clients_label.sql" },
+      { name: "0003_messages_caption.sql" },
+    ]);
   });
 });

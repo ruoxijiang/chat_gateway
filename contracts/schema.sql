@@ -1,7 +1,10 @@
 -- Chat Gateway — D1 schema (C1.1)
 -- Status: FINAL, signed off rj, 2026-08-18. See docs/contracts/README.md for
--- review history. migrations/0001_init.sql is derived mechanically from this
--- file (T2.4) — a copy, not a re-transcription; drift between them is a bug.
+-- review history. This file is the current, full, declarative schema — kept
+-- up to date directly. It is NOT migrations/0001_init.sql's mirror anymore
+-- (decision 0004, 2026-08-20: docs/decisions/0004-migrations-append-only.md)
+-- — the applied-schema-matches-this-file property now holds across the
+-- whole migrations/ directory in order, not one migration file alone.
 -- Implements: design-spec.md §5, §7, §10, §12, §13.
 --
 -- Conventions:
