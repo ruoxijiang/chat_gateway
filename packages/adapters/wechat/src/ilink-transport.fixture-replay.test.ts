@@ -10,10 +10,14 @@ import { assertByteEquivalent, assertUrlEquivalent, loadFixture, scriptedFetch }
 // the corpus was recorded under the real "bot" app-id.
 const APP_ID = "bot";
 const EXCLUDE_HEADERS = new Set(["X-WECHAT-UIN"]);
-const EXCLUDE_BODY_KEYS = new Set(["base_info"]);
+const FIXTURE_BASE_INFO = { channel_version: "0.0.1-spike", bot_agent: "chat-gateway-spike/0.0.1" };
 
 function bodyOf(init: RequestInit | undefined): unknown {
   return init?.body ? JSON.parse(init.body as string) : undefined;
+}
+
+function replayTransport(fetchImpl: typeof fetch, initialBotToken?: string): IlinkTransport {
+  return new IlinkTransport({ appId: APP_ID, fetchImpl, initialBotToken, baseInfo: FIXTURE_BASE_INFO });
 }
 
 describe("fixture replay: get_bot_qrcode", () => {
@@ -29,7 +33,7 @@ describe("fixture replay: get_bot_qrcode", () => {
     expect(call.init?.method).toBe(fixture.request.method);
     expect(assertUrlEquivalent(fixture.request.url, String(call.input), new Set())).toEqual([]);
     expect(assertByteEquivalent("headers", fixture.request.headers, call.init?.headers, EXCLUDE_HEADERS)).toEqual([]);
-    expect(assertByteEquivalent("body", fixture.request.body, bodyOf(call.init), EXCLUDE_BODY_KEYS)).toEqual([]);
+    expect(assertByteEquivalent("body", fixture.request.body, bodyOf(call.init), new Set())).toEqual([]);
     // get_bot_qrcode precedes having a bot_token — Authorization must be
     // absent entirely, not just excluded from comparison (§14's common
     // headers table: "omitted for the QR-issuance call").
@@ -97,17 +101,13 @@ describe("fixture replay: getupdates", () => {
   it("matches fixtures/ilink/11-getupdates-1786973765116.json byte-for-byte", async () => {
     const fixture = loadFixture("11-getupdates-1786973765116.json");
     const { fetchImpl, calls } = scriptedFetch([{ status: 200, body: fixture.response.body }]);
-    const transport = new IlinkTransport({
-      appId: APP_ID,
-      fetchImpl,
-      initialBotToken: "test-bot-token-for-replay",
-    });
+    const transport = replayTransport(fetchImpl, "test-bot-token-for-replay");
 
     const result = await transport.getUpdates("");
 
     const call = calls[0]!;
     expect(assertByteEquivalent("headers", fixture.request.headers, call.init?.headers, EXCLUDE_HEADERS)).toEqual([]);
-    expect(assertByteEquivalent("body", fixture.request.body, bodyOf(call.init), EXCLUDE_BODY_KEYS)).toEqual([]);
+    expect(assertByteEquivalent("body", fixture.request.body, bodyOf(call.init), new Set())).toEqual([]);
     expect(result).toEqual(fixture.response.body);
   });
 });
@@ -127,11 +127,7 @@ describe("fixture replay: sendmessage", () => {
   it("matches fixtures/ilink/13-sendmessage-file-1786974643019.json byte-for-byte (the corrected envelope)", async () => {
     const fixture = loadFixture("13-sendmessage-file-1786974643019.json");
     const { fetchImpl, calls } = scriptedFetch([{ status: 200, body: fixture.response.body }]);
-    const transport = new IlinkTransport({
-      appId: APP_ID,
-      fetchImpl,
-      initialBotToken: "test-bot-token-for-replay",
-    });
+    const transport = replayTransport(fetchImpl, "test-bot-token-for-replay");
 
     const fixtureMsg = (fixture.request.body as { msg: Record<string, unknown> }).msg;
     const result = await transport.sendMessage({
@@ -155,7 +151,7 @@ describe("fixture replay: sendmessage", () => {
 
     const call = calls[0]!;
     expect(assertByteEquivalent("headers", fixture.request.headers, call.init?.headers, EXCLUDE_HEADERS)).toEqual([]);
-    expect(assertByteEquivalent("body", fixture.request.body, bodyOf(call.init), EXCLUDE_BODY_KEYS)).toEqual([]);
+    expect(assertByteEquivalent("body", fixture.request.body, bodyOf(call.init), new Set())).toEqual([]);
     expect(result).toEqual(fixture.response.body);
   });
 });
@@ -164,11 +160,7 @@ describe("fixture replay: getuploadurl", () => {
   it("matches fixtures/ilink/11-getuploadurl-1786973791952.json byte-for-byte", async () => {
     const fixture = loadFixture("11-getuploadurl-1786973791952.json");
     const { fetchImpl, calls } = scriptedFetch([{ status: 200, body: fixture.response.body }]);
-    const transport = new IlinkTransport({
-      appId: APP_ID,
-      fetchImpl,
-      initialBotToken: "test-bot-token-for-replay",
-    });
+    const transport = replayTransport(fetchImpl, "test-bot-token-for-replay");
 
     const result = await transport.getUploadUrl({
       filekey: "s02-spike-1786973791952",
@@ -183,7 +175,7 @@ describe("fixture replay: getuploadurl", () => {
 
     const call = calls[0]!;
     expect(assertByteEquivalent("headers", fixture.request.headers, call.init?.headers, EXCLUDE_HEADERS)).toEqual([]);
-    expect(assertByteEquivalent("body", fixture.request.body, bodyOf(call.init), EXCLUDE_BODY_KEYS)).toEqual([]);
+    expect(assertByteEquivalent("body", fixture.request.body, bodyOf(call.init), new Set())).toEqual([]);
     expect(result).toEqual(fixture.response.body);
   });
 });
@@ -192,17 +184,13 @@ describe("fixture replay: msg/notifystart", () => {
   it("matches fixtures/ilink/11-notifystart-1786974641829.json byte-for-byte", async () => {
     const fixture = loadFixture("11-notifystart-1786974641829.json");
     const { fetchImpl, calls } = scriptedFetch([{ status: 200, body: fixture.response.body }]);
-    const transport = new IlinkTransport({
-      appId: APP_ID,
-      fetchImpl,
-      initialBotToken: "test-bot-token-for-replay",
-    });
+    const transport = replayTransport(fetchImpl, "test-bot-token-for-replay");
 
     await transport.notifyStart();
 
     const call = calls[0]!;
     expect(assertByteEquivalent("headers", fixture.request.headers, call.init?.headers, EXCLUDE_HEADERS)).toEqual([]);
-    expect(assertByteEquivalent("body", fixture.request.body, bodyOf(call.init), EXCLUDE_BODY_KEYS)).toEqual([]);
+    expect(assertByteEquivalent("body", fixture.request.body, bodyOf(call.init), new Set())).toEqual([]);
   });
 });
 

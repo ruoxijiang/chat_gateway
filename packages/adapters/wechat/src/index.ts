@@ -1,1 +1,8 @@
-export { IlinkTransport, type CredentialsState, type IlinkTransportOptions } from "./ilink-transport.js";
+export {
+  createIlinkTransport,
+  IlinkTransport,
+  type CredentialsState,
+  type CredentialsStore,
+  type IlinkRuntimeConfig,
+  type IlinkTransportOptions,
+} from "./ilink-transport.js";

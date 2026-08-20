@@ -738,7 +738,8 @@ pairing response may redirect subsequent calls to a per-account
 `baseurl`; an in-flight QR poll may also receive a `scaned_but_redirect`
 status with a new `redirect_host` — the client must follow it).
 
-**Common headers** on every request:
+**Common headers** on every JSON `POST` request (including the QR-issuance
+call, except that it has no `Authorization` before pairing):
 
 | Header | Value |
 |---|---|
@@ -750,14 +751,17 @@ status with a new `redirect_host` — the client must follow it).
 | `X-WECHAT-UIN` | base64 of a random uint32, regenerated per request |
 | `SKRouteTag` | optional; set when a routing tag is known (e.g. after an IDC redirect) |
 
-Every JSON body **except `get_bot_qrcode`** additionally carries a
+`get_qrcode_status` is a header-minimal `GET`: S0.2 recorded only
+`iLink-App-Id` and `iLink-App-ClientVersion`, with no request body. Every
+JSON `POST` body **except `get_bot_qrcode`** additionally carries a
 `base_info` object (`{channel_version, bot_agent}`) — `bot_agent` is a
 self-declared, UA-style identifier for observability/log-attribution only,
 not used for auth or routing. **Correction from an earlier draft (T5.1,
-2026-08-20):** this previously said every JSON body carried `base_info`.
-S0.2's live `get_bot_qrcode` fixture and its recording script both omit it;
-the service accepted that request, so the QR-issuance exception is the
-verified wire shape.
+2026-08-20):** this previously called the headers common to *every* request
+and said every JSON body carried `base_info`. S0.2's live
+`get_qrcode_status` fixture contains only the two iLink headers, while its
+`get_bot_qrcode` fixture and recording script both omit `base_info`; the
+service accepted both shapes, which are therefore the verified exceptions.
 
 **Pairing flow** (binds one WeChat user, via personal QR scan, as owner
 of one bot instance):

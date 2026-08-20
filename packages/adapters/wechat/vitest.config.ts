@@ -4,14 +4,10 @@ import { defineConfig } from "vitest/config";
 // IlinkTransport method takes an injected fetchImpl (never a real `fetch`
 // call in tests) — see src/ilink-transport.test.ts's fixture-replay suite,
 // which drives it against S0.2's recorded corpus. The "survives a
-// simulated DO restart" requirement (T5.1's Tests-first line) is satisfied
-// at this same L0 tier: IlinkTransport is deliberately constructible from
-// nothing but plain config (see its own file header for why), so
-// "restart" is legitimately just "construct a fresh instance from
-// whatever the caller last persisted" — no real DurableObjectStorage is
-// needed to prove that seam works. Real DO-storage wiring (persisting
-// clients.base_url) is a later task's concern (whichever task plugs this
-// transport into ClientSessionDO), not this package's.
+// simulated DO restart" requirement (T5.1's Tests-first line) is modeled
+// by loading an owning-DO credential store into a fresh transport instance.
+// The concrete encrypted D1 implementation lands with the pairing driver in
+// T5.2; this transport only knows the deliberately narrow store seam.
 export default defineConfig({
   test: {
     name: "adapter-wechat:L0",

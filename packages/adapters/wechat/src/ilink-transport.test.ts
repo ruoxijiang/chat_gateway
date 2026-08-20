@@ -6,7 +6,7 @@
 //  - the @unvalidated endpoints (no S0.2 fixture exists for these)
 //  - error paths (HTTP failure, CDN upload failure shapes)
 import { describe, expect, it } from "vitest";
-import { IlinkTransport } from "./ilink-transport.js";
+import { createIlinkTransport, IlinkTransport, type CredentialsState, type CredentialsStore } from "./ilink-transport.js";
 import { scriptedFetch } from "./test-fixtures.js";
 
 const APP_ID = "bot";
@@ -39,6 +39,15 @@ describe("iLink-App-Id", () => {
 
     expect((calls[0]!.init!.headers as Record<string, string>)["iLink-App-Id"]).toBe("some-other-app-id-entirely");
   });
+
+  it("reads the production app id from the Worker runtime binding", async () => {
+    const { fetchImpl, calls } = scriptedFetch([{ status: 200, body: { qrcode: "q", qrcode_img_content: "u" } }]);
+    const transport = await createIlinkTransport({ ILINK_APP_ID: "configured-app-id" }, { fetchImpl });
+
+    await transport.getBotQrcode(3);
+
+    expect((calls[0]!.init!.headers as Record<string, string>)["iLink-App-Id"]).toBe("configured-app-id");
+  });
 });
 
 describe("baseurl/bot_token persistence and simulated DO restart", () => {
@@ -58,16 +67,16 @@ describe("baseurl/bot_token persistence and simulated DO restart", () => {
       },
       { status: 200, body: { ret: 0 } }, // the subsequent notifyStart call
     ]);
-    const transport = new IlinkTransport({ appId: APP_ID, fetchImpl, onCredentialsChange: (s) => changes.push(s) });
+    const transport = new IlinkTransport({ appId: APP_ID, fetchImpl, onCredentialsChange: (s) => { changes.push(s); } });
 
     await transport.getQrcodeStatus("q".repeat(32));
     expect(transport.getCredentialsState()).toEqual({
       baseUrl: "https://redirected.ilinkai.weixin.qq.com",
       botToken: "secret-token-abc",
     });
-    // Fired once for the baseUrl change and once for the botToken change —
-    // both must have actually happened, not just the final state.
-    expect(changes.length).toBeGreaterThanOrEqual(2);
+    // One atomic snapshot prevents a slow first persistence write from
+    // overwriting a later token-bearing snapshot.
+    expect(changes).toEqual([{ baseUrl: "https://redirected.ilinkai.weixin.qq.com", botToken: "secret-token-abc" }]);
 
     await transport.notifyStart();
     const notifyStartUrl = new URL(String(calls[1]!.input));
@@ -94,12 +103,11 @@ describe("baseurl/bot_token persistence and simulated DO restart", () => {
         body: { ret: 0, status: "confirmed", baseurl: "https://ilinkai.weixin.qq.com", bot_token: "tok" },
       },
     ]);
-    const transport = new IlinkTransport({ appId: APP_ID, fetchImpl, onCredentialsChange: (s) => changes.push(s) });
+    const transport = new IlinkTransport({ appId: APP_ID, fetchImpl, onCredentialsChange: (s) => { changes.push(s); } });
 
     await transport.getQrcodeStatus("q".repeat(32));
 
-    // baseUrl unchanged (already the default) -> exactly one change (the
-    // bot_token adoption), not two.
+    // baseUrl unchanged (already the default) -> one atomic token update.
     expect(changes).toEqual([{ baseUrl: "https://ilinkai.weixin.qq.com", botToken: "tok" }]);
   });
 
@@ -112,8 +120,19 @@ describe("baseurl/bot_token persistence and simulated DO restart", () => {
     await expect(transport.getQrcodeStatus("q".repeat(32))).resolves.toBeDefined();
   });
 
-  it("survives a simulated DO restart: a fresh instance constructed from the last persisted state resumes against the switched baseurl/token", async () => {
-    let persisted: { baseUrl: string; botToken: string | undefined } | undefined;
+  it("survives a simulated DO restart: its durable credential store is read by a fresh instance", async () => {
+    class SimulatedDoCredentialStore implements CredentialsStore {
+      private value: CredentialsState = { baseUrl: "https://ilinkai.weixin.qq.com", botToken: undefined };
+
+      async load(): Promise<CredentialsState> {
+        return { ...this.value };
+      }
+
+      async save(state: CredentialsState): Promise<void> {
+        this.value = { ...state };
+      }
+    }
+    const store = new SimulatedDoCredentialStore();
     const pairingRun = scriptedFetch([
       {
         status: 200,
@@ -125,25 +144,20 @@ describe("baseurl/bot_token persistence and simulated DO restart", () => {
         },
       },
     ]);
-    const transportBeforeRestart = new IlinkTransport({
-      appId: APP_ID,
+    const transportBeforeRestart = await createIlinkTransport({ ILINK_APP_ID: APP_ID }, {
       fetchImpl: pairingRun.fetchImpl,
-      onCredentialsChange: (s) => {
-        persisted = s;
-      },
+      credentialsStore: store,
     });
     await transportBeforeRestart.getQrcodeStatus("q".repeat(32));
-    expect(persisted).toBeDefined();
+    expect(await store.load()).toEqual({ baseUrl: "https://redirected.ilinkai.weixin.qq.com", botToken: "secret-token-abc" });
 
     // "Restart": a brand new instance, as a DO reincarnation would
     // construct after reading clients.base_url/credential_blob fresh from
     // D1 — nothing carried over in memory from transportBeforeRestart.
     const afterRestart = scriptedFetch([{ status: 200, body: { ret: 0 } }]);
-    const transportAfterRestart = new IlinkTransport({
-      appId: APP_ID,
+    const transportAfterRestart = await createIlinkTransport({ ILINK_APP_ID: APP_ID }, {
       fetchImpl: afterRestart.fetchImpl,
-      initialBaseUrl: persisted!.baseUrl,
-      initialBotToken: persisted!.botToken,
+      credentialsStore: store,
     });
 
     await transportAfterRestart.notifyStart();

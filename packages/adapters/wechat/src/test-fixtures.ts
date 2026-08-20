@@ -54,9 +54,7 @@ function redactedLength(marker: string): number | undefined {
  *  - `excludeKeys`, this test suite's documented exclusion list
  *    (X-WECHAT-UIN, regenerated per request by design; SKRouteTag, never
  *    emitted by this transport — see ilink-transport.ts's own doc comment;
- *    any timestamp/nonce field; `base_info` entirely — see
- *    IlinkTransport.baseInfo's doc comment for why the self-declared UA
- *    string is excluded from this check altogether).
+ *    any timestamp/nonce field).
  * Everything else must match exactly, recursively.
  */
 export function assertByteEquivalent(

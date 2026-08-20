@@ -59,6 +59,18 @@ export interface CredentialsState {
   botToken: string | undefined;
 }
 
+/** The owning DO supplies this seam around its encrypted credential storage.
+ * The transport never receives a D1 binding or encryption key, which keeps
+ * §12's decrypt capability out of the adapter package. */
+export interface CredentialsStore {
+  load(): Promise<CredentialsState>;
+  save(state: CredentialsState): Promise<void>;
+}
+
+export interface IlinkRuntimeConfig {
+  ILINK_APP_ID: string;
+}
+
 export interface IlinkTransportOptions {
   /** From `env.ILINK_APP_ID` — never a literal here (plan §3.5's CI check,
    *  test/wrangler-config.test.ts's scanForHardcodedAppId). */
@@ -76,12 +88,33 @@ export interface IlinkTransportOptions {
    *  QR-issuance call"). */
   initialBotToken?: string;
   clientVersion?: string;
-  /** Fires synchronously whenever this instance's own view of
-   *  `baseUrl`/`botToken` changes (a `confirmed` pairing response, or a
-   *  mid-flight `scaned_but_redirect`) — the only hook this class offers
-   *  for persisting durable per-client state. Optional: a caller that
-   *  doesn't care (e.g. a one-shot pairing script) may omit it. */
-  onCredentialsChange?: (state: CredentialsState) => void;
+  /** Self-identification sent in every JSON POST other than QR issuance.
+   * Defaults to this gateway's current identifier; injected in fixture tests
+   * so `base_info` remains part of the byte-equivalence assertion. */
+  baseInfo?: { channel_version: string; bot_agent: string };
+  /** Persists an atomically-published credentials snapshot. The owning DO
+   * encrypts `botToken` before its D1 write; this transport waits for that
+   * write so a returned `confirmed` response is restart-safe. */
+  onCredentialsChange?: (state: CredentialsState) => Promise<void> | void;
+}
+
+/** Production construction seam: reads the app id from the Worker binding,
+ * never a transport literal. The real adapter/DO supplies a credential store
+ * once T5.2 wires pairing into ClientSessionDO. */
+export async function createIlinkTransport(
+  runtime: IlinkRuntimeConfig,
+  opts: Omit<IlinkTransportOptions, "appId" | "initialBaseUrl" | "initialBotToken" | "onCredentialsChange"> & {
+    credentialsStore?: CredentialsStore;
+  },
+): Promise<IlinkTransport> {
+  const state = opts.credentialsStore ? await opts.credentialsStore.load() : undefined;
+  return new IlinkTransport({
+    ...opts,
+    appId: runtime.ILINK_APP_ID,
+    initialBaseUrl: state?.baseUrl,
+    initialBotToken: state?.botToken,
+    onCredentialsChange: opts.credentialsStore ? (next) => opts.credentialsStore!.save(next) : undefined,
+  });
 }
 
 function randomWechatUin(): string {
@@ -111,7 +144,8 @@ export class IlinkTransport implements IlinkTransportInterface {
   private readonly appId: string;
   private readonly fetchImpl: typeof fetch;
   private readonly clientVersion: string;
-  private readonly onCredentialsChange: ((state: CredentialsState) => void) | undefined;
+  private readonly baseInfoValue: { channel_version: string; bot_agent: string };
+  private readonly onCredentialsChange: ((state: CredentialsState) => Promise<void> | void) | undefined;
   private baseUrl: string;
   private botToken: string | undefined;
 
@@ -119,6 +153,7 @@ export class IlinkTransport implements IlinkTransportInterface {
     this.appId = opts.appId;
     this.fetchImpl = opts.fetchImpl;
     this.clientVersion = opts.clientVersion ?? DEFAULT_CLIENT_VERSION;
+    this.baseInfoValue = opts.baseInfo ?? { channel_version: "0.0.0", bot_agent: "chat-gateway/0.0.0" };
     this.onCredentialsChange = opts.onCredentialsChange;
     this.baseUrl = opts.initialBaseUrl ?? DEFAULT_BASE_URL;
     this.botToken = opts.initialBotToken;
@@ -131,16 +166,11 @@ export class IlinkTransport implements IlinkTransportInterface {
     return { baseUrl: this.baseUrl, botToken: this.botToken };
   }
 
-  private setBaseUrl(url: string): void {
-    if (url === this.baseUrl) return;
-    this.baseUrl = url;
-    this.onCredentialsChange?.(this.getCredentialsState());
-  }
-
-  private setBotToken(token: string): void {
-    if (token === this.botToken) return;
-    this.botToken = token;
-    this.onCredentialsChange?.(this.getCredentialsState());
+  private async setCredentials(next: CredentialsState): Promise<void> {
+    if (next.baseUrl === this.baseUrl && next.botToken === this.botToken) return;
+    this.baseUrl = next.baseUrl;
+    this.botToken = next.botToken;
+    await this.onCredentialsChange?.(this.getCredentialsState());
   }
 
   /** Common headers (§14's table), minus `SKRouteTag`: no S0.2 fixture
@@ -163,14 +193,9 @@ export class IlinkTransport implements IlinkTransportInterface {
   }
 
   /** "a self-declared, UA-style identifier for observability/log-attribution
-   *  only, not used for auth or routing" (§14) — the fixture-replay suite
-   *  excludes `base_info` entirely from its byte-equivalence check (neither
-   *  its presence nor its internal shape is compared), since S0.2's
-   *  fixtures carry the spike's own self-identifying strings
-   *  ("chat-gateway-spike/0.0.1"), which would be a misleading identifier
-   *  to ship in production code that isn't the spike. */
+   * only, not used for auth or routing" (§14). */
   private baseInfo(): { channel_version: string; bot_agent: string } {
-    return { channel_version: "0.0.0", bot_agent: "chat-gateway/0.0.0" };
+    return this.baseInfoValue;
   }
 
   private async postJson<T>(endpoint: string, body: Record<string, unknown> | undefined): Promise<T> {
@@ -217,11 +242,13 @@ export class IlinkTransport implements IlinkTransportInterface {
     });
     const body = (await readJson(response, "get_qrcode_status")) as GetQrcodeStatusResponse;
     if (body.status === "confirmed") {
-      if (body.baseurl) this.setBaseUrl(body.baseurl);
-      if (body.bot_token) this.setBotToken(body.bot_token);
+      await this.setCredentials({
+        baseUrl: body.baseurl ?? this.baseUrl,
+        botToken: body.bot_token ?? this.botToken,
+      });
     } else if (body.status === "scaned_but_redirect" && body.redirect_host) {
       // @unvalidated (S0.2 README: "Not reproduced ... scaned_but_redirect").
-      this.setBaseUrl(body.redirect_host);
+      await this.setCredentials({ baseUrl: body.redirect_host, botToken: this.botToken });
     }
     return body;
   }
