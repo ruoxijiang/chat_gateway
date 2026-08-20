@@ -8,10 +8,14 @@
     ".": "./src/index.ts",
     "./errors": "./src/errors/taxonomy.ts",
     "./redact": "./src/redact/index.ts",
-    "./capability-gate": "./src/adapter/capability-gate.ts"
+    "./capability-gate": "./src/adapter/capability-gate.ts",
+    "./auth": "./src/auth/kv-session-provider.ts"
   },
   "dependencies": {
     "@chat-gateway/contracts": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^24.13.3"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

@@ -1,7 +1,11 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "types": ["@cloudflare/workers-types"]
+    // node:crypto's scrypt (src/auth/scrypt.ts, T7.1) is the first module
+    // needing @types/node here — workers-types is listed first so its
+    // Workers-flavored globals (fetch/Response/crypto/...) win any overlap;
+    // @types/node only needs to contribute node:* module declarations.
+    "types": ["@cloudflare/workers-types", "node"]
   },
   "include": ["src/**/*.ts"]
 }

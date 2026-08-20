@@ -59,7 +59,18 @@ importers:
 
   apps/mcp: {}
 
-  apps/ui: {}
+  apps/ui:
+    dependencies:
+      '@chat-gateway/contracts':
+        specifier: workspace:*
+        version: link:../../contracts
+      '@chat-gateway/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+    devDependencies:
+      '@types/node':
+        specifier: ^24.13.3
+        version: 24.13.3
 
   contracts:
     devDependencies:
@@ -96,6 +107,10 @@ importers:
       '@chat-gateway/contracts':
         specifier: workspace:*
         version: link:../../contracts
+    devDependencies:
+      '@types/node':
+        specifier: ^24.13.3
+        version: 24.13.3
 
   spikes/s0.3-do-eviction:
     devDependencies:

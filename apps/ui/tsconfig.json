@@ -1,7 +1,9 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "types": ["@cloudflare/vitest-pool-workers/types"]
+    // "node" (T7.1): apps/ui transitively imports packages/core/src/auth/
+    // scrypt.ts, which uses node:crypto (nodejs_compat, wrangler.jsonc).
+    "types": ["@cloudflare/vitest-pool-workers/types", "node"]
   },
   "include": ["src/**/*.ts", "test/**/*.ts", "worker-configuration.d.ts"]
 }

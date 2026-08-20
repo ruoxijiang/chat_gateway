@@ -5,19 +5,68 @@
   // Set this to today's date when bumping. T2.2's bindings-check test fails
   // below 2026-08-04 (implementation-plan.md T2.2).
   "compatibility_date": "2026-08-18",
+  // T7.1: the first Worker in the repo needing this — packages/core/src/auth
+  // /scrypt.ts uses node:crypto's scrypt (memory-hard; Web Crypto has no
+  // native equivalent, only PBKDF2, which the plan's own entry rules out —
+  // "argon2 is not available in workerd"). spikes/s0.4-crypto-feasibility
+  // already validated node:crypto works under workerd generally.
+  "compatibility_flags": ["nodejs_compat"],
   "assets": {
     "directory": "./public",
     "not_found_handling": "single-page-application",
-    // Scoped to the pairing-events route once it exists (§11); everything
-    // else serves as a plain cached static asset (design-spec.md §4 DEVIATION).
-    "run_worker_first": ["/api/pairing-events"]
+    // §11's pairing SSE stream, and T7.1's session routes (§7 auth layer 1
+    // — hosted by this Worker per openapi.yaml's /login, /logout `servers:`
+    // overrides, not the API Worker). Everything else serves as a plain
+    // cached static asset (design-spec.md §4 DEVIATION).
+    "run_worker_first": ["/api/pairing-events", "/login", "/logout"]
   },
 
-  // No storage bindings yet. Named environments kept for deploy-naming
-  // consistency with the other two Workers (docs/decisions/0002 environments).
+  // T7.1: SESSIONS KV is the SAME per-environment namespace chat-gateway-api
+  // already binds (id values below copied from apps/api/wrangler.jsonc,
+  // provisioned once by scripts/provision-cloudflare-resources.mjs, T2.3) —
+  // one shared session store, written here (login/rotate/logout) and read
+  // both here (logout, and later the consent screen / pairing SSE, T7.5/§11)
+  // and by the API Worker's own /authorize (T7.3, checking for an existing
+  // session before redirecting to /login) — not a new resource. DB is the
+  // same chat-gateway-{env} D1 database for the same reason (SessionProvider
+  // needs users.password_hash, C1.1) — one schema, one source of truth
+  // (T2.1), migrations_dir shared exactly as apps/api's does.
   "env": {
-    "dev": { "name": "chat-gateway-ui-dev" },
-    "staging": { "name": "chat-gateway-ui-staging" },
-    "prod": { "name": "chat-gateway-ui-prod" }
+    "dev": {
+      "name": "chat-gateway-ui-dev",
+      "kv_namespaces": [{ "binding": "SESSIONS", "id": "86b355c43a6f41c48a521f14877e13d8" }],
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "chat-gateway-dev",
+          "database_id": "4e0cd646-b4ee-4eda-a5eb-55b98557f328",
+          "migrations_dir": "../../migrations"
+        }
+      ]
+    },
+    "staging": {
+      "name": "chat-gateway-ui-staging",
+      "kv_namespaces": [{ "binding": "SESSIONS", "id": "7235dd6a885344829ce150f403e11c91" }],
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "chat-gateway-staging",
+          "database_id": "85a935c5-68b6-46ca-aeb8-75ff629e3459",
+          "migrations_dir": "../../migrations"
+        }
+      ]
+    },
+    "prod": {
+      "name": "chat-gateway-ui-prod",
+      "kv_namespaces": [{ "binding": "SESSIONS", "id": "d28fbf7231f648488a571e7d2f212d6d" }],
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "chat-gateway-prod",
+          "database_id": "83b52334-be2c-4bf4-925d-01b657619699",
+          "migrations_dir": "../../migrations"
+        }
+      ]
+    }
   }
 }

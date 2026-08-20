@@ -44,6 +44,19 @@ CREATE TABLE users (
   -- After bootstrap, admin auth goes through the normal session/OAuth path
   -- against this row like any other user — this column is what "admin" means
   -- from that point on, not the secret itself.
+
+  -- Correction (T7.1, 2026-08-20): OQ2's ruling ("ship email+password as the
+  -- reference SessionProvider implementation") has nowhere to persist a
+  -- credential — this table had no column for one. Nullable: a future
+  -- IdP-only user (OQ2's "second implementation," §7.1) authenticates
+  -- against an upstream provider and never sets one; NULL here means "no
+  -- local password set," not "empty password" (authenticate() must reject
+  -- both the same way, per contracts/auth.ts's SessionProvider doc comment
+  -- on not distinguishing failure reasons). node:crypto scrypt output,
+  -- self-encoding its own salt/params — no separate salt column needed
+  -- (argon2 is not available in workerd, per T7.1's plan entry).
+  password_hash TEXT,
+
   created_at    INTEGER NOT NULL,
   updated_at    INTEGER NOT NULL
 );

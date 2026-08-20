@@ -21,6 +21,14 @@
  * Phase 1"). Must never be imported by production code (same rule as
  * `reference-pairing-stub.ts`, enforced later by T2.1's architecture test
  * once the production tree exists).
+ *
+ * Exported from package.json (T7.1) so `apps/ui/test/session-routes.test.ts`
+ * can import `OidcSessionStub` cross-package to re-run this file's seam
+ * proof against the real `KvSessionProvider`, not just against
+ * `EmailPasswordSessionStub`. The export is `./session-provider-stub` (no
+ * separate "-test-only" subpath) — test-only-ness is enforced by
+ * convention and the architecture test noted above, not by import
+ * resolution.
  */
 
 import type { Session, SessionProvider } from "./auth.js";

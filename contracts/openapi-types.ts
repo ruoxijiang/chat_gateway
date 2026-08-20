@@ -402,7 +402,7 @@ export interface paths {
         put?: never;
         /**
          * End the gateway session
-         * @description Invalidates the session server-side (KV session cache, §10) and clears the cookie. Idempotent: logging out without a session is still `204`, so a stale tab cannot get stuck. Hosted by the UI Worker.
+         * @description Invalidates the session server-side (KV session cache, §10) and clears the cookie. Idempotent: logging out without a session is still `204`, so a stale tab cannot get stuck. Hosted by the UI Worker. Requires `X-CSRF-Token` (T7.1 addition, see the file header's ADDITION note) matching the `cg_csrf` cookie `/login` set — missing or mismatched is `400 invalid_request`, checked before the idempotent-logout logic runs (so a CSRF-rejected request never touches the session store either way).
          */
         post: operations["logout"];
         delete?: never;
@@ -919,7 +919,7 @@ export interface components {
         PairingEvent: components["schemas"]["PairingEventQrIssued"] | components["schemas"]["PairingEventWaiting"] | components["schemas"]["PairingEventScanned"] | components["schemas"]["PairingEventVerifyCodeRequired"] | components["schemas"]["PairingEventRedirecting"] | components["schemas"]["PairingEventQrRefreshing"] | components["schemas"]["PairingEventConfirmed"] | components["schemas"]["PairingEventFailed"];
     };
     responses: {
-        /** @description Malformed request, or an unparseable pagination cursor. */
+        /** @description Malformed request, an unparseable pagination cursor, or (T7.1 addition) a missing/mismatched `X-CSRF-Token` on a mutating session-cookie route. */
         BadRequest: {
             headers: {
                 [name: string]: unknown;
@@ -1061,6 +1061,8 @@ export interface components {
         Cursor: string;
         /** @description Maximum items in the page. */
         Limit: number;
+        /** @description T7.1 addition (see file header's ADDITION note) — double-submit CSRF proof, required on every mutating `sessionCookie`-authenticated route. Must equal the `cg_csrf` cookie value `/login` set for this session. Missing or mismatched ⇒ `400 invalid_request`, not `401` (the session cookie itself may be perfectly valid — this is a separate proof of same-origin intent, not an authentication check). */
+        CsrfToken: string;
         /** @description **Required on every send.** Caller-generated, unique per logical send, ≤255 chars; persisted to `messages.idempotency_key` and unique-constrained per client (`UNIQUE(client_id, idempotency_key)`, C1.1). Outbound-queue retries reuse it (§5/§6/§10) — without it a retry duplicates the message on the platform. Absent ⇒ `428`, not a server-generated substitute. */
         IdempotencyKey: string;
     };
@@ -1697,10 +1699,10 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Logged in; session cookie set. */
+            /** @description Logged in; session cookie set. The response carries two `Set-Cookie` headers (OpenAPI's `headers` map only models one entry per name — this describes both real header lines). */
             204: {
                 headers: {
-                    /** @description `cg_session=…; HttpOnly; Secure; SameSite=Lax; Path=/`. */
+                    /** @description `cg_session=…; HttpOnly; Secure; SameSite=Lax; Path=/`, plus a second line `cg_csrf=…; Secure; SameSite=Lax; Path=/` (T7.1 addition, deliberately **not** `HttpOnly` — the double-submit CSRF check needs it readable by JS so the UI can echo it back as `X-CSRF-Token` on mutating requests). */
                     "Set-Cookie": string;
                     [name: string]: unknown;
                 };
@@ -1714,7 +1716,10 @@ export interface operations {
     logout: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description T7.1 addition (see file header's ADDITION note) — double-submit CSRF proof, required on every mutating `sessionCookie`-authenticated route. Must equal the `cg_csrf` cookie value `/login` set for this session. Missing or mismatched ⇒ `400 invalid_request`, not `401` (the session cookie itself may be perfectly valid — this is a separate proof of same-origin intent, not an authentication check). */
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -1729,6 +1734,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["BadRequest"];
             429: components["responses"]["RateLimited"];
         };
     };

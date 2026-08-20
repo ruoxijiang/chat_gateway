@@ -25,7 +25,18 @@ export default defineConfig({
       // own passing count instead. health-throttle.ts and
       // pairing-registry.ts, also under src/do/, need neither and are
       // genuinely L0-covered here.
-      exclude: ["src/**/*.test.ts", "src/index.ts", "src/db/**", "src/do/client-session-do.ts"],
+      // src/auth/kv-session-provider.ts (T7.1): same workerd-only
+      // instrumentation gap as src/db/**/src/do/client-session-do.ts above
+      // — it's a thin D1Database/KVNamespace wrapper, exercised for real via
+      // apps/ui's L1 (workerd) tests instead. src/auth/scrypt.ts has no
+      // binding dependency and stays L0-covered here.
+      exclude: [
+        "src/**/*.test.ts",
+        "src/index.ts",
+        "src/db/**",
+        "src/do/client-session-do.ts",
+        "src/auth/kv-session-provider.ts",
+      ],
       // plan §3.5: "line coverage below 90% in packages/core... ratcheting
       // upward only." autoUpdate is Vitest's own native mechanism for
       // exactly that — bumps this number up in this file when real coverage

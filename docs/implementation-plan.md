@@ -1239,6 +1239,38 @@ needs a dedicated owner and grows by ~2 weeks (S0.5).
   *not* available in `workerd`), sessions in KV.
 - **Implements**: §7.1.
 - **Depends on**: C1.4, T2.4, T4.1 (routes live in the auth registry).
+- **T7.1 status (2026-08-20): done.** `packages/core/src/auth/scrypt.ts`
+  (`node:crypto` scrypt, self-describing `scrypt$N$r$p$salt$hash` format,
+  `timingSafeEqual`, constant-work fake hash on malformed/absent stored
+  values so a bad `users.password_hash` can't create a timing oracle) +
+  `kv-session-provider.ts` (`KvSessionProvider`, `SESSIONS` KV + `DB` D1,
+  C1.4's `SessionProvider<EmailPasswordCredentials>`). `/login`/`/logout`
+  land in `apps/ui/src/index.ts` per `openapi.yaml`'s `servers:` override
+  (UI Worker, not the API Worker T4.1's registry entry might suggest at a
+  glance — `docs/contracts/README.md`'s C1.1 note explains the shared
+  `SESSIONS` KV binding). CSRF: double-submit cookie (`cg_csrf`, not
+  HttpOnly, checked against `X-CSRF-Token` on `/logout`), new design not
+  previously in the spec — documented inline in `openapi.yaml`'s file
+  header ADDITION note, scoped to the one route that exists today. Tests:
+  `packages/core/src/auth/scrypt.test.ts` (7, L0) +
+  `apps/ui/test/session-routes.test.ts` (15, L1, real KV+D1 via
+  Miniflare) — login success/wrong-password/unknown-email/malformed-body;
+  logout valid-CSRF/missing-CSRF/mismatched-CSRF/no-session-idempotent;
+  cookie flag assertions (HttpOnly on `cg_session`, not on `cg_csrf`;
+  Secure/SameSite=Lax/Path=/ on both); `KvSessionProvider.rotate()`
+  success + reject-on-dead-session (no REST route for rotation yet, so
+  the provider is the only place this criterion could be proven);
+  `invalidate()` idempotency. Second-`SessionProvider` seam proof: reused
+  `contracts/session-provider-stub.ts`'s `OidcSessionStub` (newly exported
+  from `contracts/package.json` for this cross-package test use) driven
+  through the same assertions as `KvSessionProvider` — `Session` field-set
+  parity and identical `validate()`/`rotate()`/`invalidate()` behavior
+  downstream of `authenticate()`, proving OQ2's ruling holds against the
+  real implementation, not just the two stubs `auth.session-provider.
+  test.ts` already covered. Full repo suite: 621/621 passing; `packages/
+  core`'s coverage gate still passes with `kv-session-provider.ts`
+  excluded (workerd-only, real coverage comes from the consuming L1 suite
+  above, per the established `client-session-do.ts` pattern).
 
 ### T7.2 [BUILD] Admin bootstrap
 - **Tests first**: the bootstrap secret is rejected as a live credential after
