@@ -176,6 +176,41 @@ describe("baseurl/bot_token persistence and simulated DO restart", () => {
     expect(transport.getCredentialsState()).toEqual({ baseUrl: "https://second.example.com", botToken: "second" });
   });
 
+  it("merges a queued confirmed token with an earlier redirect when confirmed omits baseurl", async () => {
+    const writes: CredentialsState[] = [];
+    let releaseRedirect!: () => void;
+    const redirectWrite = new Promise<void>((resolve) => { releaseRedirect = resolve; });
+    let signalRedirectWrite!: () => void;
+    const redirectWriteStarted = new Promise<void>((resolve) => { signalRedirectWrite = resolve; });
+    const { fetchImpl } = scriptedFetch([
+      { status: 200, body: { ret: 0, status: "scaned_but_redirect", redirect_host: "https://redirect.example.com" } },
+      { status: 200, body: { ret: 0, status: "confirmed", bot_token: "confirmed-token" } },
+    ]);
+    const transport = new IlinkTransport({
+      appId: APP_ID,
+      fetchImpl,
+      onCredentialsChange: async (state) => {
+        writes.push(state);
+        if (state.baseUrl === "https://redirect.example.com" && !state.botToken) {
+          signalRedirectWrite();
+          await redirectWrite;
+        }
+      },
+    });
+
+    const redirect = transport.getQrcodeStatus("q".repeat(32));
+    const confirmation = transport.getQrcodeStatus("q".repeat(32));
+    await redirectWriteStarted;
+    releaseRedirect();
+    await Promise.all([redirect, confirmation]);
+
+    expect(writes).toEqual([
+      { baseUrl: "https://redirect.example.com", botToken: undefined },
+      { baseUrl: "https://redirect.example.com", botToken: "confirmed-token" },
+    ]);
+    expect(transport.getCredentialsState()).toEqual({ baseUrl: "https://redirect.example.com", botToken: "confirmed-token" });
+  });
+
   it("survives a simulated DO restart: its durable credential store is read by a fresh instance", async () => {
     class SimulatedDoCredentialStore implements CredentialsStore {
       private value: CredentialsState = { baseUrl: "https://ilinkai.weixin.qq.com", botToken: undefined };

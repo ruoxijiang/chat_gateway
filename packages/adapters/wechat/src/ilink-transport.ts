@@ -55,6 +55,8 @@ export interface CredentialsState {
   botToken: string | undefined;
 }
 
+type CredentialsUpdate = Partial<CredentialsState>;
+
 /** The owning DO supplies this seam around its encrypted credential storage.
  * The transport never receives a D1 binding or encryption key, which keeps
  * §12's decrypt capability out of the adapter package. */
@@ -165,8 +167,16 @@ export class IlinkTransport implements IlinkTransportInterface {
     return { baseUrl: this.baseUrl, botToken: this.botToken };
   }
 
-  private async setCredentials(next: CredentialsState): Promise<void> {
+  private async setCredentials(updateState: CredentialsUpdate): Promise<void> {
     const persistThenPublish = async () => {
+      // Merge inside the serialized operation, not at response-arrival time:
+      // a confirmed response may omit baseurl while an earlier redirect is
+      // still being persisted. Reading this.baseUrl here preserves that
+      // redirect instead of putting the pre-redirect default back in D1.
+      const next: CredentialsState = {
+        baseUrl: updateState.baseUrl ?? this.baseUrl,
+        botToken: updateState.botToken ?? this.botToken,
+      };
       if (next.baseUrl === this.baseUrl && next.botToken === this.botToken) return;
       // Do not make the new endpoint/token observable until the owning DO
       // confirms its durable (and, for botToken, encrypted) write. If save
@@ -250,13 +260,10 @@ export class IlinkTransport implements IlinkTransportInterface {
     });
     const body = (await readJson(response, "get_qrcode_status")) as GetQrcodeStatusResponse;
     if (body.status === "confirmed") {
-      await this.setCredentials({
-        baseUrl: body.baseurl ?? this.baseUrl,
-        botToken: body.bot_token ?? this.botToken,
-      });
+      await this.setCredentials({ baseUrl: body.baseurl, botToken: body.bot_token });
     } else if (body.status === "scaned_but_redirect" && body.redirect_host) {
       // @unvalidated (S0.2 README: "Not reproduced ... scaned_but_redirect").
-      await this.setCredentials({ baseUrl: body.redirect_host, botToken: this.botToken });
+      await this.setCredentials({ baseUrl: body.redirect_host });
     }
     return body;
   }
