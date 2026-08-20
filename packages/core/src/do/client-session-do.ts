@@ -1176,9 +1176,20 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     if (this.status !== "connected") return;
 
     const rearmPlan = nextPollPlan(this.schedulerState(), Date.now(), this.interestState());
-    this.health.nextPollAt = Date.now() + rearmPlan.cadenceMs;
+    const nextPollAt = Date.now() + rearmPlan.cadenceMs;
+    this.health.nextPollAt = nextPollAt;
+    // persistHealth() awaits (a storage.put, sometimes a D1 write too) —
+    // another concurrent disconnect() can still complete during THIS await
+    // and null out this.health.nextPollAt (round-2 review, T3.3: the
+    // status re-check above narrows but does not close this window, since
+    // it happens before persistHealth's own await, not after). Re-check
+    // status once more and use the local `nextPollAt`, not the
+    // (concurrently-mutable) `this.health.nextPollAt`, for the actual
+    // setAlarm call — never pass a possibly-nulled value to a DO storage
+    // API typed to reject it.
     await this.persistHealth(false);
-    await this.ctx.storage.setAlarm(this.health.nextPollAt);
+    if (this.status !== "connected") return;
+    await this.ctx.storage.setAlarm(nextPollAt);
   }
 
   async beginPairing(args: BeginPairingArgs): Promise<RpcResult<BeginPairingOk>> {
