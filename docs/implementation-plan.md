@@ -1382,7 +1382,28 @@ needs a dedicated owner and grows by ~2 weeks (S0.5).
   this one. Full repo suite after fixes: 643/643 passing (45 files);
   `typecheck`/`arch:check`/schema-migration drift all clean; coverage gate
   unaffected (97.72/91.46/97.67/99.37, unchanged — `admin-bootstrap.ts`
-  stays excluded from L0).
+  stays excluded from L0). **Round-2 review (2026-08-20): no new blocking
+  findings — converged.** The reviewer independently stress-tested the
+  concurrency regression test itself (temporarily degraded
+  `idx_users_single_admin` to a non-unique index, confirmed the test then
+  fails with two admin rows created, reverted) to prove it's load-bearing
+  rather than vacuously passing. Three non-blocking notes: (i) the INSERT
+  try/catch in `admin-bootstrap.ts` also folds a hypothetical transient D1
+  error into the uniform `401` — already disclosed as intentional in that
+  function's own doc comment (avoids a user-enumeration leak via a
+  distinct email-collision message), no change; (ii) no test exercised the
+  specific "no admin exists yet, but the requested email already belongs
+  to an existing non-admin user" path through the INSERT-catch — added
+  (`apps/ui/test/admin-bootstrap.test.ts`, placed before any test in the
+  file seeds an admin row, since `adminExists()`'s pre-check would
+  otherwise short-circuit before ever reaching the path under test); (iii)
+  `handleChangePassword`'s existing catch around the final `UPDATE`
+  folding a hypothetical transient error into the same `401` as "wrong old
+  password" is consistent with `changePassword()`'s own throw-based
+  uniform-rejection contract (unlike `validate()`'s null-not-error
+  contract, which round-1 specifically fixed) — correct as designed, no
+  change. Full suite after closing (ii): 644/644 passing (45 files).
+  **T7.2 closed.**
 
 ### T7.3 [BUILD] OAuth 2.1 authorization server *(splits into T7.3a/T7.3b under S0.5 Branch B)*
 - **Tests first**: a conformance suite — PKCE required, no implicit grant, exact

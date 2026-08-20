@@ -61,6 +61,24 @@ describe("POST /admin/bootstrap", () => {
     expect(await emailExists(email)).toBe(false);
   });
 
+  it("no admin exists yet, but the requested email belongs to an existing non-admin user: 401, folded into the same uniform rejection (round-2 review, 2026-08-20)", async () => {
+    // Must run before any test in this file seeds an admin row — this
+    // specifically exercises bootstrapAdmin()'s INSERT-time UNIQUE(email)
+    // collision path, distinct from its adminExists() pre-check short
+    // circuit. If an admin already existed, the pre-check would reject
+    // first and this test would no longer prove the INSERT-catch path.
+    const email = `taken-${crypto.randomUUID()}@example.test`;
+    await seedUser(email, "some-other-password");
+    const response = await SELF.fetch("https://example.com/admin/bootstrap", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ secret: REAL_SECRET, email, password: "correct horse battery staple" }),
+    });
+    expect(response.status).toBe(401);
+    const row = await env.DB.prepare("SELECT is_admin FROM users WHERE email = ?").bind(email).first<{ is_admin: number }>();
+    expect(row?.is_admin).toBe(0);
+  });
+
   it("an admin already exists: correct secret is still rejected (401, uniform with a wrong secret — the 'one-time' rule)", async () => {
     await seedUser(`existing-admin-${crypto.randomUUID()}@example.test`, "whatever000", { isAdmin: true });
     const email = `root-${crypto.randomUUID()}@example.test`;
