@@ -389,6 +389,29 @@ Two distinct auth layers — do not conflate them:
    the `chat-gateway-ui` Worker to manage their own clients. Standard session auth
    (e.g. email/password or an upstream IdP — TBD, not blocking for this
    spec).
+
+   **Correction from an earlier draft (T7.1, 2026-08-20):** this section had
+   nothing to say about CSRF once a session cookie exists, and the gap
+   surfaced only in `contracts/openapi.yaml`'s file header (flagged by
+   round-3 review as a `CLAUDE.md` §4 process gap — a security decision
+   about the auth model belongs here, not only in the API contract).
+   `/login` sets two cookies: `cg_session` (`HttpOnly`, the actual session
+   identifier) and `cg_csrf` (readable by JS, **not** `HttpOnly`, a
+   double-submit CSRF token). Every mutating `sessionCookie`-authenticated
+   route requires an `X-CSRF-Token` header equal to the `cg_csrf` cookie
+   value **whenever a session cookie is present**; missing or mismatched
+   while a session exists is `400 invalid_request`, checked before any
+   session-store mutation. A request with no session cookie at all (e.g.
+   logging out an already-ended session) is not a CSRF check — it stays a
+   plain idempotent success. `SameSite=Lax` (already set on `cg_session`)
+   already blocks a naive cross-site form POST in modern browsers; the
+   double-submit token is defense in depth for older/misconfigured clients
+   and is the standard pattern for a cookie that must also work with
+   `EventSource`, which cannot set custom request headers (so
+   `streamPairingEvents`, a GET, is correctly exempt). Shipped for
+   `/logout` (the one mutating session-cookie route that exists today);
+   `decideConsent` (T7.5, not yet built) will need the same treatment when
+   it lands.
 2. **OAuth clients (REST/MCP callers).** The gateway *is* an OAuth 2.1
    authorization server (`workers-oauth-provider` on the API Worker).
    Third-party apps register as OAuth clients, run an authorization-

@@ -163,6 +163,16 @@ describe("POST /logout", () => {
     const response = await SELF.fetch("https://example.com/logout", { method: "POST" });
     expect(response.status).toBe(204);
   });
+
+  it("a malformed percent-encoded cookie value does not 500 (round-3 review: decodeURIComponent can throw)", async () => {
+    const response = await SELF.fetch("https://example.com/logout", {
+      method: "POST",
+      headers: { cookie: "cg_csrf=%zz; cg_session=%zz" },
+    });
+    // Undecodable cookie values are treated as absent — same as no cookie
+    // at all, so this is the idempotent no-session 204, not a 500.
+    expect(response.status).toBe(204);
+  });
 });
 
 describe("KvSessionProvider — direct provider tests (rotation, no REST route yet)", () => {

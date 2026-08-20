@@ -25,7 +25,19 @@ function parseCookies(request: Request): Record<string, string> {
     if (eq === -1) continue;
     const name = part.slice(0, eq).trim();
     const value = part.slice(eq + 1).trim();
-    if (name) cookies[name] = decodeURIComponent(value);
+    if (!name) continue;
+    // T7.1 round-3 review: decodeURIComponent throws URIError on malformed
+    // percent-encoding (e.g. a lone "%") — the Cookie header is entirely
+    // attacker-controlled and this runs before handleLogout's CSRF check,
+    // so left uncaught it turns an unauthenticated malformed-cookie POST
+    // into a 500 instead of the normal "no session"/400 path. Same failure
+    // mode apps/api/src/router.ts's path-param decoding already guards
+    // against — treat an undecodable value as simply absent.
+    try {
+      cookies[name] = decodeURIComponent(value);
+    } catch {
+      continue;
+    }
   }
   return cookies;
 }

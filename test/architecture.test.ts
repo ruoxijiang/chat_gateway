@@ -66,13 +66,25 @@ describe("workspace import boundaries (fixtures — the red)", () => {
     expect(hit[0]?.from).toMatch(/packages\/adapters\/mock\/bad-spike-import\.ts$/);
   });
 
+  it("flags production code importing a contract-local stub fixture", () => {
+    const hit = violations.filter((v) => v.rule.name === "no-stub-import");
+    expect(hit).toHaveLength(1);
+    expect(hit[0]?.from).toMatch(/apps\/api\/bad-stub-import\.ts$/);
+  });
+
   it("plants exactly one violation per rule — no accidental extra red", () => {
-    expect(violations).toHaveLength(3);
+    expect(violations).toHaveLength(4);
   });
 });
 
 describe("workspace import boundaries (real workspace — the green)", () => {
   it("has zero violations across the real source tree", async () => {
+    // Includes apps/ui/test/session-routes.test.ts's own legitimate
+    // cross-package import of OidcSessionStub from contracts/
+    // session-provider-stub.ts (T7.1) — the no-stub-import rule's pathNot
+    // excludes *.test.ts from its "from" side specifically so this stays
+    // green rather than making the seam proof structurally impossible to
+    // write.
     const violations = await violationsIn(["apps", "packages", "contracts", "migrations"]);
     expect(violations).toEqual([]);
   });

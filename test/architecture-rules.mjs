@@ -34,5 +34,25 @@ export const architectureRuleSet = {
       from: { path: "(^|/)(packages|apps|contracts|migrations)/" },
       to: { path: "(^|/)spikes/" },
     },
+    {
+      // T7.1 round-3 review (2026-08-20): before T7.1, session-provider-stub.ts
+      // had no package.json exports entry, so cross-package import was
+      // structurally impossible and this rule was unnecessary. T7.1 added
+      // "./session-provider-stub" (needed for apps/ui's cross-package seam
+      // test), which opened the boundary this file's own header comment had
+      // long claimed was "enforced later by T2.1's architecture test" —
+      // untrue until now. reference-pairing-stub.ts (C1.3's sibling fixture,
+      // same "must never be imported by production code" claim, pre-dating
+      // T7.1) had the identical gap and is covered here too.
+      name: "no-stub-import",
+      comment:
+        "contracts/session-provider-stub.ts and contracts/reference-pairing-stub.ts are contract-local test fixtures (C1.3/C1.4 seam proofs), never production code — see each file's own header comment.",
+      severity: "error",
+      from: {
+        path: "(^|/)(apps|packages)/",
+        pathNot: "\\.test\\.(ts|tsx|js|jsx|mjs|cjs|mts|cts)$",
+      },
+      to: { path: "(^|/)contracts/(session-provider-stub|reference-pairing-stub)\\.(ts|tsx|js|jsx|mjs|cjs|mts|cts)$" },
+    },
   ],
 };

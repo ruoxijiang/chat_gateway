@@ -6,8 +6,12 @@
  * pairing sequence — including a genuinely BLOCKING verify-code wait and a
  * mid-flight host redirect — is expressible through PairingSession with no
  * adapter-specific escape hatch. It is not a mock of any real adapter's
- * behavior and must never be imported by production code (enforced later by
- * T2.1's architecture test, once the production tree exists).
+ * behavior and must never be imported by production code — structurally
+ * enforced by T2.1's `test/architecture-rules.mjs` (`no-stub-import` rule,
+ * added T7.1 round-3 review, 2026-08-20; this file had no package.json
+ * exports entry before then, so the rule was previously moot — it covers
+ * this file too, not just its sibling `session-provider-stub.ts`, which is
+ * what actually triggered adding it).
  *
  * Two scripted sequences, between them deliberately exercising every
  * C1.5b event at least once — `confirmed` and `failed` are mutually

@@ -19,16 +19,18 @@
  * and the `Session` shape they return are identical and swappable — which
  * is the actual claim OQ2's ruling rests on ("the seam is contract-fixed in
  * Phase 1"). Must never be imported by production code (same rule as
- * `reference-pairing-stub.ts`, enforced later by T2.1's architecture test
- * once the production tree exists).
+ * `reference-pairing-stub.ts`) — structurally enforced by T2.1's
+ * `test/architecture-rules.mjs` (`no-stub-import` rule, added T7.1 round-3
+ * review, 2026-08-20, when this file first became cross-package
+ * importable — see below).
  *
  * Exported from package.json (T7.1) so `apps/ui/test/session-routes.test.ts`
  * can import `OidcSessionStub` cross-package to re-run this file's seam
  * proof against the real `KvSessionProvider`, not just against
  * `EmailPasswordSessionStub`. The export is `./session-provider-stub` (no
- * separate "-test-only" subpath) — test-only-ness is enforced by
- * convention and the architecture test noted above, not by import
- * resolution.
+ * separate "-test-only" subpath); `no-stub-import`'s `pathNot` exemption
+ * for `*.test.ts` is what actually keeps this test-only, not the lack of
+ * an exports entry.
  */
 
 import type { Session, SessionProvider } from "./auth.js";
