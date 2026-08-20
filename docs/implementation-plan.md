@@ -1267,10 +1267,26 @@ needs a dedicated owner and grows by ~2 weeks (S0.5).
   parity and identical `validate()`/`rotate()`/`invalidate()` behavior
   downstream of `authenticate()`, proving OQ2's ruling holds against the
   real implementation, not just the two stubs `auth.session-provider.
-  test.ts` already covered. Full repo suite: 621/621 passing; `packages/
+  test.ts` already covered. Full repo suite: 623/623 passing; `packages/
   core`'s coverage gate still passes with `kv-session-provider.ts`
   excluded (workerd-only, real coverage comes from the consuming L1 suite
   above, per the established `client-session-do.ts` pattern).
+  **Round-1 review (2026-08-20, no blocking findings)** fixed two
+  non-blocking items: `openapi.yaml`'s `CsrfToken` header parameter was
+  `required: true` unconditionally, mismatching `/logout`'s actual
+  conditional enforcement — changed to `required: false` with prose
+  describing the rule; and `apps/ui/src/index.ts`'s hand-matched
+  `/login`/`/logout` routes had no drift guard against
+  `contracts/auth.ts`'s `ROUTE_SCOPE_TABLE` — added
+  `apps/ui/test/route-drift.test.ts`. Also deduplicated `scrypt.ts`'s
+  base64 helpers against `crypto/key-ring.ts`'s already-public ones.
+  **Round-2 review (2026-08-20)** found one blocking, mechanical
+  regression from the round-1 dedup: removing scrypt.ts's two
+  100%-covered local helpers shrank `packages/core`'s instrumented line
+  count, dropping actual coverage to 99.37% against a threshold
+  (`vitest.config.ts`) still carrying the pre-dedup 99.39% figure —
+  `autoUpdate` only ratchets upward, so it did not self-correct. Fixed by
+  setting the threshold to the real current value (99.37).
 
 ### T7.2 [BUILD] Admin bootstrap
 - **Tests first**: the bootstrap secret is rejected as a live credential after

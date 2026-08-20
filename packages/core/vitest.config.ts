@@ -46,7 +46,15 @@ export default defineConfig({
       // number up is a deliberate local/reviewed action, not a side effect
       // of a CI run.
       thresholds: {
-        lines: 99.39,
+        // T7.1 round-2 review (2026-08-20): the 99.39 this file previously
+        // carried was scrypt.ts's PRE-dedup line count (163/164) — e066d10
+        // removed its two duplicated base64 helpers (previously
+        // 100%-covered) without recomputing this number, so npm run
+        // test:coverage:check / CI's gate failed at 159/160 = 99.37% even
+        // though `npm test` stayed green (that command doesn't run this
+        // check). autoUpdate only ratchets upward, so it could not
+        // self-heal a downward move. Set to the real current value.
+        lines: 99.37,
         autoUpdate: true,
       },
     },
