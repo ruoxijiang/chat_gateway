@@ -1358,6 +1358,31 @@ needs a dedicated owner and grows by ~2 weeks (S0.5).
   `packages/core`'s coverage gate unaffected (`admin-bootstrap.ts` excluded
   from L0 coverage for the same workerd-only-instrumentation reason as
   `kv-session-provider.ts`, real coverage from the apps/ui L1 suite above).
+  **Round-1 review (2026-08-20)** found one blocking, two non-blocking.
+  Blocking: `bootstrapAdmin()`'s "one and only admin" guarantee was a pure
+  application-level check-then-insert (`adminExists()` then `INSERT`) — a
+  TOCTOU race letting two concurrent correct-secret calls both create an
+  admin row. Fixed with a DB-level guarantee, `idx_users_single_admin`
+  (`contracts/schema.sql`, `migrations/0006_users_single_admin_index.sql`),
+  a partial unique index on `users(is_admin) WHERE is_admin = 1` — same
+  pattern as `idx_messages_client_idempotency`; the losing `INSERT`'s
+  constraint violation is folded into the existing uniform-rejection catch.
+  Verified via a standalone `node:sqlite` check and a new concurrency
+  regression test (`apps/ui/test/admin-bootstrap-concurrency.test.ts`,
+  real `Promise.all`-driven concurrent requests against Miniflare D1; 5
+  consecutive clean runs). Non-blocking, both fixed: `handleChangePassword`
+  and `handleBootstrapAdmin` (`apps/ui/src/index.ts`) each had one D1 call
+  that could throw on a transient error and was unwrapped —
+  `KvSessionProvider.validate()`'s new disabled-check read (violating its
+  own documented "null, not an error" contract if left uncaught at the call
+  site) and the post-bootstrap `authenticate()` call respectively. Both now
+  translate any throw to `internal_error` (500) at the call site rather
+  than the interface itself, since `SessionProvider.validate()`'s
+  null-not-error guarantee should hold for every implementation, not just
+  this one. Full repo suite after fixes: 643/643 passing (45 files);
+  `typecheck`/`arch:check`/schema-migration drift all clean; coverage gate
+  unaffected (97.72/91.46/97.67/99.37, unchanged — `admin-bootstrap.ts`
+  stays excluded from L0).
 
 ### T7.3 [BUILD] OAuth 2.1 authorization server *(splits into T7.3a/T7.3b under S0.5 Branch B)*
 - **Tests first**: a conformance suite — PKCE required, no implicit grant, exact

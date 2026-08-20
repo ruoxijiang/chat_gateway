@@ -74,6 +74,17 @@ CREATE TABLE users (
   updated_at    INTEGER NOT NULL
 );
 
+-- T7.2 round-1 review (2026-08-20): bootstrapAdmin()'s "one and only admin
+-- account" guarantee was enforced purely application-side (check
+-- adminExists(), then INSERT) — a TOCTOU race: two concurrent
+-- POST /admin/bootstrap calls with the correct secret can both observe
+-- "no admin yet" before either INSERT commits, creating two admin rows.
+-- Same pattern as idx_messages_client_idempotency above: a DB constraint
+-- makes "has this already happened" atomic instead of an application-level
+-- race. bootstrapAdmin()'s INSERT failure is folded into its existing
+-- uniform-rejection catch, same as a losing "admin already exists" check.
+CREATE UNIQUE INDEX idx_users_single_admin ON users(is_admin) WHERE is_admin = 1;
+
 -- ============================================================================
 -- clients — one connected platform account (design-spec §5 `Client`)
 -- ============================================================================

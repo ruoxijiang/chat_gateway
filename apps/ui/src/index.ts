@@ -137,8 +137,19 @@ async function handleBootstrapAdmin(request: Request, env: Env): Promise<Respons
     return jsonError(err.status, err.body);
   }
 
+  // T7.2 round-1 review: bootstrapAdmin() already committed the admin row
+  // by this point — a failure here (transient D1/scrypt error) must not
+  // surface as an unhandled exception. The operator can still recover via
+  // /login (the row is a normal user row now), just not via a retried
+  // /admin/bootstrap (uniform "already exists" 401).
   const provider = new KvSessionProvider(env.SESSIONS, env.DB);
-  const session = await provider.authenticate({ email, password });
+  let session: Session;
+  try {
+    session = await provider.authenticate({ email, password });
+  } catch {
+    const err = buildApiError("internal_error", {});
+    return jsonError(err.status, err.body);
+  }
   return sessionCookiesResponse(session);
 }
 
@@ -151,8 +162,22 @@ async function handleChangePassword(request: Request, env: Env): Promise<Respons
     return jsonError(err.status, err.body);
   }
 
+  // T7.2 round-1 review: SessionProvider.validate()'s documented contract
+  // (contracts/auth.ts) is "null for missing/expired, a normal empty
+  // result, not an error path" — but KvSessionProvider.validate() now does
+  // a D1 read on every call (the T7.2 disabled-check) and can throw on a
+  // transient backend error, which is NOT that contract. Translate any
+  // throw to 500 rather than letting it escape as an unhandled exception —
+  // fail-closed either way (no session is treated as no session), but with
+  // this route's normal error envelope instead of an opaque platform error.
   const provider = new KvSessionProvider(env.SESSIONS, env.DB);
-  const session = await provider.validate(csrf.sessionId);
+  let session: Session | null;
+  try {
+    session = await provider.validate(csrf.sessionId);
+  } catch {
+    const err = buildApiError("internal_error", {});
+    return jsonError(err.status, err.body);
+  }
   if (!session) {
     const err = buildApiError("unauthenticated", {});
     return jsonError(err.status, err.body);

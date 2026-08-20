@@ -41,7 +41,19 @@ export interface BootstrapAdminInput {
  *  bootstrap had already happened, which is itself a small information
  *  leak this endpoint has no reason to offer. Both checks always run (never
  *  short-circuited on `exists` alone) so the two failure modes don't differ
- *  in timing either. */
+ *  in timing either.
+ *
+ *  The `adminExists()` check above is inherently TOCTOU-racy on its own —
+ *  two concurrent calls can both observe "no admin yet" before either
+ *  INSERT commits (round-1 review, 2026-08-20). `idx_users_single_admin`
+ *  (contracts/schema.sql, a partial unique index on `is_admin=1`, same
+ *  pattern as `idx_messages_client_idempotency`) is the actual enforcement;
+ *  the `adminExists()` check above is only a fast, friendly pre-check that
+ *  avoids hashing a password and hitting D1 for the common case. A losing
+ *  INSERT (either that index, or an ordinary `users.email` collision with
+ *  an existing non-admin user) is folded into the same uniform rejection,
+ *  not surfaced as a distinct error — an email-collision-specific message
+ *  would itself be a user-enumeration leak. */
 export async function bootstrapAdmin(input: BootstrapAdminInput): Promise<{ userId: string }> {
   const [exists, secretOk] = await Promise.all([
     adminExists(input.db),
@@ -53,11 +65,15 @@ export async function bootstrapAdmin(input: BootstrapAdminInput): Promise<{ user
   const userId = crypto.randomUUID();
   const now = Date.now();
   const passwordHash = await hashPassword(input.password);
-  await input.db
-    .prepare(
-      "INSERT INTO users (id, email, is_admin, password_hash, disabled, created_at, updated_at) VALUES (?, ?, 1, ?, 0, ?, ?)",
-    )
-    .bind(userId, input.email, passwordHash, now, now)
-    .run();
+  try {
+    await input.db
+      .prepare(
+        "INSERT INTO users (id, email, is_admin, password_hash, disabled, created_at, updated_at) VALUES (?, ?, 1, ?, 0, ?, ?)",
+      )
+      .bind(userId, input.email, passwordHash, now, now)
+      .run();
+  } catch {
+    throw new Error("admin bootstrap is not available");
+  }
   return { userId };
 }
