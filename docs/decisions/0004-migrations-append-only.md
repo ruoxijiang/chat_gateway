@@ -94,17 +94,23 @@ Migrations are append-only from here forward:
 - `apps/api/test/db-migrations.test.ts`'s idempotency assertion updated to
   expect all three migration filenames in `d1_migrations`.
 
-## Next step (not part of this commit)
+## Applied to the real dev database (2026-08-20, after this commit)
 
-The real `chat-gateway-dev` D1 database still has neither column as of this
-commit — file changes alone don't reach a live database. To unblock without
-waiting on the next CI `deploy-dev` run, `wrangler d1 migrations apply
-chat-gateway-dev --remote --env dev` (from `apps/api`) needs to be run once,
-by hand, and the result verified against `d1_migrations` directly (not just
-trusted from the command's own exit code). Recorded here as a TODO rather
-than a completed fact so this doc can't be misread later as "already fixed
-live" when it wasn't yet at commit time — round-1 review of this exact
-commit flagged an earlier draft of this section for doing precisely that.
+`wrangler d1 migrations apply chat-gateway-dev --remote --env dev` (from
+`apps/api`) — both `0002_clients_label.sql` and `0003_messages_caption.sql`
+reported `✅`. Verified independently, not just trusted from the command's
+exit code: queried the real database directly (`d1_database_query` against
+database id `4e0cd646-b4ee-4eda-a5eb-55b98557f328`) —
+`SELECT name FROM d1_migrations` returns all three filenames in order, and
+`pragma_table_info('clients')`/`pragma_table_info('messages')` both now
+list `label`/`caption`. `POST /v1/clients` against the real deployed
+`chat-gateway-api-dev` Worker no longer 500s on this.
+
+(An earlier draft of this section claimed this had already happened inside
+the commit that introduced the bug fix — round-1 review of that commit
+correctly flagged it as an unverified, premature claim. This section
+replaces that draft with what's actually true, checked against the live
+database, after the fact.)
 
 ## Consequence for staging/prod
 
