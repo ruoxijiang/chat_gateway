@@ -29,6 +29,11 @@ function tableNames(db: DatabaseSync): string[] {
   return rows.map((r) => r.name);
 }
 
+// Sorted by name, so physical column order (which an ALTER-appended column
+// necessarily changes relative to schema.sql's hand-placed position) doesn't
+// register as drift. No code in this repo depends on positional column
+// order (no positional `INSERT ... VALUES` — all inserts name columns), so
+// this is an accepted narrowing versus the old byte-identical check.
 function columnsOf(db: DatabaseSync, table: string): ColumnInfo[] {
   const rows = db.prepare(`PRAGMA table_info(${table})`).all() as (ColumnInfo & { cid: number })[];
   return rows
@@ -45,10 +50,70 @@ function namedIndexes(db: DatabaseSync): { name: string; sql: string }[] {
   return rows;
 }
 
+// PRAGMA table_info doesn't surface CHECK constraints (round-1 review,
+// T3.3's L2 run, 2026-08-20: demonstrated concretely that stripping a CHECK
+// clause from a table produced no difference in columnsOf's output). This
+// schema's CHECK clauses can nest one level (e.g. `CHECK (is_admin IN (0,
+// 1))`), so a balanced-paren scan is used rather than a `[^)]*` regex, which
+// would truncate at the first inner `)`.
+function checkClausesOf(db: DatabaseSync, table: string): string[] {
+  const row = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?")
+    .get(table) as { sql: string };
+  const clauses: string[] = [];
+  let i = 0;
+  while ((i = row.sql.indexOf("CHECK", i)) !== -1) {
+    const open = row.sql.indexOf("(", i);
+    if (open === -1) break;
+    let depth = 0;
+    let k = open;
+    do {
+      if (row.sql[k] === "(") depth++;
+      else if (row.sql[k] === ")") depth--;
+      k++;
+    } while (depth > 0 && k < row.sql.length);
+    clauses.push(row.sql.slice(open, k).replace(/\s+/g, " ").trim());
+    i = k;
+  }
+  return clauses.sort();
+}
+
+// PRAGMA table_info also doesn't surface UNIQUE constraints (round-1 review:
+// demonstrated stripping a table-level UNIQUE(...) produced no difference
+// either). PRAGMA index_list + index_info surfaces both named indexes and
+// the unnamed autoindexes SQLite creates for inline/table-level UNIQUE, so
+// this is structural — it doesn't depend on an autoindex's generated name,
+// unlike namedIndexes() above which only sees explicitly-named indexes.
+function uniqueColumnSetsOf(db: DatabaseSync, table: string): string[] {
+  const indexes = db.prepare(`PRAGMA index_list(${table})`).all() as {
+    name: string;
+    unique: number;
+  }[];
+  const sets = indexes
+    .filter((idx) => idx.unique === 1)
+    .map((idx) => {
+      const cols = db.prepare(`PRAGMA index_info(${idx.name})`).all() as {
+        name: string;
+        seqno: number;
+      }[];
+      return cols
+        .sort((a, b) => a.seqno - b.seqno)
+        .map((c) => c.name)
+        .join(",");
+    });
+  return sets.sort();
+}
+
+// Relies on lexicographic sort matching numeric order, which only holds
+// because every migration filename is zero-padded to 4 digits — asserted
+// here so a future non-padded or non-numeric-prefixed file in migrations/
+// fails loudly instead of silently reordering the sequence.
 function migrationFiles(): string[] {
-  return readdirSync("migrations")
-    .filter((f) => f.endsWith(".sql"))
-    .sort();
+  const files = readdirSync("migrations").filter((f) => f.endsWith(".sql"));
+  for (const file of files) {
+    expect(file).toMatch(/^\d{4}_/);
+  }
+  return files.sort();
 }
 
 describe("migrations/ (applied in order) matches contracts/schema.sql (C1.1 drift check)", () => {
@@ -64,6 +129,8 @@ describe("migrations/ (applied in order) matches contracts/schema.sql (C1.1 drif
     expect(tableNames(fromMigrations)).toEqual(tableNames(fromContract));
     for (const table of tableNames(fromContract)) {
       expect(columnsOf(fromMigrations, table)).toEqual(columnsOf(fromContract, table));
+      expect(checkClausesOf(fromMigrations, table)).toEqual(checkClausesOf(fromContract, table));
+      expect(uniqueColumnSetsOf(fromMigrations, table)).toEqual(uniqueColumnSetsOf(fromContract, table));
     }
     expect(namedIndexes(fromMigrations)).toEqual(namedIndexes(fromContract));
   });

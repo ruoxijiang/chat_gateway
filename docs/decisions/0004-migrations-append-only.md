@@ -93,9 +93,18 @@ Migrations are append-only from here forward:
 - `test/schema-migration.test.ts` rewritten per the Decision above.
 - `apps/api/test/db-migrations.test.ts`'s idempotency assertion updated to
   expect all three migration filenames in `d1_migrations`.
-- Applied directly to the real `chat-gateway-dev` D1 database (`wrangler d1
-  migrations apply chat-gateway-dev --remote --env dev`, run from `apps/api`)
-  so `POST /v1/clients` is unblocked without waiting on the next CI deploy.
+
+## Next step (not part of this commit)
+
+The real `chat-gateway-dev` D1 database still has neither column as of this
+commit — file changes alone don't reach a live database. To unblock without
+waiting on the next CI `deploy-dev` run, `wrangler d1 migrations apply
+chat-gateway-dev --remote --env dev` (from `apps/api`) needs to be run once,
+by hand, and the result verified against `d1_migrations` directly (not just
+trusted from the command's own exit code). Recorded here as a TODO rather
+than a completed fact so this doc can't be misread later as "already fixed
+live" when it wasn't yet at commit time — round-1 review of this exact
+commit flagged an earlier draft of this section for doing precisely that.
 
 ## Consequence for staging/prod
 
