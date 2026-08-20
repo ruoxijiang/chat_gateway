@@ -171,8 +171,8 @@ const openApiSource = readFileSync(OPENAPI_PATH, "utf8");
 const parsedOperations = parseOpenApiOperations(openApiSource);
 
 describe("C1.4 ROUTE_SCOPE_TABLE — independently re-derived from openapi.yaml", () => {
-  it("the hand-scanned parse actually found all 23 operations (sanity check on the scanner itself)", () => {
-    expect(parsedOperations).toHaveLength(23);
+  it("the hand-scanned parse actually found all 25 operations (sanity check on the scanner itself)", () => {
+    expect(parsedOperations).toHaveLength(25);
   });
 
   it("every operation openapi.yaml declares appears in ROUTE_SCOPE_TABLE with matching registry, method, and path", () => {
@@ -205,7 +205,7 @@ describe("C1.4 ROUTE_SCOPE_TABLE — independently re-derived from openapi.yaml"
 
   it("auth-registry rows are unauthenticated or session-cookie gated — never oauth2 (design-spec §7's two-layer separation)", () => {
     const authOps = parsedOperations.filter((o) => o.registry === "auth");
-    expect(authOps).toHaveLength(7);
+    expect(authOps).toHaveLength(9);
     for (const op of authOps) {
       const entry = routeScopeEntry(op.operationId as any);
       expect(["unauthenticated", "session"]).toContain(entry.auth);

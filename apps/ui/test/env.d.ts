@@ -9,6 +9,10 @@ declare global {
   namespace Cloudflare {
     interface Env {
       TEST_MIGRATIONS: D1Migration[];
+      // T7.2: ADMIN_BOOTSTRAP_SECRET is a real Wrangler secret in production
+      // (src/env.d.ts augments the bare global Env for that), injected here
+      // as a miniflare binding (vitest.config.ts) for L1 tests instead.
+      ADMIN_BOOTSTRAP_SECRET: string;
     }
   }
 }

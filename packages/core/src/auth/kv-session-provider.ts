@@ -13,6 +13,7 @@
 // of an in-memory session map.
 import type { Session, SessionProvider } from "@chat-gateway/contracts/auth";
 import { hashPassword, verifyPassword } from "./scrypt.js";
+import { adminExists, bootstrapAdmin } from "./admin-bootstrap.js";
 
 export interface EmailPasswordCredentials {
   email: string;
@@ -43,6 +44,7 @@ function toSession(sessionId: string, stored: StoredSession): Session {
 interface UserRow {
   id: string;
   password_hash: string | null;
+  disabled: 0 | 1;
 }
 
 export class KvSessionProvider implements SessionProvider<EmailPasswordCredentials> {
@@ -58,16 +60,18 @@ export class KvSessionProvider implements SessionProvider<EmailPasswordCredentia
 
   async authenticate(credentials: EmailPasswordCredentials): Promise<Session> {
     const row = await this.db
-      .prepare("SELECT id, password_hash FROM users WHERE email = ?")
+      .prepare("SELECT id, password_hash, disabled FROM users WHERE email = ?")
       .bind(credentials.email)
       .first<UserRow>();
     // Uniform rejection (SessionProvider.authenticate()'s own contract):
-    // "no such user" and "wrong password" both throw the same message.
-    // verifyPassword(..., null) still does scrypt work against a fixed
-    // dummy salt (see scrypt.ts) so a nonexistent email isn't measurably
-    // faster than a real mismatch.
+    // "no such user", "wrong password", and "disabled" (T7.2) all throw the
+    // same message. verifyPassword(..., null) still does scrypt work
+    // against a fixed dummy salt (see scrypt.ts) so none of these is
+    // measurably faster than a real mismatch — including disabled, which
+    // is why the row.disabled check happens after awaiting verifyPassword,
+    // not before it as a short-circuit.
     const ok = await verifyPassword(credentials.password, row?.password_hash ?? null);
-    if (!row || !ok) {
+    if (!row || row.disabled || !ok) {
       throw new Error("invalid email or password");
     }
     const now = Date.now();
@@ -85,6 +89,22 @@ export class KvSessionProvider implements SessionProvider<EmailPasswordCredentia
       // Expired but not yet evicted by KV's own TTL (clock skew, or a read
       // racing eviction) — treat identically to "missing," matching
       // validate()'s "normal empty result, not an error path" contract.
+      await this.kv.delete(kvKey(sessionId));
+      return null;
+    }
+    // T7.2: re-checked against D1 on every validate(), not just at
+    // authenticate() time — design-spec §7's "can be disabled if
+    // compromised" only does what it says if disabling kills an
+    // ALREADY-LIVE session immediately, not just future logins (the whole
+    // point of incident response for a stolen credential/cookie). The cost
+    // is one extra D1 read per validate() call; accepted for now, revisit
+    // if this becomes a real bottleneck (KV alone cannot answer this —
+    // sessions carry no disabled flag of their own, and duplicating it
+    // into KV would just move the staleness problem instead of solving it).
+    const userRow = await this.db.prepare("SELECT disabled FROM users WHERE id = ?").bind(stored.userId).first<{
+      disabled: 0 | 1;
+    }>();
+    if (!userRow || userRow.disabled) {
       await this.kv.delete(kvKey(sessionId));
       return null;
     }
@@ -109,6 +129,30 @@ export class KvSessionProvider implements SessionProvider<EmailPasswordCredentia
     // a no-op, not an error — matches invalidate()'s contract directly.
     await this.kv.delete(kvKey(sessionId));
   }
+
+  /** T7.2 "credential rotation" — not part of `SessionProvider` (rotating a
+   *  *password* is specific to this email+password implementation; an
+   *  IdP-backed one has no local password to rotate at all). Requires the
+   *  live `oldPassword`, not just a valid session: a hijacked session
+   *  cookie alone (e.g. via XSS) must not be sufficient to lock the real
+   *  owner out (design-spec.md §7's correction note). Throws uniformly
+   *  (unknown user / wrong old password / disabled) — same convention as
+   *  `authenticate()`. */
+  async changePassword(userId: string, oldPassword: string, newPassword: string): Promise<void> {
+    const row = await this.db
+      .prepare("SELECT id, password_hash, disabled FROM users WHERE id = ?")
+      .bind(userId)
+      .first<UserRow>();
+    const ok = await verifyPassword(oldPassword, row?.password_hash ?? null);
+    if (!row || row.disabled || !ok) {
+      throw new Error("invalid credentials");
+    }
+    const newHash = await hashPassword(newPassword);
+    await this.db
+      .prepare("UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?")
+      .bind(newHash, Date.now(), userId)
+      .run();
+  }
 }
 
 /** Exported for T7.2's admin-bootstrap flow and any future user-creation
@@ -116,3 +160,10 @@ export class KvSessionProvider implements SessionProvider<EmailPasswordCredentia
  *  concern above the interface, same layering as EmailPasswordSessionStub's
  *  test-only registerUser()). */
 export { hashPassword };
+
+/** Re-exported from ./admin-bootstrap.js so apps/ui only needs the one
+ *  "@chat-gateway/core/auth" entry point (mirrors hashPassword's own
+ *  re-export above) — bootstrapAdmin()/adminExists() aren't part of
+ *  SessionProvider, but are email+password-specific like this class is. */
+export { adminExists, bootstrapAdmin };
+export type { BootstrapAdminInput } from "./admin-bootstrap.js";

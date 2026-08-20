@@ -1313,6 +1313,51 @@ needs a dedicated owner and grows by ~2 weeks (S0.5).
   — none of it requiring a redeploy.
 - **Implements**: §7 admin credential.
 - **Depends on**: T7.1.
+- **T7.2 status (2026-08-20): done.** No HTTP surface existed anywhere for
+  any of §7's three named capabilities (bootstrap, credential rotation,
+  disabling) — all three designed from scratch this task, documented
+  doc-first in design-spec.md §7's correction note before the code, per
+  CLAUDE.md §4. `POST /admin/bootstrap` (`packages/core/src/auth/
+  admin-bootstrap.ts`'s `bootstrapAdmin()`/`adminExists()`): "one-time" is
+  enforced by checking whether any `users.is_admin = 1` row already exists,
+  not a consumed-flag on the secret; wrong secret and "admin already
+  exists" are uniformly rejected (`401`, same convention as `authenticate()`
+  never distinguishing why); the bootstrap secret itself is compared via
+  SHA-256-then-`timingSafeEqual` so unequal-length inputs don't leak via
+  early return. On success, mints a session exactly like `/login`. `POST
+  /account/password` (`KvSessionProvider.changePassword()`): requires the
+  live `oldPassword` even though the caller already holds a valid session,
+  so a hijacked session cookie alone cannot lock the real owner out;
+  requires CSRF like `/logout`. Disabling: `users.disabled` column
+  (migration `0005_users_disabled.sql`), checked in both
+  `authenticate()` (blocks new logins) and, deliberately, `validate()`
+  too (kills an already-live session immediately — the entire point of
+  "disabled if compromised" is incident response) — the extra D1 read
+  this adds to every `validate()` call is a disclosed, accepted tradeoff,
+  not an oversight. No self-service HTTP route flips `disabled` in this
+  task — a direct D1 write is enough to satisfy "none of it requiring a
+  redeploy," and a real admin-management surface (who may disable whom)
+  is a separate, unscoped design question. Both new routes hosted by the
+  UI Worker, same `servers:` override pattern as `/login`/`/logout`.
+  `ROUTE_SCOPE_TABLE` grew from 23 to 25 operations (`bootstrapAdmin`,
+  `changePassword`); every count assertion referencing the old totals
+  (`contracts/auth.route-table.test.ts`, `docs/contracts/README.md`'s C1.2/
+  C1.4 rows) updated in the same change. Tests: `apps/ui/test/
+  admin-bootstrap.test.ts` + `admin-bootstrap-success.test.ts` (the one
+  bootstrap test needing a genuinely clean D1 slate lives in its own file —
+  vitest-pool-workers storage isolation is per-file, not per-test, and
+  `bootstrapAdmin()`'s "one-time" check is global, not per-email, so it
+  cannot share a file with any test that deliberately seeds an admin row);
+  covers bootstrap success/wrong-secret/already-bootstrapped/short-password/
+  malformed-body, password-change success/wrong-old-password/missing-CSRF/
+  no-session/short-new-password, and disabled-enforcement at both
+  `authenticate()` and `validate()` (including re-enabling). Full repo
+  suite: 642/642 passing; `arch:check` 6/6; schema-migration drift test
+  19/19 (the new `disabled` CHECK constraint is caught by
+  `checkClausesOf()`, T3.3's drift-test machinery, without modification);
+  `packages/core`'s coverage gate unaffected (`admin-bootstrap.ts` excluded
+  from L0 coverage for the same workerd-only-instrumentation reason as
+  `kv-session-provider.ts`, real coverage from the apps/ui L1 suite above).
 
 ### T7.3 [BUILD] OAuth 2.1 authorization server *(splits into T7.3a/T7.3b under S0.5 Branch B)*
 - **Tests first**: a conformance suite — PKCE required, no implicit grant, exact

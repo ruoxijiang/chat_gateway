@@ -1,9 +1,13 @@
 // T7.1 — the human session layer (design-spec §7 auth layer 1, OQ2).
 // /login and /logout are hosted here per openapi.yaml's `servers:` override
-// on both operations, not the API Worker. The real pairing SSE handler
-// (§11) lands with T5.2/T7.x — /api/pairing-events stays a placeholder.
+// on both operations, not the API Worker. T7.2 adds /admin/bootstrap and
+// /account/password, same hosting rule, same file (design-spec §7's "Admin
+// credential" correction note has the full design). The real pairing SSE
+// handler (§11) lands with T5.2/T7.x — /api/pairing-events stays a
+// placeholder.
+import type { Session } from "@chat-gateway/contracts/auth";
 import { buildApiError } from "@chat-gateway/core/errors";
-import { KvSessionProvider } from "@chat-gateway/core/auth";
+import { KvSessionProvider, bootstrapAdmin } from "@chat-gateway/core/auth";
 
 const SESSION_COOKIE = "cg_session";
 const CSRF_COOKIE = "cg_csrf";
@@ -52,29 +56,9 @@ function expireCookie(name: string): string {
   return `${name}=; Path=/; Secure; SameSite=Lax; Max-Age=0`;
 }
 
-async function handleLogin(request: Request, env: Env): Promise<Response> {
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    const err = buildApiError("invalid_request", { message: "request body must be JSON" });
-    return jsonError(err.status, err.body);
-  }
-  const { email, password } = (body ?? {}) as { email?: unknown; password?: unknown };
-  if (typeof email !== "string" || typeof password !== "string") {
-    const err = buildApiError("invalid_request", { message: "email and password are required" });
-    return jsonError(err.status, err.body);
-  }
-
-  const provider = new KvSessionProvider(env.SESSIONS, env.DB);
-  let session;
-  try {
-    session = await provider.authenticate({ email, password });
-  } catch {
-    const err = buildApiError("unauthenticated", {});
-    return jsonError(err.status, err.body);
-  }
-
+/** Shared by /login and /admin/bootstrap (T7.2) — both end the same way:
+ *  a live session, both cookies set. */
+function sessionCookiesResponse(session: Session): Response {
   const csrfToken = crypto.randomUUID();
   return new Response(null, {
     status: 204,
@@ -85,10 +69,115 @@ async function handleLogin(request: Request, env: Env): Promise<Response> {
   });
 }
 
-async function handleLogout(request: Request, env: Env): Promise<Response> {
-  const cookies = parseCookies(request);
+async function readJsonBody(request: Request): Promise<{ ok: true; body: unknown } | { ok: false; response: Response }> {
+  try {
+    return { ok: true, body: await request.json() };
+  } catch {
+    const err = buildApiError("invalid_request", { message: "request body must be JSON" });
+    return { ok: false, response: jsonError(err.status, err.body) };
+  }
+}
+
+/** The double-submit CSRF check shared by /logout and /account/password
+ *  (T7.2) — both require it only when a session cookie is actually
+ *  present (openapi.yaml's CsrfToken parameter note). Returns the sessionId
+ *  when the check passes (or there was nothing to check), or a Response to
+ *  return immediately when it fails. */
+function checkCsrf(request: Request, cookies: Record<string, string>): { ok: true; sessionId: string | undefined } | { ok: false; response: Response } {
+  const sessionId = cookies[SESSION_COOKIE];
   const csrfCookie = cookies[CSRF_COOKIE];
   const csrfHeader = request.headers.get(CSRF_HEADER);
+  if (sessionId && (!csrfHeader || csrfHeader !== csrfCookie)) {
+    const err = buildApiError("invalid_request", { message: "missing or mismatched X-CSRF-Token" });
+    return { ok: false, response: jsonError(err.status, err.body) };
+  }
+  return { ok: true, sessionId };
+}
+
+async function handleLogin(request: Request, env: Env): Promise<Response> {
+  const parsed = await readJsonBody(request);
+  if (!parsed.ok) return parsed.response;
+  const { email, password } = (parsed.body ?? {}) as { email?: unknown; password?: unknown };
+  if (typeof email !== "string" || typeof password !== "string") {
+    const err = buildApiError("invalid_request", { message: "email and password are required" });
+    return jsonError(err.status, err.body);
+  }
+
+  const provider = new KvSessionProvider(env.SESSIONS, env.DB);
+  let session: Session;
+  try {
+    session = await provider.authenticate({ email, password });
+  } catch {
+    const err = buildApiError("unauthenticated", {});
+    return jsonError(err.status, err.body);
+  }
+
+  return sessionCookiesResponse(session);
+}
+
+async function handleBootstrapAdmin(request: Request, env: Env): Promise<Response> {
+  const parsed = await readJsonBody(request);
+  if (!parsed.ok) return parsed.response;
+  const { secret, email, password } = (parsed.body ?? {}) as { secret?: unknown; email?: unknown; password?: unknown };
+  if (typeof secret !== "string" || typeof email !== "string" || typeof password !== "string" || password.length < 8) {
+    const err = buildApiError("invalid_request", {
+      message: "secret, email, and password (8+ chars) are required",
+    });
+    return jsonError(err.status, err.body);
+  }
+
+  try {
+    await bootstrapAdmin({ db: env.DB, providedSecret: secret, expectedSecret: env.ADMIN_BOOTSTRAP_SECRET, email, password });
+  } catch {
+    // Uniform rejection (bootstrapAdmin's own contract): wrong secret and
+    // "an admin already exists" both land here, both 401 — never
+    // distinguishable from the outside (design-spec.md §7's correction
+    // note).
+    const err = buildApiError("unauthenticated", {});
+    return jsonError(err.status, err.body);
+  }
+
+  const provider = new KvSessionProvider(env.SESSIONS, env.DB);
+  const session = await provider.authenticate({ email, password });
+  return sessionCookiesResponse(session);
+}
+
+async function handleChangePassword(request: Request, env: Env): Promise<Response> {
+  const cookies = parseCookies(request);
+  const csrf = checkCsrf(request, cookies);
+  if (!csrf.ok) return csrf.response;
+  if (!csrf.sessionId) {
+    const err = buildApiError("unauthenticated", {});
+    return jsonError(err.status, err.body);
+  }
+
+  const provider = new KvSessionProvider(env.SESSIONS, env.DB);
+  const session = await provider.validate(csrf.sessionId);
+  if (!session) {
+    const err = buildApiError("unauthenticated", {});
+    return jsonError(err.status, err.body);
+  }
+
+  const parsed = await readJsonBody(request);
+  if (!parsed.ok) return parsed.response;
+  const { oldPassword, newPassword } = (parsed.body ?? {}) as { oldPassword?: unknown; newPassword?: unknown };
+  if (typeof oldPassword !== "string" || typeof newPassword !== "string" || newPassword.length < 8) {
+    const err = buildApiError("invalid_request", { message: "oldPassword and newPassword (8+ chars) are required" });
+    return jsonError(err.status, err.body);
+  }
+
+  try {
+    await provider.changePassword(session.userId, oldPassword, newPassword);
+  } catch {
+    const err = buildApiError("unauthenticated", {});
+    return jsonError(err.status, err.body);
+  }
+
+  return new Response(null, { status: 204 });
+}
+
+async function handleLogout(request: Request, env: Env): Promise<Response> {
+  const cookies = parseCookies(request);
   // Checked before touching the session store either way (openapi.yaml's
   // /logout description, T7.1 ADDITION note) — a CSRF-rejected request
   // never invalidates anything, even if it happens to carry a live session
@@ -96,15 +185,12 @@ async function handleLogout(request: Request, env: Env): Promise<Response> {
   // caller with no session has nothing for CSRF to protect, and /logout
   // must stay idempotent for that case regardless (openapi.yaml: "logging
   // out without a session is still 204, so a stale tab cannot get stuck").
-  const sessionId = cookies[SESSION_COOKIE];
-  if (sessionId && (!csrfHeader || csrfHeader !== csrfCookie)) {
-    const err = buildApiError("invalid_request", { message: "missing or mismatched X-CSRF-Token" });
-    return jsonError(err.status, err.body);
-  }
+  const csrf = checkCsrf(request, cookies);
+  if (!csrf.ok) return csrf.response;
 
-  if (sessionId) {
+  if (csrf.sessionId) {
     const provider = new KvSessionProvider(env.SESSIONS, env.DB);
-    await provider.invalidate(sessionId);
+    await provider.invalidate(csrf.sessionId);
   }
 
   return new Response(null, {
@@ -124,6 +210,12 @@ export default {
     }
     if (url.pathname === "/logout" && request.method === "POST") {
       return handleLogout(request, env);
+    }
+    if (url.pathname === "/admin/bootstrap" && request.method === "POST") {
+      return handleBootstrapAdmin(request, env);
+    }
+    if (url.pathname === "/account/password" && request.method === "POST") {
+      return handleChangePassword(request, env);
     }
     if (url.pathname === "/api/pairing-events") {
       return new Response("chat-gateway-ui pairing-events not yet implemented", { status: 501 });

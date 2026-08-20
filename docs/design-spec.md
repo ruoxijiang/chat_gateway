@@ -458,6 +458,45 @@ created (which can then have normal credential rotation, and can be
 disabled if compromised). A static, un-rotatable env var should not be
 the standing key to every user's data indefinitely.
 
+**Correction from an earlier draft (T7.2, 2026-08-20):** this paragraph
+named three capabilities — bootstrap, credential rotation, disabling — with
+no mechanism for any of them. `POST /admin/bootstrap` (UI Worker, unauthenticated,
+`servers:` override like `/login`) takes `{ secret, email, password }`;
+`secret` is compared (SHA-256-then-`timingSafeEqual`, so unequal-length
+inputs don't leak via early return) against the `ADMIN_BOOTSTRAP_SECRET`
+Wrangler secret. "One-time" is enforced by checking whether any
+`users.is_admin = 1` row already exists, not by a consumed-flag on the
+secret itself (simpler, and the secret staying constant is fine precisely
+*because* it stops being checked against anything reachable once an admin
+exists). A wrong secret and "an admin already exists" are **uniformly
+rejected** (`401 unauthenticated`, `contracts/auth.ts`'s established
+"never distinguish why" convention, `contracts/session-provider-stub.ts`'s
+pattern) — otherwise the endpoint would let anyone probe whether bootstrap
+had already happened. On success, mints a session exactly like `/login`
+(same two cookies).
+
+Credential rotation ships as `POST /account/password` (`{ oldPassword,
+newPassword }`, session cookie + `X-CSRF-Token` required — the same
+double-submit pattern `/logout` uses, since this mutates state) —
+`oldPassword` must verify against the live hash before it's replaced, even
+though the caller already holds a valid session, so a hijacked *session
+cookie* alone (e.g. via XSS) cannot silently lock the real owner out.
+**Disclosed gap**: other live sessions for the same user are not
+invalidated when the password changes (would need enumerating/purging KV
+by user, not just by session id — deferred, not silently assumed done).
+
+Disabling ships as a `users.disabled` column (`contracts/schema.sql`),
+checked in `SessionProvider.authenticate()` (blocks new logins) **and**
+`validate()` (kills already-live sessions immediately — the entire point
+of "disabled if compromised" is incident response, not just closing the
+door after the fact once the current session has already expired on its
+own). Deliberately **no self-service HTTP route** flips this in T7.2:
+"none of it requiring a redeploy" only requires that toggling the column
+be a live D1 write (an ops/support action), not a code deploy — it does
+not require a UI button, and a real multi-admin management surface (who
+may disable whom) is a genuinely separate design question not scoped by
+this task or named anywhere else in the plan yet.
+
 ## 8. REST API surface (representative, not exhaustive)
 
 ```

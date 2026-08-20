@@ -54,12 +54,15 @@ describe("router-drift: every C1.2 path is routed", () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
-  // No two of the 23 templates can ambiguously match the same concrete path:
+  // No two of the templates can ambiguously match the same concrete path:
   // each `{param}` segment compiles to `[^/]+`, which can never cross a
   // literal `/`, so two templates only collide if they have the identical
   // segment *count* and *shape* end to end — verified by hand across all 23
-  // entries (round-1 review) rather than asserted here, since building a
-  // synthetic colliding route table just to exercise this would test a
+  // entries (round-1 review), and again by hand for the two T7.2 additions
+  // (`/admin/bootstrap`, `/account/password` — both param-free, and no
+  // other entry shares either literal prefix), rather than asserted here,
+  // since building a synthetic colliding route table just to exercise this
+  // would test a
   // fixture, not the real one.
 });
 

@@ -14,8 +14,12 @@ import { ROUTE_SCOPE_TABLE } from "@chat-gateway/contracts/auth";
 // registry rename in contracts/auth.ts, fails CI instead of drifting
 // unnoticed. Extend the UI_HOSTED_OPERATION_IDS list as T7.5 lands
 // getConsentRequest/decideConsent on this same Worker.
+//
+// T7.2 added bootstrapAdmin/changePassword to the same hand-matched list —
+// still only 4 routes, still under the "full router is out of proportion"
+// threshold, so no change to that reasoning yet.
 
-const UI_HOSTED_OPERATION_IDS = ["login", "logout"] as const;
+const UI_HOSTED_OPERATION_IDS = ["login", "logout", "bootstrapAdmin", "changePassword"] as const;
 
 describe("route drift: apps/ui's hand-matched routes vs. contracts/auth.ts's ROUTE_SCOPE_TABLE", () => {
   for (const operationId of UI_HOSTED_OPERATION_IDS) {

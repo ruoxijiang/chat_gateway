@@ -47,7 +47,8 @@
  *
  * Plus the deliverable implementation-plan.md's C1.4 "Done when" actually
  * names explicitly: the route→required-scope table (§6 below),
- * `ROUTE_SCOPE_TABLE`, covering all 23 operations across C1.2's three
+ * `ROUTE_SCOPE_TABLE`, covering all 25 operations (T7.2 added
+ * `bootstrapAdmin`/`changePassword`, 23 -> 25) across C1.2's three
  * registries (auth-registry rows marked `auth: "unauthenticated"` or
  * `auth: "session"`, per C1.2's own security blocks — never invented here).
  * It carries a compile-time exhaustiveness check against C1.2's *generated*
@@ -598,10 +599,12 @@ export const ROUTE_SCOPE_TABLE = [
   { operationId: "adminListUserConversations", registry: "public", method: "GET", path: "/v1/admin/users/{id}/clients/{cid}/conversations", scopes: ["admin:content"], auth: "oauth2" },
   { operationId: "adminListUserMessages", registry: "public", method: "GET", path: "/v1/admin/users/{id}/clients/{cid}/conversations/{cvid}/messages", scopes: ["admin:content"], auth: "oauth2" },
 
-  // ---- registry: auth (Phase 7; unauthenticated/session by design, 7 ops) -
+  // ---- registry: auth (Phase 7; unauthenticated/session by design, 9 ops) -
   { operationId: "authorize", registry: "auth", method: "GET", path: "/authorize", scopes: [], auth: "unauthenticated" },
   { operationId: "token", registry: "auth", method: "POST", path: "/token", scopes: [], auth: "unauthenticated" },
   { operationId: "registerOAuthClient", registry: "auth", method: "POST", path: "/register", scopes: [], auth: "unauthenticated" },
+  { operationId: "bootstrapAdmin", registry: "auth", method: "POST", path: "/admin/bootstrap", scopes: [], auth: "unauthenticated" },
+  { operationId: "changePassword", registry: "auth", method: "POST", path: "/account/password", scopes: [], auth: "session" },
   { operationId: "login", registry: "auth", method: "POST", path: "/login", scopes: [], auth: "unauthenticated" },
   { operationId: "logout", registry: "auth", method: "POST", path: "/logout", scopes: [], auth: "session" },
   { operationId: "getConsentRequest", registry: "auth", method: "GET", path: "/consent", scopes: [], auth: "session" },

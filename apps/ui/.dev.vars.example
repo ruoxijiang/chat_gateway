@@ -1,0 +1,10 @@
+# Copy to .dev.vars (gitignored) for local `wrangler dev`. Real values go
+# through `wrangler secret put <NAME> --env <dev|staging|prod>` for deployed
+# environments — never committed (CLAUDE.md §6, §8).
+
+# T7.2 — design-spec §7 "Admin credential": consumed exactly once by
+# POST /admin/bootstrap to create the admin account, then never treated as a
+# live credential again ("one-time" is enforced by checking whether an admin
+# row already exists, not a flag on this secret — it can stay constant).
+# Generate with e.g. `openssl rand -base64 32`.
+ADMIN_BOOTSTRAP_SECRET=

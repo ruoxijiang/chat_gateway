@@ -57,6 +57,19 @@ CREATE TABLE users (
   -- (argon2 is not available in workerd, per T7.1's plan entry).
   password_hash TEXT,
 
+  -- Correction (T7.2, 2026-08-20): design-spec §7's admin credential
+  -- paragraph promises the bootstrap-created account "can be disabled if
+  -- compromised," but nothing recorded that state. Enforced in BOTH
+  -- KvSessionProvider.authenticate() (blocks new logins) and .validate()
+  -- (kills already-live sessions immediately — the whole point of
+  -- "disabled if compromised" is incident response, not just closing the
+  -- door after the fact). No self-service HTTP route toggles this in T7.2
+  -- — flipping it is a direct D1 write (an ops/support action, not a code
+  -- deploy, which is what "none of it requiring a redeploy" actually
+  -- requires); a real admin-management UI/API is future scope, not named
+  -- anywhere in the plan yet.
+  disabled      INTEGER NOT NULL DEFAULT 0 CHECK (disabled IN (0, 1)),
+
   created_at    INTEGER NOT NULL,
   updated_at    INTEGER NOT NULL
 );

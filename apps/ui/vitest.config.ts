@@ -15,7 +15,16 @@ export default defineConfig({
       const migrations = await readD1Migrations(new URL("../../migrations", import.meta.url).pathname);
       return {
         wrangler: { configPath: "./wrangler.jsonc", environment: "dev" },
-        miniflare: { bindings: { TEST_MIGRATIONS: migrations } },
+        miniflare: {
+          bindings: {
+            TEST_MIGRATIONS: migrations,
+            // T7.2: real deployments get this from `wrangler secret put`
+            // (never committed, CLAUDE.md §6); tests get a fixed value so
+            // apps/ui/test/*.test.ts can construct valid bootstrap requests
+            // without reading a real secret.
+            ADMIN_BOOTSTRAP_SECRET: "test-only-bootstrap-secret-do-not-use-in-prod",
+          },
+        },
       };
     }),
   ],

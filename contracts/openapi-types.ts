@@ -369,6 +369,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/bootstrap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * One-time admin account creation (T7.2)
+         * @description §7 "Admin credential" — consumes the `ADMIN_BOOTSTRAP_SECRET` Wrangler secret exactly once, to create the admin account. Not a live credential afterward: "one-time" is enforced by checking whether a `users.is_admin = 1` row already exists, not a consumed-flag on the secret, so the secret can stay constant without becoming a standing risk. A wrong `secret` and "an admin already exists" are uniformly rejected (`401`, same never-distinguish-why convention as `/login`) — otherwise this endpoint would let anyone probe whether bootstrap had already run. On success, mints a session exactly like `/login` (same two cookies) — the operator running this is immediately logged in.
+         *
+         *     Hosted by the UI Worker (`chat-gateway-ui`), not the API Worker.
+         */
+        post: operations["bootstrapAdmin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/account/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rotate the caller's own login credential (T7.2)
+         * @description §7 "credential rotation" — the account the admin bootstrap (or any `/login`) created can change its own password. `oldPassword` must verify against the live hash even though the caller already holds a valid session cookie, so a hijacked session cookie alone (e.g. via XSS) cannot silently lock the real owner out. Requires `X-CSRF-Token` (same double-submit pattern as `/logout`) — missing or mismatched is `400 invalid_request`, checked before touching the password. **Disclosed gap**: other live sessions for the same user are not invalidated when the password changes (see design-spec.md §7's correction note).
+         *
+         *     Hosted by the UI Worker (`chat-gateway-ui`), not the API Worker.
+         */
+        post: operations["changePassword"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/login": {
         parameters: {
             query?: never;
@@ -765,6 +809,21 @@ export interface components {
             email: string;
             /** Format: password */
             password: string;
+        };
+        /** @description T7.2. `secret` must equal the `ADMIN_BOOTSTRAP_SECRET` Wrangler secret; `email`/`password` become the newly created admin's login credential (same shape as `LoginRequest`, checked the same way by `KvSessionProvider`). */
+        BootstrapAdminRequest: {
+            secret: string;
+            /** Format: email */
+            email: string;
+            /** Format: password */
+            password: string;
+        };
+        /** @description T7.2. `oldPassword` must verify against the caller's current password hash — the session cookie alone is not sufficient proof of intent to change the credential (design-spec.md §7's correction note). */
+        ChangePasswordRequest: {
+            /** Format: password */
+            oldPassword: string;
+            /** Format: password */
+            newPassword: string;
         };
         /** @description RFC 7591 client metadata subset the gateway accepts. */
         ClientRegistrationRequest: {
@@ -1684,6 +1743,61 @@ export interface operations {
                     "application/json": components["schemas"]["OAuthError"];
                 };
             };
+        };
+    };
+    bootstrapAdmin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BootstrapAdminRequest"];
+            };
+        };
+        responses: {
+            /** @description Admin account created; session cookie set. Same two-`Set-Cookie` shape as `/login`'s `204` (OpenAPI's `headers` map only models one entry per name). */
+            204: {
+                headers: {
+                    /** @description `cg_session=…; HttpOnly; Secure; SameSite=Lax; Path=/`, plus a second line `cg_csrf=…; Secure; SameSite=Lax; Path=/`. */
+                    "Set-Cookie": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    changePassword: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description T7.1 addition (see file header's ADDITION note) — double-submit CSRF proof, required on every mutating `sessionCookie`-authenticated route **whenever a session cookie is present**. Must equal the `cg_csrf` cookie value `/login` set for this session. Missing or mismatched while a session cookie IS present ⇒ `400 invalid_request`, not `401` (the session cookie itself may be perfectly valid — this is a separate proof of same-origin intent, not an authentication check). Omit entirely when there is no session cookie to protect (e.g. logging out an already-ended session) — that case is not a CSRF check, it's a no-op. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangePasswordRequest"];
+            };
+        };
+        responses: {
+            /** @description Password changed. The session cookie is unchanged. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            429: components["responses"]["RateLimited"];
         };
     };
     login: {

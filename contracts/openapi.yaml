@@ -1014,6 +1014,111 @@ paths:
               schema:
                 $ref: '#/components/schemas/OAuthError'
 
+  /admin/bootstrap:
+    post:
+      x-registry: auth
+      tags: [auth]
+      operationId: bootstrapAdmin
+      summary: One-time admin account creation (T7.2)
+      description: >-
+        §7 "Admin credential" — consumes the `ADMIN_BOOTSTRAP_SECRET`
+        Wrangler secret exactly once, to create the admin account. Not a
+        live credential afterward: "one-time" is enforced by checking
+        whether a `users.is_admin = 1` row already exists, not a
+        consumed-flag on the secret, so the secret can stay constant
+        without becoming a standing risk. A wrong `secret` and "an admin
+        already exists" are uniformly rejected (`401`, same
+        never-distinguish-why convention as `/login`) — otherwise this
+        endpoint would let anyone probe whether bootstrap had already run.
+        On success, mints a session exactly like `/login` (same two
+        cookies) — the operator running this is immediately logged in.
+
+
+        Hosted by the UI Worker (`chat-gateway-ui`), not the API Worker.
+      security: []
+      servers:
+        - url: https://chat-gateway-ui-{environment}.workers.dev
+          description: The UI Worker's `run_worker_first` session routes.
+          variables:
+            environment:
+              default: dev
+              enum: [dev, staging, prod]
+              description: Deployment environment.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BootstrapAdminRequest'
+      responses:
+        '204':
+          description: >-
+            Admin account created; session cookie set. Same two-`Set-Cookie`
+            shape as `/login`'s `204` (OpenAPI's `headers` map only models
+            one entry per name).
+          headers:
+            Set-Cookie:
+              description: >-
+                `cg_session=…; HttpOnly; Secure; SameSite=Lax; Path=/`, plus
+                a second line `cg_csrf=…; Secure; SameSite=Lax; Path=/`.
+              required: true
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /account/password:
+    post:
+      x-registry: auth
+      tags: [auth]
+      operationId: changePassword
+      summary: Rotate the caller's own login credential (T7.2)
+      description: >-
+        §7 "credential rotation" — the account the admin bootstrap (or any
+        `/login`) created can change its own password. `oldPassword` must
+        verify against the live hash even though the caller already holds
+        a valid session cookie, so a hijacked session cookie alone (e.g.
+        via XSS) cannot silently lock the real owner out. Requires
+        `X-CSRF-Token` (same double-submit pattern as `/logout`) — missing
+        or mismatched is `400 invalid_request`, checked before touching the
+        password. **Disclosed gap**: other live sessions for the same user
+        are not invalidated when the password changes (see design-spec.md
+        §7's correction note).
+
+
+        Hosted by the UI Worker (`chat-gateway-ui`), not the API Worker.
+      security:
+        - sessionCookie: []
+      servers:
+        - url: https://chat-gateway-ui-{environment}.workers.dev
+          description: The UI Worker's `run_worker_first` session routes.
+          variables:
+            environment:
+              default: dev
+              enum: [dev, staging, prod]
+              description: Deployment environment.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangePasswordRequest'
+      responses:
+        '204':
+          description: Password changed. The session cookie is unchanged.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
   /login:
     post:
       x-registry: auth
@@ -2194,6 +2299,44 @@ components:
           type: string
           format: email
         password:
+          type: string
+          format: password
+          minLength: 8
+
+    BootstrapAdminRequest:
+      type: object
+      additionalProperties: false
+      required: [secret, email, password]
+      description: >-
+        T7.2. `secret` must equal the `ADMIN_BOOTSTRAP_SECRET` Wrangler
+        secret; `email`/`password` become the newly created admin's login
+        credential (same shape as `LoginRequest`, checked the same way by
+        `KvSessionProvider`).
+      properties:
+        secret:
+          type: string
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          format: password
+          minLength: 8
+
+    ChangePasswordRequest:
+      type: object
+      additionalProperties: false
+      required: [oldPassword, newPassword]
+      description: >-
+        T7.2. `oldPassword` must verify against the caller's current
+        password hash — the session cookie alone is not sufficient proof of
+        intent to change the credential (design-spec.md §7's correction
+        note).
+      properties:
+        oldPassword:
+          type: string
+          format: password
+        newPassword:
           type: string
           format: password
           minLength: 8
