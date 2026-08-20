@@ -1,0 +1,242 @@
+// T5.1 "Tests first", the parts not covered by fixture-replay.test.ts:
+//  - X-WECHAT-UIN differs across two consecutive calls
+//  - a baseurl/redirect_host durably switches subsequent calls and
+//    survives a simulated DO restart
+//  - iLink-App-Id is read from injected config, never a literal
+//  - the @unvalidated endpoints (no S0.2 fixture exists for these)
+//  - error paths (HTTP failure, CDN upload failure shapes)
+import { describe, expect, it } from "vitest";
+import { IlinkTransport } from "./ilink-transport.js";
+import { scriptedFetch } from "./test-fixtures.js";
+
+const APP_ID = "bot";
+
+describe("X-WECHAT-UIN", () => {
+  it("is regenerated per request — two consecutive calls carry different values", async () => {
+    const { fetchImpl, calls } = scriptedFetch([
+      { status: 200, body: { qrcode: "q", qrcode_img_content: "u" } },
+      { status: 200, body: { qrcode: "q2", qrcode_img_content: "u2" } },
+    ]);
+    const transport = new IlinkTransport({ appId: APP_ID, fetchImpl });
+
+    await transport.getBotQrcode(3);
+    await transport.getBotQrcode(3);
+
+    const uin1 = (calls[0]!.init!.headers as Record<string, string>)["X-WECHAT-UIN"];
+    const uin2 = (calls[1]!.init!.headers as Record<string, string>)["X-WECHAT-UIN"];
+    expect(uin1).toBeTruthy();
+    expect(uin2).toBeTruthy();
+    expect(uin1).not.toBe(uin2);
+  });
+});
+
+describe("iLink-App-Id", () => {
+  it("is whatever the caller injected at construction, never a hardcoded literal", async () => {
+    const { fetchImpl, calls } = scriptedFetch([{ status: 200, body: { qrcode: "q", qrcode_img_content: "u" } }]);
+    const transport = new IlinkTransport({ appId: "some-other-app-id-entirely", fetchImpl });
+
+    await transport.getBotQrcode(3);
+
+    expect((calls[0]!.init!.headers as Record<string, string>)["iLink-App-Id"]).toBe("some-other-app-id-entirely");
+  });
+});
+
+describe("baseurl/bot_token persistence and simulated DO restart", () => {
+  it("a confirmed pairing durably switches baseurl and adopts bot_token for subsequent calls", async () => {
+    const changes: Array<{ baseUrl: string; botToken: string | undefined }> = [];
+    const { fetchImpl, calls } = scriptedFetch([
+      {
+        status: 200,
+        body: {
+          ret: 0,
+          status: "confirmed",
+          baseurl: "https://redirected.ilinkai.weixin.qq.com",
+          bot_token: "secret-token-abc",
+          ilink_bot_id: "bot-1",
+          ilink_user_id: "user-1",
+        },
+      },
+      { status: 200, body: { ret: 0 } }, // the subsequent notifyStart call
+    ]);
+    const transport = new IlinkTransport({ appId: APP_ID, fetchImpl, onCredentialsChange: (s) => changes.push(s) });
+
+    await transport.getQrcodeStatus("q".repeat(32));
+    expect(transport.getCredentialsState()).toEqual({
+      baseUrl: "https://redirected.ilinkai.weixin.qq.com",
+      botToken: "secret-token-abc",
+    });
+    // Fired once for the baseUrl change and once for the botToken change —
+    // both must have actually happened, not just the final state.
+    expect(changes.length).toBeGreaterThanOrEqual(2);
+
+    await transport.notifyStart();
+    const notifyStartUrl = new URL(String(calls[1]!.input));
+    expect(notifyStartUrl.origin).toBe("https://redirected.ilinkai.weixin.qq.com");
+    expect((calls[1]!.init!.headers as Record<string, string>).Authorization).toBe("Bearer secret-token-abc");
+  });
+
+  it("scaned_but_redirect switches baseurl mid-flight (@unvalidated: S0.2 never observed this status live)", async () => {
+    const { fetchImpl } = scriptedFetch([
+      { status: 200, body: { ret: 0, status: "scaned_but_redirect", redirect_host: "https://other-idc.example.com" } },
+    ]);
+    const transport = new IlinkTransport({ appId: APP_ID, fetchImpl });
+
+    await transport.getQrcodeStatus("q".repeat(32));
+
+    expect(transport.getCredentialsState().baseUrl).toBe("https://other-idc.example.com");
+  });
+
+  it("does not fire onCredentialsChange when confirmed carries the same baseurl already in use", async () => {
+    const changes: Array<{ baseUrl: string; botToken: string | undefined }> = [];
+    const { fetchImpl } = scriptedFetch([
+      {
+        status: 200,
+        body: { ret: 0, status: "confirmed", baseurl: "https://ilinkai.weixin.qq.com", bot_token: "tok" },
+      },
+    ]);
+    const transport = new IlinkTransport({ appId: APP_ID, fetchImpl, onCredentialsChange: (s) => changes.push(s) });
+
+    await transport.getQrcodeStatus("q".repeat(32));
+
+    // baseUrl unchanged (already the default) -> exactly one change (the
+    // bot_token adoption), not two.
+    expect(changes).toEqual([{ baseUrl: "https://ilinkai.weixin.qq.com", botToken: "tok" }]);
+  });
+
+  it("works with no onCredentialsChange callback at all (optional — a one-shot caller may omit it)", async () => {
+    const { fetchImpl } = scriptedFetch([
+      { status: 200, body: { ret: 0, status: "confirmed", baseurl: "https://x.example.com", bot_token: "tok" } },
+    ]);
+    const transport = new IlinkTransport({ appId: APP_ID, fetchImpl });
+
+    await expect(transport.getQrcodeStatus("q".repeat(32))).resolves.toBeDefined();
+  });
+
+  it("survives a simulated DO restart: a fresh instance constructed from the last persisted state resumes against the switched baseurl/token", async () => {
+    let persisted: { baseUrl: string; botToken: string | undefined } | undefined;
+    const pairingRun = scriptedFetch([
+      {
+        status: 200,
+        body: {
+          ret: 0,
+          status: "confirmed",
+          baseurl: "https://redirected.ilinkai.weixin.qq.com",
+          bot_token: "secret-token-abc",
+        },
+      },
+    ]);
+    const transportBeforeRestart = new IlinkTransport({
+      appId: APP_ID,
+      fetchImpl: pairingRun.fetchImpl,
+      onCredentialsChange: (s) => {
+        persisted = s;
+      },
+    });
+    await transportBeforeRestart.getQrcodeStatus("q".repeat(32));
+    expect(persisted).toBeDefined();
+
+    // "Restart": a brand new instance, as a DO reincarnation would
+    // construct after reading clients.base_url/credential_blob fresh from
+    // D1 — nothing carried over in memory from transportBeforeRestart.
+    const afterRestart = scriptedFetch([{ status: 200, body: { ret: 0 } }]);
+    const transportAfterRestart = new IlinkTransport({
+      appId: APP_ID,
+      fetchImpl: afterRestart.fetchImpl,
+      initialBaseUrl: persisted!.baseUrl,
+      initialBotToken: persisted!.botToken,
+    });
+
+    await transportAfterRestart.notifyStart();
+
+    const call = afterRestart.calls[0]!;
+    expect(new URL(String(call.input)).origin).toBe("https://redirected.ilinkai.weixin.qq.com");
+    expect((call.init!.headers as Record<string, string>).Authorization).toBe("Bearer secret-token-abc");
+  });
+});
+
+describe("@unvalidated endpoints (no S0.2 fixture exists for any of these)", () => {
+  it("getConfig: best-effort shape per design-spec §14's endpoint table", async () => {
+    const { fetchImpl, calls } = scriptedFetch([{ status: 200, body: { ret: 0, typing_ticket: "ticket-1" } }]);
+    const transport = new IlinkTransport({ appId: APP_ID, fetchImpl, initialBotToken: "tok" });
+
+    const result = await transport.getConfig("ilink-user-1", "context-token-1");
+
+    expect(new URL(String(calls[0]!.input)).pathname).toBe("/ilink/bot/getconfig");
+    const body = JSON.parse(calls[0]!.init!.body as string);
+    expect(body.ilink_user_id).toBe("ilink-user-1");
+    expect(body.context_token).toBe("context-token-1");
+    expect(result.typing_ticket).toBe("ticket-1");
+  });
+
+  it("sendTyping: best-effort shape per design-spec §14's endpoint table", async () => {
+    const { fetchImpl, calls } = scriptedFetch([{ status: 200, body: { ret: 0 } }]);
+    const transport = new IlinkTransport({ appId: APP_ID, fetchImpl, initialBotToken: "tok" });
+
+    await transport.sendTyping("ilink-user-1", "ticket-1", 1);
+
+    expect(new URL(String(calls[0]!.input)).pathname).toBe("/ilink/bot/sendtyping");
+    const body = JSON.parse(calls[0]!.init!.body as string);
+    expect(body).toMatchObject({ ilink_user_id: "ilink-user-1", typing_ticket: "ticket-1", status: 1 });
+  });
+
+  it("notifyStop: same endpoint family as the validated notifyStart, but S0.2 never called it live", async () => {
+    const { fetchImpl, calls } = scriptedFetch([{ status: 200, body: { ret: 0 } }]);
+    const transport = new IlinkTransport({ appId: APP_ID, fetchImpl, initialBotToken: "tok" });
+
+    await transport.notifyStop();
+
+    expect(new URL(String(calls[0]!.input)).pathname).toBe("/ilink/bot/msg/notifystop");
+  });
+});
+
+describe("error paths", () => {
+  it("a non-2xx HTTP response rejects with the endpoint name and status", async () => {
+    const { fetchImpl } = scriptedFetch([{ status: 500, body: { raw: "server error" } }]);
+    const transport = new IlinkTransport({ appId: APP_ID, fetchImpl, initialBotToken: "tok" });
+
+    await expect(transport.getUpdates("")).rejects.toThrow(/getupdates.*HTTP 500/);
+  });
+
+  it("get_bot_qrcode also rejects on a non-2xx HTTP response (its own inline fetch call, not postJson)", async () => {
+    const { fetchImpl } = scriptedFetch([{ status: 503, body: {} }]);
+    const transport = new IlinkTransport({ appId: APP_ID, fetchImpl });
+
+    await expect(transport.getBotQrcode(3)).rejects.toThrow(/HTTP 503/);
+  });
+
+  it("get_qrcode_status also rejects on a non-2xx HTTP response", async () => {
+    const { fetchImpl } = scriptedFetch([{ status: 503, body: {} }]);
+    const transport = new IlinkTransport({ appId: APP_ID, fetchImpl });
+
+    await expect(transport.getQrcodeStatus("q".repeat(32))).rejects.toThrow(/HTTP 503/);
+  });
+
+  it("CDN upload rejects on a non-2xx HTTP response (the pre-correction PUT-to-this-URL 404 shape)", async () => {
+    const { fetchImpl } = scriptedFetch([{ status: 404, body: { message: "Not found", code: 404 } }]);
+    const transport = new IlinkTransport({ appId: APP_ID, fetchImpl });
+
+    await expect(transport.uploadToCdn("https://cdn.example.test/upload", new Uint8Array(1))).rejects.toThrow(
+      /HTTP 404/,
+    );
+  });
+
+  it("CDN upload rejects when the response has no x-encrypted-param header", async () => {
+    const { fetchImpl } = scriptedFetch([{ status: 200 }]);
+    const transport = new IlinkTransport({ appId: APP_ID, fetchImpl });
+
+    await expect(transport.uploadToCdn("https://cdn.example.test/upload", new Uint8Array(1))).rejects.toThrow(
+      /x-encrypted-param/,
+    );
+  });
+});
+
+describe("clientVersion override", () => {
+  it("defaults to S0.2's observed \"65536\" but is overridable", async () => {
+    const { fetchImpl, calls } = scriptedFetch([{ status: 200, body: { qrcode: "q", qrcode_img_content: "u" } }]);
+    const transport = new IlinkTransport({ appId: APP_ID, fetchImpl, clientVersion: "131072" });
+
+    await transport.getBotQrcode(3);
+
+    expect((calls[0]!.init!.headers as Record<string, string>)["iLink-App-ClientVersion"]).toBe("131072");
+  });
+});

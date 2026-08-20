@@ -750,10 +750,14 @@ status with a new `redirect_host` — the client must follow it).
 | `X-WECHAT-UIN` | base64 of a random uint32, regenerated per request |
 | `SKRouteTag` | optional; set when a routing tag is known (e.g. after an IDC redirect) |
 
-Every JSON body additionally carries a `base_info` object
-(`{channel_version, bot_agent}`) — `bot_agent` is a self-declared,
-UA-style identifier for observability/log-attribution only, not used
-for auth or routing.
+Every JSON body **except `get_bot_qrcode`** additionally carries a
+`base_info` object (`{channel_version, bot_agent}`) — `bot_agent` is a
+self-declared, UA-style identifier for observability/log-attribution only,
+not used for auth or routing. **Correction from an earlier draft (T5.1,
+2026-08-20):** this previously said every JSON body carried `base_info`.
+S0.2's live `get_bot_qrcode` fixture and its recording script both omit it;
+the service accepted that request, so the QR-issuance exception is the
+verified wire shape.
 
 **Pairing flow** (binds one WeChat user, via personal QR scan, as owner
 of one bot instance):

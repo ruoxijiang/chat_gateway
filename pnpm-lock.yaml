@@ -102,6 +102,15 @@ importers:
         specifier: ^4.1.10
         version: 4.1.10(@types/node@24.13.3)(@vitest/coverage-v8@4.1.10)(vite@7.3.6(@types/node@24.13.3))
 
+  packages/adapters/wechat:
+    dependencies:
+      '@chat-gateway/contracts':
+        specifier: workspace:*
+        version: link:../../../contracts
+      vitest:
+        specifier: ^4.1.10
+        version: 4.1.10(@types/node@24.13.3)(@vitest/coverage-v8@4.1.10)(vite@7.3.6(@types/node@24.13.3))
+
   packages/core:
     dependencies:
       '@chat-gateway/contracts':

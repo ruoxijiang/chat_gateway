@@ -7,6 +7,7 @@
     "./auth": "./auth.ts",
     "./wire": "./wire.ts",
     "./adapter": "./adapter.ts",
+    "./adapter-wechat-transport": "./adapter-wechat-transport.ts",
     "./openapi-types": "./openapi-types.ts",
     "./pairing-events": "./pairing-events.ts",
     "./mcp-tools": "./mcp-tools.ts",

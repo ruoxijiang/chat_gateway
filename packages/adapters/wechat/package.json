@@ -1,0 +1,20 @@
+{
+  "name": "@chat-gateway/adapter-wechat",
+  "private": true,
+  "type": "module",
+  "version": "0.0.0",
+  "description": "T5.1: the IlinkTransport network seam (C1.3 annex) — the only thing in the WeChat adapter allowed to touch the network (plan §3.3). No pairing/messaging business logic here; that is T5.2+.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@chat-gateway/contracts": "workspace:*",
+    "vitest": "^4.1.10"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "test:coverage:check": "vitest run --coverage --coverage.thresholds.autoUpdate=false"
+  }
+}

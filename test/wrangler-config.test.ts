@@ -110,6 +110,11 @@ describe("no hardcoded iLink-App-Id literal", () => {
       "apps/mcp/src",
       "apps/ui/src",
       "packages/core/src",
+      // T5.1: packages/adapters/wechat is the first (only) place that
+      // actually constructs the iLink-App-Id header — added here in the
+      // same change, not left as a silent gap in a check plan §3.5
+      // documents as enforced.
+      "packages/adapters/wechat/src",
     ]);
     expect(hits).toEqual([]);
   });
