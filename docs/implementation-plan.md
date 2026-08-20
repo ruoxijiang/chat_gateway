@@ -323,6 +323,13 @@ refreshing independent of message-poll cadence).
   Tests-first layer replays this corpus and C1.3's transport annex cannot go
   FINAL without it (plan §4). If G1 opens late, T5.1 slips by the same amount —
   this edge is drawn explicitly in plan §5's diagram rather than left implicit.
+  **Waived (decision 0005, 2026-08-20, explicit user direction)**: T5.1 may
+  start 2026-08-20, 4 working days before the buffer would otherwise clear
+  (2026-08-24) — see `docs/decisions/0005-s0.2-lead-time-waived.md` for why
+  the buffer existed, what specifically stays unverified as a result
+  (`need_verifycode`/`scaned_but_redirect`, both already `unrecorded`/
+  `@unvalidated` below), and the new production-detection requirement this
+  waiver is conditioned on (folded into T5.2's entry).
 - **Done when**: a real QR scan yields `bot_token`/`ilink_bot_id`/
   `ilink_user_id`; an inbound message is observed; a reply is delivered; and the
   corpus covers at least `wait`, `expired` + refresh, `confirmed`, `getupdates`
@@ -1099,8 +1106,9 @@ sharing one ID broke both, on the largest and costliest-to-under-review task).
   `iLink-App-ClientVersion`, `X-WECHAT-UIN`, optional `SKRouteTag`), the
   `base_info` envelope, per-client base-URL handling.
 - **Implements**: §14, §12.
-- **Depends on**: G1 open, **S0.2 complete ≥5 working days prior**, T2.2 (app-id
-  config), T2.5, C1.3 annex FINAL.
+- **Depends on**: G1 open, ~~S0.2 complete ≥5 working days prior~~ **waived,
+  decision 0005 (2026-08-20)** — S0.2 itself must still be complete (it is),
+  T2.2 (app-id config), T2.5, C1.3 annex FINAL.
 
 ### T5.2 [BUILD] Pairing state machine — a **pure reducer** plus a thin driver
 - **Implements contract**: **C1.3** (`PairingSession`), **C1.5b**, C1.5 (RPC
@@ -1123,6 +1131,17 @@ sharing one ID broke both, on the largest and costliest-to-under-review task).
 - **Honesty rule**: any transition S0.2 could not record live is marked
   `@unvalidated` in code and release notes. Synthetic tests do not count as
   coverage of an unobserved protocol state.
+- **Production detection requirement (decision 0005, 2026-08-20)**: the
+  static `@unvalidated` marker above is not sufficient on its own — the
+  reducer must emit a distinctly-tagged `SafeLogger` structured log line
+  (e.g. `unvalidated_protocol_state_observed`, carrying which state and the
+  client id) the first time a real pairing attempt actually reaches
+  `need_verifycode` or `scaned_but_redirect`, so a wrong assumption is
+  grep/alert-able in production rather than silently absorbed. A test
+  asserting this log line fires on the transition is part of this task's
+  Tests-first bar, not optional polish. See `docs/decisions/
+  0005-s0.2-lead-time-waived.md` for why this is required (the condition
+  the S0.2 lead-time waiver was made under).
 - **Depends on**: T5.1, T3.2, C1.5b.
 
 ### T5.3 [BUILD] Inbound messaging (`getupdates`)
