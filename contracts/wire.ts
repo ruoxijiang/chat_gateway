@@ -445,6 +445,32 @@ export interface MarkOutboundSendFailedArgs {
 export type MarkOutboundSendFailedOk = Record<never, never>;
 
 /**
+ * T3.3 — design-spec §4.2's demand-scaled cadence ladder ("hot" tier while
+ * something is actually listening: an attached webhook subscriber or an
+ * open MCP/REST session). This RPC is the "renew my lease" call a listener
+ * makes; the DO stores only `Date.now() + ttlMs` as `interestExpiresAt` in
+ * its own storage (survives eviction) and `nextPollPlan` reads it. A fresh
+ * call always **overwrites** any previous expiry rather than extending or
+ * summing durations — the caller is expected to re-register periodically
+ * for as long as it wants hot cadence, not to front-load a long TTL.
+ *
+ * Deliberately not wired to any real signal source by T3.3 itself — no
+ * webhook subscription or MCP session exists yet to call it. That wiring is
+ * T6.2's job (plan §1's dependency register lists it explicitly: "T6.2's
+ * interest wiring, insofar as it exists to control poll cadence"). Until
+ * T6.2 lands, every client is interest-free and polls at the idle tier,
+ * which is the correct, safe default — not a gap.
+ */
+export interface RegisterInterestArgs {
+  clientId: string;
+  /** How long this registration keeps the client in "hot" cadence before
+   *  expiring, in ms, counted from now. */
+  ttlMs: number;
+}
+
+export type RegisterInterestOk = Record<never, never>;
+
+/**
  * §13's per-client health, as one RPC. Field-for-field the `clients` health
  * columns from C1.1 (`last_successful_poll_at`, `consecutive_failures`,
  * `last_error_code`, `health_updated_at`) plus the `status` that §13's
@@ -656,6 +682,12 @@ export interface ClientSessionRpc {
   markOutboundSendFailed(
     args: MarkOutboundSendFailedArgs,
   ): Promise<RpcResult<MarkOutboundSendFailedOk>>;
+
+  /** Added T3.3 — design-spec §4.2's demand-scaled cadence ladder. See
+   *  `RegisterInterestArgs`'s doc comment. */
+  registerInterest(
+    args: RegisterInterestArgs,
+  ): Promise<RpcResult<RegisterInterestOk>>;
 }
 
 // ----------------------------------------------------------------------------

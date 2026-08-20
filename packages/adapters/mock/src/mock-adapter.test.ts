@@ -142,4 +142,69 @@ describe("MockAdapter — adapter-specific behavior beyond the shared conformanc
     expect(timestamps).toHaveLength(2);
     expect(timestamps[1]! - start).toBeGreaterThanOrEqual(35);
   });
+
+  it("pollOnce delivers a scripted cycle's messages via onInboundMessage and advances the cursor, upserting the cache along the way", async () => {
+    const adapter = new MockAdapter();
+    const delivered: string[] = [];
+    adapter.onInboundMessage((msg) => delivered.push(msg.externalId ?? ""));
+    const message: InboundMessage = {
+      conversationExternalId: "conv-poll",
+      conversationType: "direct",
+      fromContactExternalId: "contact-poll",
+      content: { type: "text", text: "hi" },
+      externalId: "ext-poll",
+      receivedAt: Date.now(),
+    };
+    adapter.scriptPollCycles([[message]]);
+
+    const result = await adapter.pollOnce(null);
+    expect(result).toEqual({ cursor: "1", delivered: 1 });
+    expect(delivered).toEqual(["ext-poll"]);
+    expect(await adapter.listConversations()).toHaveLength(1);
+  });
+
+  it("pollOnce is a quiet cycle (cursor unchanged, delivered 0) once the script is exhausted", async () => {
+    const adapter = new MockAdapter();
+    adapter.scriptPollCycles([]);
+    await expect(adapter.pollOnce(null)).resolves.toEqual({ cursor: null, delivered: 0 });
+    await expect(adapter.pollOnce("5")).resolves.toEqual({ cursor: "5", delivered: 0 });
+  });
+
+  it("pollOnce treats a cursor it did not itself mint as an unknown-but-not-malformed quiet cycle", async () => {
+    const adapter = new MockAdapter();
+    adapter.scriptPollCycles([[{ conversationExternalId: "c", conversationType: "direct", fromContactExternalId: "u", content: { type: "text", text: "x" }, receivedAt: 0 }]]);
+    await expect(adapter.pollOnce("some-opaque-platform-cursor")).resolves.toEqual({
+      cursor: "some-opaque-platform-cursor",
+      delivered: 0,
+    });
+  });
+
+  it("injectPollFailure rejects exactly the next N pollOnce calls, in FIFO order, then reverts to success", async () => {
+    const adapter = new MockAdapter();
+    const err = new Error("simulated platform outage");
+    adapter.injectPollFailure(err, 2);
+
+    await expect(adapter.pollOnce(null)).rejects.toBe(err);
+    await expect(adapter.pollOnce(null)).rejects.toBe(err);
+    await expect(adapter.pollOnce(null)).resolves.toEqual({ cursor: null, delivered: 0 });
+  });
+
+  it("injectPollFailureAtCursor rejects only the call made with that exact cursor, once, then reverts to success", async () => {
+    const adapter = new MockAdapter();
+    const err = new Error("simulated platform error at cycle 2");
+    adapter.injectPollFailureAtCursor("2", err);
+
+    await expect(adapter.pollOnce("0")).resolves.toEqual({ cursor: "0", delivered: 0 });
+    await expect(adapter.pollOnce("2")).rejects.toBe(err);
+    // One-shot: a second call with the same cursor no longer fails.
+    await expect(adapter.pollOnce("2")).resolves.toEqual({ cursor: "2", delivered: 0 });
+  });
+
+  it("pollOnce honors inboundDelayMs before delivering, same as scriptInbound", async () => {
+    const adapter = new MockAdapter({ inboundDelayMs: 20 });
+    adapter.scriptPollCycles([[{ conversationExternalId: "c", conversationType: "direct", fromContactExternalId: "u", content: { type: "text", text: "x" }, receivedAt: 0 }]]);
+    const start = Date.now();
+    await adapter.pollOnce(null);
+    expect(Date.now() - start).toBeGreaterThanOrEqual(15);
+  });
 });

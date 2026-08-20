@@ -222,6 +222,21 @@ The normative pattern for any long-poll-based adapter (WeChat today):
 This governs every long-poll adapter, so it belongs here in the shared
 architecture, not restated per adapter.
 
+**Correction (T3.3, 2026-08-19):** `contracts/adapter.ts`'s `PlatformAdapter`
+had no method the alarm loop above could actually call. `onInboundMessage`
+is push-shaped — it fires whenever the adapter's own internal machinery
+decides to — but nothing external existed to make that machinery decide
+anything on a schedule, and rule 1 above forbids the adapter running its own
+background loop to drive itself (that would just relocate the forbidden
+`while (true)` one level down, inside the adapter instead of the DO). The
+missing piece is a pull: `pollOnce(cursor)`, added to `PlatformAdapter`,
+runs exactly one `getUpdates` round-trip and resolves with the next cursor
+and how many messages it delivered (via the existing `onInboundMessage`
+handlers, unchanged — `pollOnce`'s caller never sees message bodies
+directly). The alarm handler calls this once per cycle, up to the bounded
+count rule 2 already specifies. Evidence: found while implementing T3.3 —
+the alarm driver had nothing to call.
+
 ### 4.2 Cost model
 
 A DO that never satisfies hibernation preconditions (an outstanding
@@ -242,6 +257,47 @@ This is high enough to shape the design, not just a footnote:
 - Revisit "one DO per client, always-on" as the default before phase-1
   ships wide — it may need to be "one DO per client, alarm cadence
   scaled to demand" from day one rather than as a later optimization.
+
+**Addition (T3.3, 2026-08-19) — the concrete demand-scaled ladder.** S0.3
+measured this pattern for real (`spikes/s0.3-do-eviction/README.md`):
+continuous ~35s-cadence polling landed within 1.02x–1.05x of this section's
+332,000 GB-s/month estimate, confirming the "within ~2x → demand-scaled
+cadence is mandatory" branch. This section previously said only "e.g. every
+few minutes" for idle cadence; T3.3 needs actual numbers to implement
+against, so this fills them in as a concrete ladder rather than an
+illustrative range. Three tiers, keyed off an **interest** registration (a
+TTL in DO storage, refreshed by whatever external signal is listening — an
+attached webhook subscriber or an open MCP/REST session, T6.2's job to wire;
+T3.3 only builds the storage/decision mechanism, deliberately unwired to any
+real signal source until T6.2 exists):
+
+| Tier | When | Cadence | Cycles per alarm firing |
+|---|---|---|---|
+| **hot** | interest TTL not yet expired | 35,000ms (matches WeChat's own long-poll timeout, S0.3 — polling faster than the platform's own blocking call is impossible; slower defeats "hot") | bounded, up to a 240,000ms (4 min) ceiling per firing — `floor(240000 / cadenceMs)` — the one ceiling value S0.3 actually measured cost and eviction behavior against, not the plan's untested "~15 minutes" illustrative figure |
+| **warm** | interest expired within the last 120,000ms (2 min grace) | 60,000ms, single cycle per firing | 1 |
+| **idle** | interest never registered, or expired more than 2 min ago | 300,000ms (5 min — a concrete instance of this section's original "e.g. every few minutes"), single cycle per firing | 1 |
+
+**warm** is new in this ladder, not named in the plan's "hot/warm/idle" text
+before this addition existed to give it a definition: without it, a client
+whose interest TTL merely blinks (e.g. one MCP session ending moments before
+another begins) would cliff straight from 35s to 5-minute cadence and back,
+which is exactly the thrash this design otherwise exists to avoid.
+
+**Backoff.** `consecutiveFailures > 0` multiplies the tier's cadence by
+`2^min(consecutiveFailures, 5)`, capped at the idle cadence (300,000ms), and
+forces single-cycle-per-firing regardless of tier — a failing platform gets
+progressively less-frequent single pokes, never a tight bounded loop hammering
+it repeatedly within one firing.
+
+**Eviction-recovery gap, budgeted not assumed free.** S0.3 measured 55–80s of
+extra latency (6 samples, 3 independent real eviction events) every time a
+polling DO is evicted and reconstructed — roughly one missed cycle's worth.
+This ladder's cadences are not adjusted to compensate (recovery is inherently
+bursty, not a steady-state cost worth building into every cadence number), but
+any cadence SLA quoted to a caller (§13's `nextPollAt`) must be read as
+"assuming no eviction since the last poll," not a hard guarantee — an
+operator-facing consequence of §4.1's rule 3 keeping data safe across an
+eviction, not of eviction being free.
 
 ## 5. Core domain model (platform-agnostic)
 

@@ -273,6 +273,45 @@ export interface PlatformAdapter {
   // design-spec §4.1).
   onInboundMessage(handler: (msg: InboundMessage) => void): void;
   onStatusChange(handler: (status: ClientStatus) => void): void;
+
+  /**
+   * Drive exactly one long-poll cycle (design-spec §4.1 rule 2's "bounded
+   * number of getUpdates cycles" — each cycle is one call here).
+   *
+   * **Correction (T3.3, 2026-08-19):** this method did not exist until now.
+   * `onInboundMessage` alone is push-shaped — it fires whenever the
+   * adapter's own machinery decides to — but §4.1 forbids that machinery
+   * being a background loop the adapter drives itself, and nothing else in
+   * this interface gave the alarm-driven caller a way to make it decide
+   * anything on a schedule. `pollOnce` is the missing pull half: the DO's
+   * alarm handler calls this once per cycle with the last persisted cursor
+   * (§5's `get_updates_buf`, `null` before the first successful poll ever).
+   * Any inbound messages received during the call are delivered through the
+   * already-registered `onInboundMessage` handler(s) before this resolves —
+   * callers of `pollOnce` never see message bodies directly, only the
+   * bookkeeping needed to persist the cursor and update health.
+   *
+   * On a quiet cycle (no new messages), resolves with `cursor` **unchanged**
+   * from the input — never advance past what the platform actually
+   * confirmed, and never null out an already-established cursor.
+   *
+   * Rejects on a transport/platform failure. The caller (the DO's alarm
+   * driver) treats a rejection as one failed poll cycle for backoff
+   * purposes (design-spec §4.2) — this method itself does not retry.
+   */
+  pollOnce(cursor: string | null): Promise<PollCycleResult>;
+}
+
+/** `pollOnce`'s result — see its doc comment on `PlatformAdapter`. */
+export interface PollCycleResult {
+  /** The cursor to persist and pass into the next `pollOnce` call. Equal to
+   *  the input cursor on a quiet cycle. */
+  cursor: string | null;
+  /** How many inbound messages this cycle delivered via `onInboundMessage`.
+   *  Purely informational (health/observability) — the caller does not use
+   *  this to decide anything, since delivery already happened by the time
+   *  this resolves. */
+  delivered: number;
 }
 
 /**

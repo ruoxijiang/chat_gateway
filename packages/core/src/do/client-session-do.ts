@@ -7,8 +7,8 @@
 //
 // Skeleton scope (plan T3.2): the RPC surface, storage layout, and
 // constructor rehydration (including the incarnation counter S0.3 relies
-// on). NOT this task's job: the alarm-driven poll loop (T3.3, deliberately
-// scheduled after G1 per plan §5), outbound queue retry/backoff (T4.4), the
+// on). Alarm-driven poll loop: T3.3. NOT this task's job: outbound queue
+// retry/backoff (T4.4), the
 // full pairing state-machine reducer (T5.2) — this class implements just
 // enough of `subscribePairing`'s snapshot+live-stream semantics to satisfy
 // C1.5b's documented resume model (pairing-events.ts's
@@ -41,6 +41,8 @@ import type {
   MarkOutboundSendFailedArgs,
   MarkOutboundSendFailedOk,
   OutboundSendEnvelope,
+  RegisterInterestArgs,
+  RegisterInterestOk,
   RetryOutboundSendArgs,
   RetryOutboundSendOk,
   RpcResult,
@@ -75,6 +77,7 @@ import { redactString } from "../redact/redact.js";
 import { SafeLogger } from "../redact/safe-logger.js";
 import { shouldWriteThroughHealth } from "./health-throttle.js";
 import { InMemoryPairingRegistry } from "./pairing-registry.js";
+import { nextPollPlan } from "./poll-scheduler.js";
 
 // DurableObject<Env = Cloudflare.Env> defaults its env generic to the
 // ambient, globally-mergeable Cloudflare.Env — the same interface
@@ -205,9 +208,12 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
   private pairingSnapshot: PairingSnapshotState | undefined;
   private rateLimitCounters: RateLimitCounters | null = null;
   /** design-spec §4.1 rule 3 / §5's `get_updates_buf`: the opaque long-poll
-   * cursor. This task only reserves and rehydrates the slot — T3.3's alarm
-   * loop is what actually advances it after every poll cycle. */
+   * cursor, advanced and persisted after every poll cycle by `alarm()`
+   * (T3.3). */
   private pollCursor: string | null = null;
+  /** T3.3: design-spec §4.2's interest TTL — `registerInterest()`'s only
+   * effect. `null` = no active registration (idle/warm tier applies). */
+  private interestExpiresAt: number | null = null;
 
   // Heap-only state (design-spec/wire.ts: cannot survive eviction, and this
   // is deliberate, not a gap — see pairing-registry.ts's header).
@@ -276,6 +282,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
       this.pairingSnapshot = await ctx.storage.get<PairingSnapshotState>("pairingSnapshot");
       this.rateLimitCounters = (await ctx.storage.get<RateLimitCounters>("rateLimitCounters")) ?? null;
       this.pollCursor = (await ctx.storage.get<string>("pollCursor")) ?? null;
+      this.interestExpiresAt = (await ctx.storage.get<number>("interestExpiresAt")) ?? null;
     });
   }
 
@@ -339,6 +346,18 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     await this.ctx.storage.put("pollCursor", cursor);
   }
 
+  /** Sets the interest TTL directly, without registerInterest()'s
+   * "wake the alarm right now" side effect (deliberately, unlike the real
+   * RPC — an alarm armed at `Date.now()` fires almost immediately via
+   * Miniflare's own background alarm delivery, racing any test that wants
+   * to control exactly when `alarm()` runs via `runDurableObjectAlarm()`).
+   * Lets a test select the hot/warm/idle tier deterministically. */
+  async setInterestForTesting(expiresAt: number | null): Promise<void> {
+    await this.ready;
+    this.interestExpiresAt = expiresAt;
+    await this.ctx.storage.put("interestExpiresAt", expiresAt);
+  }
+
   /** Forces a (possibly already-expired) pairing snapshot into place without
    * going through beginPairing() — lets a test reach beginPairing()'s
    * TTL-expiry/abandoned-snapshot branch without waiting out the real
@@ -370,6 +389,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     pairingSnapshot: PairingSnapshotState | undefined;
     rateLimitCounters: RateLimitCounters | null;
     pollCursor: string | null;
+    interestExpiresAt: number | null;
   }> {
     await this.ready;
     return {
@@ -380,6 +400,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
       pairingSnapshot: this.pairingSnapshot,
       rateLimitCounters: this.rateLimitCounters,
       pollCursor: this.pollCursor,
+      interestExpiresAt: this.interestExpiresAt,
     };
   }
 
@@ -561,12 +582,39 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
 
   private async setStatus(state: ClientStatusState): Promise<void> {
     const changed = state !== this.status;
+    const wasConnected = this.status === "connected";
     this.status = state;
     await this.ctx.storage.put("status", state);
     if (this.clientId) {
       await updateClientStatus(this.env.DB, this.clientId, state, Date.now());
     }
     await this.persistHealth(changed);
+    // T3.3: the alarm loop only makes sense for a connected client — there
+    // is no adapter session to poll otherwise (design-spec §4.1/§4.2).
+    // Deliberately NOT `setAlarm(Date.now())` — the first firing follows
+    // the same nextPollPlan cadence as every other one (idle by default,
+    // since no interest is registered yet), not a free immediate hot poll
+    // that would bypass the ladder. This also matters for test hygiene:
+    // an immediate alarm would race real Miniflare alarm delivery against
+    // whatever the calling test does next (round-1-equivalent finding,
+    // caught by this task's own eviction-survival regression run, not a
+    // reviewer — `apps/api/test/client-session-do.test.ts`'s eviction test
+    // failed nondeterministically until this was changed from `Date.now()`
+    // to a computed delay).
+    if (state === "connected" && !wasConnected) {
+      const plan = nextPollPlan(
+        { consecutiveFailures: this.health.consecutiveFailures },
+        Date.now(),
+        { expiresAt: this.interestExpiresAt },
+      );
+      this.health.nextPollAt = Date.now() + plan.cadenceMs;
+      await this.persistHealth(false);
+      await this.ctx.storage.setAlarm(this.health.nextPollAt);
+    } else if (state !== "connected" && wasConnected) {
+      await this.ctx.storage.deleteAlarm();
+      this.health.nextPollAt = null;
+      await this.persistHealth(false);
+    }
   }
 
   /** DO storage is always updated (cheap, must survive eviction
@@ -1011,6 +1059,86 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
       pairingSessionId: this.pairingSnapshot?.pairingSessionId ?? null,
     };
     return { ok: true, health };
+  }
+
+  async registerInterest(args: RegisterInterestArgs): Promise<RpcResult<RegisterInterestOk>> {
+    await this.ready;
+    const mismatch = this.clientIdMismatch<RegisterInterestOk>(args.clientId);
+    if (mismatch) return mismatch;
+
+    this.interestExpiresAt = Date.now() + args.ttlMs;
+    await this.ctx.storage.put("interestExpiresAt", this.interestExpiresAt);
+    // Wake a currently-idle/warm client onto hot cadence right away rather
+    // than waiting out whatever (possibly multi-minute) alarm is already
+    // armed — design-spec §4.2's whole point is bounding cost for
+    // uninterested clients, which cuts both ways: registering interest
+    // should make a client responsive immediately, not up to 5 minutes
+    // later. A no-op if the client isn't connected — setStatus() already
+    // owns arming/cancelling the alarm for that case.
+    if (this.status === "connected") {
+      await this.ctx.storage.setAlarm(Date.now());
+    }
+    return { ok: true };
+  }
+
+  // ==========================================================================
+  // DurableObject lifecycle
+  // ==========================================================================
+
+  /**
+   * T3.3 — design-spec §4.1's alarm-driven poll loop. Not part of
+   * `ClientSessionRpc`: Cloudflare calls this directly when an armed alarm
+   * fires, never via RPC.
+   *
+   * Follows §4.1's four rules exactly: (1) an alarm firing, not a
+   * background loop, drives polling — this method IS that firing; (2) runs
+   * a *bounded* number of `pollOnce` cycles (`nextPollPlan`'s
+   * `cyclesThisFiring`, a plain finite `for` loop — never `while (true)` or
+   * `for (;;)`, the anti-pattern rule 1 exists to forbid) before re-arming;
+   * (3) persists the cursor after **every** cycle, not just on return, so a
+   * mid-loop eviction cannot lose it; (4) does not apply here — WebSocket
+   * hibernation is a different adapter shape entirely.
+   *
+   * A failed `pollOnce` cycle stops this firing's loop immediately (no
+   * point running cycle N+1 against a platform that just rejected cycle
+   * N) and is recorded as one failure for `nextPollPlan`'s backoff — the
+   * *next* firing, not this one, is what actually backs off.
+   */
+  async alarm(): Promise<void> {
+    await this.ready;
+    if (this.status !== "connected") {
+      // Nothing to poll — no adapter session, and setStatus() already
+      // cancelled the alarm on the transition out of "connected". Defensive
+      // only: a stale alarm firing after eviction/reincarnation racing a
+      // status change should not itself try to poll.
+      return;
+    }
+
+    const adapter = this.getOrCreateAdapter();
+    const interest: { expiresAt: number | null } = { expiresAt: this.interestExpiresAt };
+    const firingPlan = nextPollPlan({ consecutiveFailures: this.health.consecutiveFailures }, Date.now(), interest);
+
+    for (let cycle = 0; cycle < firingPlan.cyclesThisFiring; cycle++) {
+      try {
+        const result = await adapter.pollOnce(this.pollCursor);
+        this.pollCursor = result.cursor;
+        // Rule 3: persist immediately, every cycle — not batched, not
+        // deferred to this method's return.
+        await this.ctx.storage.put("pollCursor", this.pollCursor);
+        this.health.lastSuccessfulPollAt = Date.now();
+        this.health.consecutiveFailures = 0;
+        this.health.lastErrorCode = null;
+      } catch (e) {
+        this.health.consecutiveFailures += 1;
+        this.health.lastErrorCode = detailFromError(e);
+        break;
+      }
+    }
+
+    const rearmPlan = nextPollPlan({ consecutiveFailures: this.health.consecutiveFailures }, Date.now(), interest);
+    this.health.nextPollAt = Date.now() + rearmPlan.cadenceMs;
+    await this.persistHealth(false);
+    await this.ctx.storage.setAlarm(this.health.nextPollAt);
   }
 
   async beginPairing(args: BeginPairingArgs): Promise<RpcResult<BeginPairingOk>> {

@@ -1,9 +1,10 @@
 import { env } from "cloudflare:workers";
-import { evictDurableObject, runInDurableObject } from "cloudflare:test";
+import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { insertClient, insertConversation, insertUser } from "@chat-gateway/core";
 import { MockAdapter } from "@chat-gateway/adapter-mock";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { ClientSessionDO } from "@chat-gateway/core";
+import type { InboundMessage } from "@chat-gateway/contracts/adapter";
 import type { InboundEventEnvelope, OutboundSendEnvelope } from "@chat-gateway/contracts/wire";
 
 type DebugState = Awaited<ReturnType<ClientSessionDO["getDebugStateForTesting"]>>;
@@ -1187,5 +1188,269 @@ describe("inbound event production (T3.4: DO producer half of the inbound queue 
 
     const health = await stub.getHealth({ clientId });
     expect(health.ok).toBe(true);
+  });
+});
+
+describe("alarm() — demand-scaled poll loop (T3.3, design-spec §4.1/§4.2)", () => {
+  /** One scripted pollOnce() cycle's worth of messages, distinct per index
+   * so delivery order/identity is checkable. */
+  function pollMessage(i: number): InboundMessage {
+    return {
+      conversationExternalId: "wx-conv-alarm",
+      conversationType: "direct",
+      fromContactExternalId: "wx-user-alarm",
+      content: { type: "text", text: `cycle ${i}` },
+      externalId: `wx-msg-alarm-${i}`,
+      receivedAt: i,
+    };
+  }
+
+  /** Connects a client and puts it in the hot tier far enough in the future
+   * to stay there for the whole test — hot is what exercises the
+   * bounded-multi-cycle-per-firing path this describe block cares about.
+   * Uses `setInterestForTesting`, not the real `registerInterest` RPC:
+   * the RPC's own "wake the alarm right now" side effect (an alarm armed at
+   * `Date.now()`) fires almost immediately via Miniflare's background
+   * alarm delivery, racing this describe block's explicit
+   * `runDurableObjectAlarm()` calls (found empirically — see
+   * `registerInterest`'s own describe block below for a dedicated test of
+   * that side effect, written to not race it). */
+  async function connectAndGoHot(stub: ReturnType<typeof stubFor>, adapter: MockAdapter) {
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => instance.configureAdapterFactory(() => adapter));
+    const connect = await stub.connectClient({ clientId, reason: "user_request" });
+    expect(connect.ok).toBe(true);
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => instance.setInterestForTesting(Date.now() + 10 * 60_000));
+  }
+
+  it("a single hot-tier firing runs a bounded multi-cycle loop, persisting the cursor and health after every cycle", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    const adapter = new MockAdapter();
+    adapter.scriptPollCycles([0, 1, 2].map(pollMessage).map((m) => [m]));
+    await connectAndGoHot(stub, adapter);
+
+    const ran = await runDurableObjectAlarm(stub);
+    expect(ran).toBe(true);
+
+    const after = await runInDurableObject<ClientSessionDO, DebugState>(stub, (instance) => instance.getDebugStateForTesting());
+    // 3 scripted cycles all consumed in one firing (hot ceiling covers far
+    // more than 3), then quiet cycles for the rest of the bounded count —
+    // cursor stays at "3", the last cycle that actually advanced it.
+    expect(after.pollCursor).toBe("3");
+    expect(after.health.consecutiveFailures).toBe(0);
+    expect(after.health.lastSuccessfulPollAt).not.toBeNull();
+    expect(after.health.nextPollAt).not.toBeNull();
+  });
+
+  it("a failure partway through a bounded firing does not discard the cursor progress from the cycles that already succeeded (rule 3: persisted per-cycle, not batched at exit)", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    const adapter = new MockAdapter();
+    // Cycles 0,1,2 are real scripted messages; cycle 3 (cursor "3") is
+    // where the injected failure lands — targeted by cursor, not call
+    // order, specifically so cycles 0-2 get a chance to run and persist
+    // first (see injectPollFailureAtCursor's header).
+    adapter.scriptPollCycles([0, 1, 2].map(pollMessage).map((m) => [m]));
+    adapter.injectPollFailureAtCursor("3", new Error("simulated platform error at cycle 3"));
+    await connectAndGoHot(stub, adapter);
+
+    await runDurableObjectAlarm(stub);
+
+    const after = await runInDurableObject<ClientSessionDO, DebugState>(stub, (instance) => instance.getDebugStateForTesting());
+    // If the cursor were only ever written once at the end of the loop
+    // (batched), a mid-loop failure would leave it at its pre-firing value
+    // (null) instead of reflecting cycles 0-2's real progress.
+    expect(after.pollCursor).toBe("3");
+    expect(after.health.consecutiveFailures).toBe(1);
+    expect(after.health.lastErrorCode).toContain("simulated platform error at cycle 3");
+  });
+
+  it("a discard-and-re-enter mid-sequence resumes from the persisted cursor with zero duplicates and zero drops against the scripted sequence", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+
+    // 8 cycles is deliberately more than one hot firing's ceiling can
+    // consume (floor(240000/35000) = 6), so a real second firing — after a
+    // real eviction in between — is required to finish the sequence, not
+    // just a formality.
+    const cycles = Array.from({ length: 8 }, (_, i) => [pollMessage(i)]);
+
+    const delivered: string[] = [];
+    const adapter1 = new MockAdapter();
+    adapter1.scriptPollCycles(cycles);
+    await connectAndGoHot(stub, adapter1);
+    // Safe to register a second handler on the captured instance from the
+    // test's own context — onInboundMessage only pushes into an array, no
+    // I/O, unlike scriptInbound's delivery (see scriptInboundInDO's header).
+    adapter1.onInboundMessage((msg) => delivered.push(msg.externalId ?? "missing-external-id"));
+
+    const firstRan = await runDurableObjectAlarm(stub);
+    expect(firstRan).toBe(true);
+
+    const mid = await runInDurableObject<ClientSessionDO, DebugState>(stub, (instance) => instance.getDebugStateForTesting());
+    expect(mid.pollCursor).toBe("6"); // 6 cycles consumed by the hot ceiling
+
+    await evictDurableObject(stub);
+
+    // Fresh incarnation, fresh MockAdapter instance — heap-only state
+    // (script, handlers) does not survive eviction, exactly like a real
+    // adapter's connection object wouldn't. Re-scripted with the *same*
+    // content: a real platform's history doesn't depend on which DO
+    // incarnation is asking, so re-arriving at cursor "6" against the same
+    // canonical sequence is the faithful simulation, not a cheat.
+    const adapter2 = new MockAdapter();
+    adapter2.scriptPollCycles(cycles);
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => instance.configureAdapterFactory(() => adapter2));
+    adapter2.onInboundMessage((msg) => delivered.push(msg.externalId ?? "missing-external-id"));
+
+    const secondRan = await runDurableObjectAlarm(stub);
+    expect(secondRan).toBe(true);
+
+    const after = await runInDurableObject<ClientSessionDO, DebugState>(stub, (instance) => instance.getDebugStateForTesting());
+    expect(after.pollCursor).toBe("8"); // all 8 scripted cycles now consumed
+    expect(after.incarnation).toBe(2);
+
+    expect(delivered).toEqual(cycles.map((_, i) => `wx-msg-alarm-${i}`));
+  });
+
+  it("backs off after a poll failure — the re-armed cadence is slower than the base hot cadence, and the firing runs only one cycle", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    const adapter = new MockAdapter();
+    adapter.injectPollFailure(new Error("simulated platform outage"), 5);
+    await connectAndGoHot(stub, adapter);
+
+    await runDurableObjectAlarm(stub);
+
+    const after = await runInDurableObject<ClientSessionDO, DebugState>(stub, (instance) => instance.getDebugStateForTesting());
+    expect(after.health.consecutiveFailures).toBe(1);
+    expect(after.health.lastErrorCode).toContain("simulated platform outage");
+    // nextPollAt was computed from a backed-off cadence (2x the 35s hot
+    // cadence for one failure — poll-scheduler.test.ts proves the exact
+    // multiplier at L0), not the un-backed-off 35s.
+    expect(after.health.nextPollAt).not.toBeNull();
+    const backoffMs = after.health.nextPollAt! - Date.now();
+    expect(backoffMs).toBeGreaterThan(35_000);
+  });
+
+  it("an interest-free client stays on idle cadence — a firing with no interest runs exactly one cycle and re-arms minutes out, not seconds", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    const adapter = new MockAdapter();
+    adapter.scriptPollCycles([[pollMessage(0)]]);
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => instance.configureAdapterFactory(() => adapter));
+    const connect = await stub.connectClient({ clientId, reason: "user_request" });
+    expect(connect.ok).toBe(true);
+    // Deliberately no registerInterest() call — idle tier applies.
+
+    await runDurableObjectAlarm(stub);
+
+    const after = await runInDurableObject<ClientSessionDO, DebugState>(stub, (instance) => instance.getDebugStateForTesting());
+    expect(after.pollCursor).toBe("1"); // exactly one cycle ran
+    const cadenceMs = after.health.nextPollAt! - Date.now();
+    expect(cadenceMs).toBeGreaterThan(60_000); // idle (5 min), not hot (35s) or warm (60s)
+  });
+
+  it("connecting arms an alarm (idle cadence by default — no free immediate hot poll bypassing the ladder)", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    await injectMockAdapter(stub);
+    const connect = await stub.connectClient({ clientId, reason: "user_request" });
+    expect(connect.ok).toBe(true);
+
+    const ran = await runDurableObjectAlarm(stub);
+    expect(ran).toBe(true); // an alarm really was armed by the connect transition
+  });
+
+  it("disconnecting cancels the armed alarm — no more polling for a client with nothing to poll", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    await injectMockAdapter(stub);
+    await stub.connectClient({ clientId, reason: "user_request" });
+
+    const disconnect = await stub.disconnect({ clientId, reason: "user_removed" });
+    expect(disconnect.ok).toBe(true);
+
+    const ran = await runDurableObjectAlarm(stub);
+    expect(ran).toBe(false); // nothing armed anymore
+  });
+});
+
+describe("registerInterest (T3.3, design-spec §4.2)", () => {
+  it("sets interestExpiresAt", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    await injectMockAdapter(stub);
+    await stub.connectClient({ clientId, reason: "user_request" });
+    // Drain the alarm connectClient() itself armed (idle cadence, minutes
+    // out) — deterministic since it isn't due yet, nothing else can have
+    // raced it.
+    await runDurableObjectAlarm(stub);
+
+    const before = Date.now();
+    const result = await stub.registerInterest({ clientId, ttlMs: 60_000 });
+    expect(result.ok).toBe(true);
+
+    const state = await runInDurableObject<ClientSessionDO, DebugState>(stub, (instance) => instance.getDebugStateForTesting());
+    expect(state.interestExpiresAt).not.toBeNull();
+    expect(state.interestExpiresAt!).toBeGreaterThanOrEqual(before + 60_000);
+  });
+
+  it("wakes an already-connected client's alarm immediately, not up to a whole idle interval later", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    await injectMockAdapter(stub);
+    await stub.connectClient({ clientId, reason: "user_request" });
+    await runDurableObjectAlarm(stub); // drain the idle-cadence arm from connectClient(), deterministic (not yet due)
+
+    const before = await runInDurableObject<ClientSessionDO, DebugState>(stub, (instance) => instance.getDebugStateForTesting());
+    expect(before.health.nextPollAt! - Date.now()).toBeGreaterThan(60_000); // idle, minutes out
+
+    const result = await stub.registerInterest({ clientId, ttlMs: 60_000 });
+    expect(result.ok).toBe(true);
+
+    // registerInterest() re-arms the alarm at Date.now() — already-due, so
+    // Miniflare's own background alarm delivery fires it almost
+    // immediately, asynchronously, outside this test's control. Racing it
+    // with a manual runDurableObjectAlarm() call is genuinely
+    // nondeterministic (confirmed empirically: whichever caller's
+    // getAlarm()/deleteAlarm() pair lands first wins, the other sees
+    // null and no-ops) — so this test observes the *effect* after a short
+    // real wait instead of trying to trigger the alarm itself.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    const after = await runInDurableObject<ClientSessionDO, DebugState>(stub, (instance) => instance.getDebugStateForTesting());
+    // The auto-fired alarm ran under the now-hot tier and re-armed at hot
+    // cadence (~35s out), not the idle cadence that was there before.
+    expect(after.health.nextPollAt! - Date.now()).toBeLessThan(60_000);
+  });
+
+  it("a clientId that doesn't match this session's established identity is rejected, not silently accepted", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    await injectMockAdapter(stub);
+    await stub.connectClient({ clientId, reason: "user_request" });
+
+    const result = await stub.registerInterest({ clientId: crypto.randomUUID(), ttlMs: 60_000 });
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("unreachable");
+    expect(result.error.code).toBe("client_not_found");
+  });
+
+  it("interestExpiresAt survives eviction (DO storage, not heap state)", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    await injectMockAdapter(stub);
+    await stub.connectClient({ clientId, reason: "user_request" });
+    const result = await stub.registerInterest({ clientId, ttlMs: 60_000 });
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error("unreachable");
+
+    const before = await runInDurableObject<ClientSessionDO, DebugState>(stub, (instance) => instance.getDebugStateForTesting());
+
+    await evictDurableObject(stub);
+
+    const after = await runInDurableObject<ClientSessionDO, DebugState>(stub, (instance) => instance.getDebugStateForTesting());
+    expect(after.interestExpiresAt).toBe(before.interestExpiresAt);
   });
 });

@@ -25,6 +25,7 @@ import type {
   PairingSession,
   Platform,
   PlatformAdapter,
+  PollCycleResult,
 } from "@chat-gateway/contracts/adapter";
 import { beginMockPairing, type MockPairingOutcome } from "./mock-pairing-session.js";
 
@@ -68,6 +69,21 @@ export class MockAdapter implements PlatformAdapter {
    * call on the outbound retry/idempotency path (design-spec §10) later
    * phases (T3.4, T6.x) actually need to inject failure into. */
   private readonly pendingSendFailures: Error[] = [];
+
+  /** T3.3: `pollOnce()`'s script — each entry is one cycle's worth of
+   * messages (possibly empty). Cursor is the entry index, as a decimal
+   * string ("0", "1", ...), opaque to any caller exactly like a real
+   * `get_updates_buf` cursor is (design-spec §5). */
+  private scriptedPollCycles: readonly InboundMessage[][] = [];
+  /** Errors to reject the next N pollOnce() calls with, in order — same
+   * shape as `pendingSendFailures`, for T3.3's alarm-loop backoff tests. */
+  private readonly pendingPollFailures: Error[] = [];
+  /** One-shot failure keyed to a specific cursor value, not call order — for
+   * proving a bounded multi-cycle firing persists each earlier cycle's
+   * cursor before a *later* cycle fails (call-order-only injection can only
+   * ever fail the very next call, i.e. cycle 0, which can't exercise that
+   * "earlier cycles already landed" property). */
+  private pollFailureAtCursor: { cursor: string | null; error: Error } | undefined;
 
   constructor(options: MockAdapterOptions = {}) {
     this.platform = options.platform ?? "wechat";
@@ -113,6 +129,30 @@ export class MockAdapter implements PlatformAdapter {
     for (const handler of this.statusHandlers) {
       handler(status);
     }
+  }
+
+  /** Script the sequence `pollOnce()` walks through, one entry per cycle —
+   * T3.3's alarm-driven loop needs a real, testable cursor semantic (not
+   * `scriptInbound`'s fire-and-forget delivery) to prove exactly-once
+   * delivery across a simulated eviction. Replaces any previous script. */
+  scriptPollCycles(cycles: readonly InboundMessage[][]): void {
+    this.scriptedPollCycles = cycles;
+  }
+
+  /** The next N pollOnce() calls reject with `error` instead of succeeding —
+   * mirrors `injectSendFailure`, for exercising the alarm loop's backoff. */
+  injectPollFailure(error: Error = new Error("MockAdapter: injected poll failure"), times = 1): void {
+    for (let i = 0; i < times; i++) {
+      this.pendingPollFailures.push(error);
+    }
+  }
+
+  /** The pollOnce() call made with exactly this cursor rejects with `error`
+   * — see `pollFailureAtCursor`'s header for why this exists alongside the
+   * call-order-based `injectPollFailure` above. One-shot: cleared after it
+   * fires once. */
+  injectPollFailureAtCursor(cursor: string | null, error: Error = new Error("MockAdapter: injected poll failure")): void {
+    this.pollFailureAtCursor = { cursor, error };
   }
 
   private upsertFromInbound(message: InboundMessage): void {
@@ -213,5 +253,44 @@ export class MockAdapter implements PlatformAdapter {
 
   onStatusChange(handler: (status: ClientStatus) => void): void {
     this.statusHandlers.push(handler);
+  }
+
+  async pollOnce(cursor: string | null): Promise<PollCycleResult> {
+    if (this.pollFailureAtCursor && this.pollFailureAtCursor.cursor === cursor) {
+      const { error } = this.pollFailureAtCursor;
+      this.pollFailureAtCursor = undefined;
+      return Promise.reject(error);
+    }
+    const failure = this.pendingPollFailures.shift();
+    if (failure) {
+      return Promise.reject(failure);
+    }
+    await sleep(this.inboundDelayMs);
+    // A cursor is opaque to everyone but the adapter that minted it (design-
+    // spec §5) — a value this instance didn't produce itself (e.g. a
+    // fixture string a test set directly via ClientSessionDO's storage, or
+    // a fresh MockAdapter instance reconstructed post-eviction with no
+    // memory of a prior instance's script) is not malformed, just unknown.
+    // Treated exactly like "past the end of the script": a quiet cycle,
+    // cursor unchanged — never a thrown error for this reason alone.
+    const index = cursor === null ? 0 : Number(cursor);
+    const isOwnCursor = Number.isInteger(index) && index >= 0 && String(index) === cursor;
+    if (cursor !== null && !isOwnCursor) {
+      return { cursor, delivered: 0 };
+    }
+    if (index >= this.scriptedPollCycles.length) {
+      // Nothing scripted at or beyond this cursor — a quiet cycle, same as
+      // a real long-poll platform reporting no new messages. Per this
+      // method's own contract on PlatformAdapter, the cursor does not move.
+      return { cursor, delivered: 0 };
+    }
+    const messages = this.scriptedPollCycles[index]!;
+    for (const message of messages) {
+      this.upsertFromInbound(message);
+      for (const handler of this.inboundHandlers) {
+        handler(message);
+      }
+    }
+    return { cursor: String(index + 1), delivered: messages.length };
   }
 }
