@@ -1,0 +1,20 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "chat-gateway-spike-t33-l2-harness",
+  "main": "src/worker.mjs",
+  "compatibility_date": "2026-08-01",
+  "observability": { "enabled": true },
+  // Cross-script DO binding: reaches the SAME live ClientSessionDO
+  // instances chat-gateway-api-dev already owns (DO identity is scoped to
+  // owning-script + class + id, not to which Worker holds the binding) —
+  // no class definition/migration here, this Worker doesn't own the class.
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "CLIENT_SESSION",
+        "class_name": "ClientSessionDO",
+        "script_name": "chat-gateway-api-dev"
+      }
+    ]
+  }
+}

@@ -936,15 +936,30 @@ the plan, and nothing in Phase 4 depends on it.
   not the anti-pattern §4.1 names). Scoping to `alarm()` is deliberate, not
   an oversight, but this entry never said so; recorded here per CLAUDE.md §4
   rather than left as a silent gap between plan wording and shipped test.
-- **T3.3 status (2026-08-20): L0 and L1 done and green** (`poll-scheduler.ts`
-  + `poll-scheduler.test.ts`; `alarm()`/`registerInterest()` +
-  `client-session-do.test.ts`'s new describe blocks;
-  `no-unbounded-poll-loop.test.ts`), two review rounds converged. **L2 not
-  done** — per `spikes/s0.3-do-eviction/README.md`'s own documented
-  limitation, no tool available to the implementing agent can run `wrangler
-  deploy`; a human has to drive the real deployed-dev-env characterization
-  run before this task's L2 acceptance criteria can be observably met. This
-  task is not fully closed until that happens.
+- **T3.3 status (2026-08-20): L0, L1, and L2 done — task closed.** L0/L1
+  (`poll-scheduler.ts` + `poll-scheduler.test.ts`; `alarm()`/
+  `registerInterest()` + `client-session-do.test.ts`'s new describe blocks;
+  `no-unbounded-poll-loop.test.ts`), two review rounds converged. **L2**:
+  run for real against the deployed `chat-gateway-api-dev` dev Worker via
+  `spikes/t3.3-l2-harness/` (a throwaway cross-script-bound harness,
+  read-mostly `getHealth()`/`registerInterest()` relay — no new production
+  surface). Full results and the acceptance-criteria table:
+  `spikes/t3.3-l2-harness/README.md`. Summary: the hot→warm→idle cadence
+  ladder matched design-spec §4.2 exactly (max observed drift 2ms across
+  6 real transitions); real eviction was detected, not assumed
+  (`incarnation` 12→62 over a 10-minute run, unforced); natural
+  (non-redeploy) eviction between alarm firings cost zero observable
+  recovery penalty, distinct from S0.3's already-measured 55–80s penalty
+  for a *forced, mid-firing* eviction (not re-forced here — already covered
+  by S0.3 for real and by this task's own L1 Miniflare tests
+  deterministically). Two of L2's four criteria are architecturally N/A
+  against the current MockAdapter-backed dev deployment (cursor/message
+  monotonicity — no real message stream exists pre-Phase-5; GB-s at idle
+  cadence — `MockAdapter.pollOnce` has no real long-poll hold to bill for)
+  and are disclosed as deferred to when a real platform adapter exists,
+  not gaps in this task. This unblocked, as a side effect: found and fixed
+  a real, unrelated D1 schema-drift bug on the live dev database — see
+  `docs/decisions/0004-migrations-append-only.md`.
 
 ### T3.4 [BUILD] Inbound event path (DO → Queue → D1)
 - **Implements contract**: **C1.5** (queue envelopes), **C1.1**.

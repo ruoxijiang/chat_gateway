@@ -1,0 +1,14 @@
+{
+  "name": "t3.3-l2-harness",
+  "private": true,
+  "version": "0.0.0",
+  "description": "T3.3 L2 spike: real-eviction/cadence characterisation against the real deployed chat-gateway-api-dev ClientSessionDO instances (cross-script DO binding, read-only getHealth/registerInterest relay). THROWAWAY, excluded from production build.",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4.123.0"
+  }
+}
