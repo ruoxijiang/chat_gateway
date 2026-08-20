@@ -24,15 +24,11 @@
  * there is no in-memory state whose loss this class needs real
  * DurableObjectStorage to demonstrate surviving.
  *
- * DEVIATION (T5.1, 2026-08-20): design-spec §14 says "Every JSON body
- * additionally carries a `base_info` object" — true for every endpoint
- * except `get_bot_qrcode`. S0.2's own recording script (pair.mjs) never
- * added `base_info` to that one call, and the corpus fixture
- * (fixtures/ilink/01-get_bot_qrcode.json) confirms the live server
- * accepted a body with no `base_info` key at all. Matching the verified
- * corpus wins over the spec's general-case prose (CLAUDE.md §4) —
- * `getBotQrcode` below omits `base_info`; every other endpoint includes
- * it. §14 corrected in the same change as this file.
+ * DEVIATION (T5.1, 2026-08-20): the original §14 text called its headers
+ * common to every request and said every JSON body carried `base_info`.
+ * S0.2 instead recorded a header-minimal, bodyless `get_qrcode_status` GET
+ * and a `get_bot_qrcode` POST without `base_info`. The corrected §14 and
+ * this transport follow those verified exceptions.
  */
 import type {
   CdnUploadResult,
@@ -146,6 +142,9 @@ export class IlinkTransport implements IlinkTransportInterface {
   private readonly clientVersion: string;
   private readonly baseInfoValue: { channel_version: string; bot_agent: string };
   private readonly onCredentialsChange: ((state: CredentialsState) => Promise<void> | void) | undefined;
+  /** Serializes asynchronous durable writes. The rejection handler keeps a
+   * failed write from poisoning the queue, so the next poll can retry it. */
+  private credentialUpdateChain: Promise<void> = Promise.resolve();
   private baseUrl: string;
   private botToken: string | undefined;
 
@@ -167,10 +166,19 @@ export class IlinkTransport implements IlinkTransportInterface {
   }
 
   private async setCredentials(next: CredentialsState): Promise<void> {
-    if (next.baseUrl === this.baseUrl && next.botToken === this.botToken) return;
-    this.baseUrl = next.baseUrl;
-    this.botToken = next.botToken;
-    await this.onCredentialsChange?.(this.getCredentialsState());
+    const persistThenPublish = async () => {
+      if (next.baseUrl === this.baseUrl && next.botToken === this.botToken) return;
+      // Do not make the new endpoint/token observable until the owning DO
+      // confirms its durable (and, for botToken, encrypted) write. If save
+      // fails the old state remains live and the next identical response
+      // retries instead of silently skipping persistence.
+      await this.onCredentialsChange?.(next);
+      this.baseUrl = next.baseUrl;
+      this.botToken = next.botToken;
+    };
+    const update = this.credentialUpdateChain.then(persistThenPublish, persistThenPublish);
+    this.credentialUpdateChain = update.catch(() => undefined);
+    await update;
   }
 
   /** Common headers (§14's table), minus `SKRouteTag`: no S0.2 fixture

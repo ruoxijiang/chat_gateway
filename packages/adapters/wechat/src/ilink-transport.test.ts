@@ -120,6 +120,62 @@ describe("baseurl/bot_token persistence and simulated DO restart", () => {
     await expect(transport.getQrcodeStatus("q".repeat(32))).resolves.toBeDefined();
   });
 
+  it("keeps the old endpoint/token and retries persistence after a store failure", async () => {
+    let attempts = 0;
+    const { fetchImpl } = scriptedFetch([
+      { status: 200, body: { ret: 0, status: "confirmed", baseurl: "https://redirected.example.com", bot_token: "tok" } },
+      { status: 200, body: { ret: 0, status: "confirmed", baseurl: "https://redirected.example.com", bot_token: "tok" } },
+    ]);
+    const transport = new IlinkTransport({
+      appId: APP_ID,
+      fetchImpl,
+      onCredentialsChange: async () => {
+        attempts += 1;
+        if (attempts === 1) throw new Error("D1 temporarily unavailable");
+      },
+    });
+
+    await expect(transport.getQrcodeStatus("q".repeat(32))).rejects.toThrow("D1 temporarily unavailable");
+    expect(transport.getCredentialsState()).toEqual({ baseUrl: "https://ilinkai.weixin.qq.com", botToken: undefined });
+    await transport.getQrcodeStatus("q".repeat(32));
+
+    expect(attempts).toBe(2);
+    expect(transport.getCredentialsState()).toEqual({ baseUrl: "https://redirected.example.com", botToken: "tok" });
+  });
+
+  it("serializes concurrent credential updates so durable snapshots cannot complete out of order", async () => {
+    const writes: string[] = [];
+    let releaseFirst!: () => void;
+    const firstWrite = new Promise<void>((resolve) => { releaseFirst = resolve; });
+    let signalFirstWrite!: () => void;
+    const firstWriteStarted = new Promise<void>((resolve) => { signalFirstWrite = resolve; });
+    const { fetchImpl } = scriptedFetch([
+      { status: 200, body: { ret: 0, status: "confirmed", baseurl: "https://first.example.com", bot_token: "first" } },
+      { status: 200, body: { ret: 0, status: "confirmed", baseurl: "https://second.example.com", bot_token: "second" } },
+    ]);
+    const transport = new IlinkTransport({
+      appId: APP_ID,
+      fetchImpl,
+      onCredentialsChange: async (state) => {
+        writes.push(state.baseUrl);
+        if (state.baseUrl === "https://first.example.com") {
+          signalFirstWrite();
+          await firstWrite;
+        }
+      },
+    });
+
+    const first = transport.getQrcodeStatus("q".repeat(32));
+    const second = transport.getQrcodeStatus("q".repeat(32));
+    await firstWriteStarted;
+    expect(writes).toEqual(["https://first.example.com"]);
+    releaseFirst();
+    await Promise.all([first, second]);
+
+    expect(writes).toEqual(["https://first.example.com", "https://second.example.com"]);
+    expect(transport.getCredentialsState()).toEqual({ baseUrl: "https://second.example.com", botToken: "second" });
+  });
+
   it("survives a simulated DO restart: its durable credential store is read by a fresh instance", async () => {
     class SimulatedDoCredentialStore implements CredentialsStore {
       private value: CredentialsState = { baseUrl: "https://ilinkai.weixin.qq.com", botToken: undefined };
