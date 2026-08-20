@@ -620,9 +620,22 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     // to a computed delay).
     if (state === "connected" && !wasConnected) {
       const plan = nextPollPlan(this.schedulerState(), Date.now(), this.interestState());
-      this.health.nextPollAt = Date.now() + plan.cadenceMs;
+      const nextPollAt = Date.now() + plan.cadenceMs;
+      this.health.nextPollAt = nextPollAt;
+      // persistHealth() awaits (storage.put, sometimes a D1 write too) — a
+      // concurrent setStatus() call (e.g. a racing disconnect()) can
+      // complete during this specific await and null out
+      // this.health.nextPollAt (round-3 review, T3.3: the identical gap
+      // already found and fixed in alarm()'s final setAlarm() call, left
+      // unaddressed here in its sibling). Use the pre-await local, and
+      // re-check the LIVE this.status (not the `state`/`wasConnected`
+      // parameters, which describe this call's own intent, not what may
+      // have happened since) immediately before the call — never pass a
+      // possibly-nulled value to a DO storage API typed to reject it.
       await this.persistHealth(false);
-      await this.ctx.storage.setAlarm(this.health.nextPollAt);
+      if (this.status === "connected") {
+        await this.ctx.storage.setAlarm(nextPollAt);
+      }
     } else if (state !== "connected" && wasConnected) {
       await this.ctx.storage.deleteAlarm();
       this.health.nextPollAt = null;
