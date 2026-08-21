@@ -1,5 +1,6 @@
 import { handleInboundQueueBatch } from "./inbound-queue-consumer.js";
 import { handleOutboundQueueBatch, isOutboundQueueBatch } from "./outbound-queue-consumer.js";
+import { handleClientEventsQueueBatch, isClientEventsQueueBatch } from "./client-events-queue-consumer.js";
 import { handleRequest } from "./router.js";
 // T4.2: side-effect import — this is what actually calls registerHandler()
 // for listClients/createClient/getClient/deleteClient/submitVerifyCode.
@@ -44,6 +45,10 @@ export default {
   // impossible to pass to either handler without a cast. One explicit cast
   // at this exact trust boundary, not a broader `any`.
   async queue(batch: MessageBatch<unknown>, env: Env): Promise<void> {
+    if (isClientEventsQueueBatch(batch)) {
+      await handleClientEventsQueueBatch(batch as MessageBatch<string>, env);
+      return;
+    }
     if (isOutboundQueueBatch(batch)) {
       await handleOutboundQueueBatch(batch as MessageBatch<string>, env);
       return;

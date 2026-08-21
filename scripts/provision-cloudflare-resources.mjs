@@ -110,7 +110,7 @@ const configEdits = [];
 {
   const existingQueues = wrangler(["queues", "list"]);
   for (const env of ENVIRONMENTS) {
-    for (const kind of ["inbound", "inbound-dlq", "outbound", "outbound-dlq", "client-events"]) {
+    for (const kind of ["inbound", "inbound-dlq", "outbound", "outbound-dlq", "client-events", "client-events-dlq"]) {
       const name = `chat-gateway-${kind}-${env}`;
       if (queueExists(existingQueues, name)) {
         summary.existing.push(`Queue ${name}`);

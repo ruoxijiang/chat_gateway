@@ -9,6 +9,8 @@ interface __BaseEnv_Env {
 	INBOUND_DLQ: Queue;
 	OUTBOUND_QUEUE: Queue;
 	OUTBOUND_DLQ: Queue;
+	CLIENT_EVENTS_QUEUE: Queue;
+	CLIENT_EVENTS_DLQ: Queue;
 	ILINK_APP_ID: "bot";
 	CLIENT_SESSION: DurableObjectNamespace<import("./src/index").ClientSessionDO>;
 }

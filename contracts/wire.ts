@@ -882,6 +882,7 @@ export const QUEUE_NAMES = {
   outbound: "chat-gateway-outbound-sends",
   outboundDlq: "chat-gateway-outbound-sends-dlq",
   clientEvents: "chat-gateway-client-events",
+  clientEventsDlq: "chat-gateway-client-events-dlq",
 } as const;
 
 export type QueueName = (typeof QUEUE_NAMES)[keyof typeof QUEUE_NAMES];
@@ -1124,7 +1125,7 @@ export interface OutboundSendEnvelope {
   };
 }
 
-export type QueueEnvelope = InboundEventEnvelope | OutboundSendEnvelope;
+export type QueueEnvelope = InboundEventEnvelope | OutboundSendEnvelope | ClientNeedsReauthEventEnvelope;
 
 // ----------------------------------------------------------------------------
 // 2b. Dead-letter queue

@@ -123,6 +123,8 @@ declare global {
       /** T5.6 producer for client lifecycle transitions; T6.1 consumes it
        * into subscription-specific signed webhooks. */
       CLIENT_EVENTS_QUEUE: Queue<string>;
+      /** T6.1's explicit structured-DLQ destination for lifecycle events. */
+      CLIENT_EVENTS_DLQ: Queue<string>;
       /** The owning DO reads a persisted attachment only when a platform
        * requires recipient-bound media preparation immediately before send.
        * The API worker still owns the initial upload/R2 write. */

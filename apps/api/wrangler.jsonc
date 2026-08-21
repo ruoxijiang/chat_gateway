@@ -49,7 +49,8 @@
           { "binding": "INBOUND_DLQ", "queue": "chat-gateway-inbound-dlq-dev" },
           { "binding": "OUTBOUND_QUEUE", "queue": "chat-gateway-outbound-dev" },
           { "binding": "OUTBOUND_DLQ", "queue": "chat-gateway-outbound-dlq-dev" },
-          { "binding": "CLIENT_EVENTS_QUEUE", "queue": "chat-gateway-client-events-dev" }
+          { "binding": "CLIENT_EVENTS_QUEUE", "queue": "chat-gateway-client-events-dev" },
+          { "binding": "CLIENT_EVENTS_DLQ", "queue": "chat-gateway-client-events-dlq-dev" }
         ],
         // T3.4: our own consumer builds a rich DeadLetterEnvelope (wire.ts)
         // and routes it to INBOUND_DLQ explicitly for every failure mode it
@@ -80,6 +81,12 @@
             "max_batch_size": 10,
             "max_retries": 3,
             "dead_letter_queue": "chat-gateway-outbound-dlq-dev"
+          },
+          {
+            "queue": "chat-gateway-client-events-dev",
+            "max_batch_size": 10,
+            "max_retries": 3,
+            "dead_letter_queue": "chat-gateway-client-events-dlq-dev"
           }
         ]
       }
@@ -110,7 +117,8 @@
           { "binding": "INBOUND_DLQ", "queue": "chat-gateway-inbound-dlq-staging" },
           { "binding": "OUTBOUND_QUEUE", "queue": "chat-gateway-outbound-staging" },
           { "binding": "OUTBOUND_DLQ", "queue": "chat-gateway-outbound-dlq-staging" },
-          { "binding": "CLIENT_EVENTS_QUEUE", "queue": "chat-gateway-client-events-staging" }
+          { "binding": "CLIENT_EVENTS_QUEUE", "queue": "chat-gateway-client-events-staging" },
+          { "binding": "CLIENT_EVENTS_DLQ", "queue": "chat-gateway-client-events-dlq-staging" }
         ],
         "consumers": [
           {
@@ -124,6 +132,12 @@
             "max_batch_size": 10,
             "max_retries": 3,
             "dead_letter_queue": "chat-gateway-outbound-dlq-staging"
+          },
+          {
+            "queue": "chat-gateway-client-events-staging",
+            "max_batch_size": 10,
+            "max_retries": 3,
+            "dead_letter_queue": "chat-gateway-client-events-dlq-staging"
           }
         ]
       }
@@ -154,7 +168,8 @@
           { "binding": "INBOUND_DLQ", "queue": "chat-gateway-inbound-dlq-prod" },
           { "binding": "OUTBOUND_QUEUE", "queue": "chat-gateway-outbound-prod" },
           { "binding": "OUTBOUND_DLQ", "queue": "chat-gateway-outbound-dlq-prod" },
-          { "binding": "CLIENT_EVENTS_QUEUE", "queue": "chat-gateway-client-events-prod" }
+          { "binding": "CLIENT_EVENTS_QUEUE", "queue": "chat-gateway-client-events-prod" },
+          { "binding": "CLIENT_EVENTS_DLQ", "queue": "chat-gateway-client-events-dlq-prod" }
         ],
         "consumers": [
           {
@@ -168,6 +183,12 @@
             "max_batch_size": 10,
             "max_retries": 3,
             "dead_letter_queue": "chat-gateway-outbound-dlq-prod"
+          },
+          {
+            "queue": "chat-gateway-client-events-prod",
+            "max_batch_size": 10,
+            "max_retries": 3,
+            "dead_letter_queue": "chat-gateway-client-events-dlq-prod"
           }
         ]
       }
