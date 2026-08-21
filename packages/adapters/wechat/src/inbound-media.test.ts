@@ -18,4 +18,13 @@ describe("persistInboundWechatMedia", () => {
     expect(transport.downloadFromCdn).toHaveBeenCalledWith("https://cdn.example/download");
     expect(put).toHaveBeenCalledWith("client/attachment", plaintext, { httpMetadata: { contentType: "audio/silk" } });
   });
+
+  it("rejects oversized ciphertext before decrypting or writing to R2", async () => {
+    const transport = { downloadFromCdn: vi.fn().mockResolvedValue(new Uint8Array(10 * 1024 * 1024 + 17)) } as unknown as IlinkTransport;
+    const put = vi.fn();
+    await expect(persistInboundWechatMedia(transport, {
+      ...makeCdnMedia("query", "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6"), full_url: "https://cdn.example/download",
+    }, { bucket: { put } as unknown as R2Bucket, clientId: "client", attachmentId: "attachment", contentType: "application/octet-stream" })).rejects.toThrow("hard limit");
+    expect(put).not.toHaveBeenCalled();
+  });
 });
