@@ -183,6 +183,7 @@ async function consumeOne(message: Message<string>, env: InboundQueueConsumerEnv
       client_id: envelope.clientId,
       type: envelope.conversation.type,
       external_id: envelope.conversation.externalId,
+      reply_to_user_id: envelope.conversation.replyToUserExternalId ?? null,
       display_name: envelope.conversation.displayName ?? null,
       participants: JSON.stringify(envelope.conversation.participantExternalIds ?? []),
       created_at: now,
@@ -223,7 +224,14 @@ async function consumeOne(message: Message<string>, env: InboundQueueConsumerEnv
     }
 
     if (envelope.contextToken !== undefined) {
-      await updateContextTokenIfNewest(env.DB, conversation.id, envelope.contextToken, now, envelope.message.sentAt);
+      await updateContextTokenIfNewest(
+        env.DB,
+        conversation.id,
+        envelope.contextToken,
+        envelope.conversation.replyToUserExternalId ?? null,
+        now,
+        envelope.message.sentAt,
+      );
     }
 
     message.ack();

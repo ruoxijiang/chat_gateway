@@ -110,12 +110,12 @@ export function runAdapterConformanceSuite(harness: AdapterConformanceHarness): 
     describe("sendMessage requires idempotencyKey", () => {
       it("rejects an empty idempotencyKey rather than sending", async () => {
         const adapter = harness.createAdapter();
-        await expect(adapter.sendMessage("conv-1", SAMPLE_TEXT_CONTENT, "")).rejects.toThrow();
+        await expect(adapter.sendMessage({ conversationExternalId: "conv-1", conversationType: "direct" }, SAMPLE_TEXT_CONTENT, "")).rejects.toThrow();
       });
 
       it("accepts a real idempotencyKey", async () => {
         const adapter = harness.createAdapter();
-        await expect(adapter.sendMessage("conv-1", SAMPLE_TEXT_CONTENT, "idem-1")).resolves.toMatchObject({
+        await expect(adapter.sendMessage({ conversationExternalId: "conv-1", conversationType: "direct" }, SAMPLE_TEXT_CONTENT, "idem-1")).resolves.toMatchObject({
           sentAt: expect.any(Number),
         });
       });

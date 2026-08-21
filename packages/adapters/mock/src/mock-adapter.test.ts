@@ -110,9 +110,10 @@ describe("MockAdapter — adapter-specific behavior beyond the shared conformanc
     const err = new Error("simulated platform outage");
     adapter.injectSendFailure(err, 2);
 
-    await expect(adapter.sendMessage("conv-1", { type: "text", text: "a" }, "idem-a")).rejects.toBe(err);
-    await expect(adapter.sendMessage("conv-1", { type: "text", text: "b" }, "idem-b")).rejects.toBe(err);
-    await expect(adapter.sendMessage("conv-1", { type: "text", text: "c" }, "idem-c")).resolves.toMatchObject({
+    const target = { conversationExternalId: "conv-1", conversationType: "direct" as const };
+    await expect(adapter.sendMessage(target, { type: "text", text: "a" }, "idem-a")).rejects.toBe(err);
+    await expect(adapter.sendMessage(target, { type: "text", text: "b" }, "idem-b")).rejects.toBe(err);
+    await expect(adapter.sendMessage(target, { type: "text", text: "c" }, "idem-c")).resolves.toMatchObject({
       sentAt: expect.any(Number),
     });
   });

@@ -39,6 +39,7 @@ describe("migrations smoke", () => {
       { name: "0004_users_password_hash.sql" },
       { name: "0005_users_disabled.sql" },
       { name: "0006_users_single_admin_index.sql" },
+      { name: "0007_conversation_reply_target.sql" },
     ]);
   });
 });

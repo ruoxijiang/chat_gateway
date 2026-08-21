@@ -48,6 +48,7 @@ async function seedClient(overrides: Partial<Parameters<typeof insertClient>[1]>
     client_id: clientId,
     type: "direct",
     external_id: "wechat-user-1",
+    reply_to_user_id: "wechat-user-1",
     context_token: "ctx-token-1",
     display_name: null,
     participants: "[]",
@@ -295,6 +296,39 @@ describe("send", () => {
       .bind(clientId, idempotencyKey)
       .first<{ n: number }>();
     expect(row?.n).toBe(1);
+  });
+
+  it("threads the persisted reply target and context token to every platform send", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    let target: unknown;
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => {
+      instance.configureAdapterFactory(() => {
+        const adapter = new MockAdapter();
+        const original = adapter.sendMessage.bind(adapter);
+        adapter.sendMessage = (...args: Parameters<typeof original>) => {
+          target = args[0];
+          return original(...args);
+        };
+        return adapter;
+      });
+    });
+    await stub.connectClient({ clientId, reason: "user_request" });
+
+    const result = await stub.send({
+      clientId,
+      conversationId,
+      content: { type: "text", text: "reply" },
+      idempotencyKey: crypto.randomUUID(),
+    });
+
+    expect(result.ok).toBe(true);
+    expect(target).toEqual({
+      conversationExternalId: "wechat-user-1",
+      conversationType: "direct",
+      replyToUserExternalId: "wechat-user-1",
+      contextToken: "ctx-token-1",
+    });
   });
 });
 
@@ -1011,6 +1045,7 @@ describe("inbound event production (T3.4: DO producer half of the inbound queue 
         fromContactExternalId: "wx-user-99",
         content: { type: "text", text: "hello from wechat" },
         externalId: "wx-msg-1",
+        replyToUserExternalId: "wx-bot-1",
         contextToken: "ctx-abc",
         receivedAt: 1_700_000_000_000,
       },
@@ -1028,6 +1063,7 @@ describe("inbound event production (T3.4: DO producer half of the inbound queue 
     expect(envelope.conversation).toEqual({
       externalId: "wx-conv-99",
       type: "direct",
+      replyToUserExternalId: "wx-bot-1",
       participantExternalIds: ["wx-user-99"],
     });
     expect(envelope.fromContactExternalId).toBe("wx-user-99");
@@ -1041,6 +1077,7 @@ describe("inbound event production (T3.4: DO producer half of the inbound queue 
       sentAt: 1_700_000_000_000,
     });
     expect(envelope.contextToken).toBe("ctx-abc");
+    expect(envelope.conversation.replyToUserExternalId).toBe("wx-bot-1");
     expect(envelope.receivedAt).toBe(1_700_000_000_000);
     expect(envelope.producer).toMatchObject({ incarnation: 1, cycle: 0 });
   });
@@ -1159,7 +1196,7 @@ describe("inbound event production (T3.4: DO producer half of the inbound queue 
     expect(envelope.message.attachment).toEqual({ contentType: "image/png", sizeBytes: 1234 });
   });
 
-  it("a queue.send() failure is caught and logged, not thrown — the DO stays usable afterward", async () => {
+  it("propagates a queue.send() failure so the pull adapter retains its upstream cursor", async () => {
     await seedClient();
     const stub = stubFor(clientId);
     const adapter = new MockAdapter();
@@ -1172,7 +1209,7 @@ describe("inbound event production (T3.4: DO producer half of the inbound queue 
     });
     await stub.connectClient({ clientId, reason: "user_request" });
 
-    await scriptInboundInDO(stub, adapter, [
+    await expect(scriptInboundInDO(stub, adapter, [
       {
         conversationExternalId: "wx-conv-fail",
         conversationType: "direct",
@@ -1181,10 +1218,7 @@ describe("inbound event production (T3.4: DO producer half of the inbound queue 
         externalId: "wx-msg-fail",
         receivedAt: 1,
       },
-    ]);
-    // No promise to await here (the failure is swallowed internally) — give
-    // the fire-and-forget handler a moment, then prove the DO is unaffected.
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    ])).rejects.toThrow("simulated queue outage");
 
     const health = await stub.getHealth({ clientId });
     expect(health.ok).toBe(true);

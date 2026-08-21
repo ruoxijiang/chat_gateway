@@ -43,6 +43,7 @@ export interface ConversationRow {
   client_id: string;
   type: "direct" | "group";
   external_id: string;
+  reply_to_user_id: string | null;
   context_token: string | null;
   display_name: string | null;
   participants: string; // JSON array

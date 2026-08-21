@@ -111,6 +111,21 @@ export interface MessageReceipt {
   sentAt: number;
 }
 
+/**
+ * The Durable Object's authoritative, persisted reply state for an observed
+ * conversation. It deliberately is not caller input: the platform adapter
+ * receives the identity and reply-threading state selected from D1, rather
+ * than an API client's unverifiable claim about where a message should go.
+ */
+export interface ReplyTarget {
+  conversationExternalId: string;
+  conversationType: ConversationType;
+  /** Required by WeChat, optional for platforms without reply threading. */
+  contextToken?: string;
+  /** WeChat group sends address the bot/user separately from `group_id`. */
+  replyToUserExternalId?: string;
+}
+
 export interface InboundMessage {
   /** The adapter has no D1 access and cannot resolve or mint a gateway
    *  conversation id — it reports the platform's own identifier, and the
@@ -118,6 +133,9 @@ export interface InboundMessage {
    *  conversations.external_id is UNIQUE per client for exactly this). */
   conversationExternalId: string;
   conversationType: ConversationType;
+  /** The platform identity that must occupy WeChat's `to_user_id` on a
+   * reply. It is distinct from a group conversation's `group_id`. */
+  replyToUserExternalId?: string;
   fromContactExternalId: string;
   content: MessageContent;
   /** Platform message id, when present — used for inbound dedup
@@ -253,7 +271,7 @@ export interface PlatformAdapter {
    * conflate the two).
    */
   sendMessage(
-    conversationId: string,
+    target: ReplyTarget,
     content: OutboundContent,
     idempotencyKey: string,
   ): Promise<MessageReceipt>;

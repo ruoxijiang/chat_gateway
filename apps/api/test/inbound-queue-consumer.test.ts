@@ -45,6 +45,7 @@ function makeEnvelope(index: number, conversationCount: number): InboundEventEnv
     conversation: {
       externalId: `wx-conv-${conversationIndex}`,
       type: conversationIndex % 3 === 0 ? "group" : "direct",
+      replyToUserExternalId: `wx-bot-${conversationIndex}`,
       displayName: `Conversation ${conversationIndex}`,
       participantExternalIds: [`wx-user-${conversationIndex}`],
     },
@@ -179,6 +180,27 @@ describe("handleInboundQueueBatch — exactly-once persistence across a batch", 
     for (const row of rows.results) {
       expect(row.context_token).toBe(expected.get(row.external_id)!.token);
     }
+  });
+
+  it("keeps a group reply target paired with the newest context token", async () => {
+    const older = makeEnvelope(1, 1);
+    older.conversation = { ...older.conversation, type: "group", externalId: "wx-group-1", replyToUserExternalId: "old-bot" };
+    older.contextToken = "old-context";
+    older.message = { ...older.message, externalId: "old-message", sentAt: 100 };
+    const newer = {
+      ...older,
+      envelopeId: "new-envelope",
+      conversation: { ...older.conversation, replyToUserExternalId: "new-bot" },
+      contextToken: "new-context",
+      message: { ...older.message, externalId: "new-message", sentAt: 200 },
+    };
+
+    const dlq = fakeDlq();
+    await runBatch([JSON.stringify(newer), JSON.stringify(older)], dlq);
+    const row = await env.DB.prepare(
+      "SELECT external_id, reply_to_user_id, context_token FROM conversations WHERE client_id = ?",
+    ).bind(clientId).first<{ external_id: string; reply_to_user_id: string | null; context_token: string | null }>();
+    expect(row).toEqual({ external_id: "wx-group-1", reply_to_user_id: "new-bot", context_token: "new-context" });
   });
 });
 

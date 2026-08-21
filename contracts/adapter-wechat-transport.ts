@@ -116,6 +116,9 @@ export interface WeixinMessageEnvelope {
    *  matching the reference client's buildTextMessageReq/sendMediaItems. */
   from_user_id: "";
   to_user_id: string;
+  /** Present only for a group reply. `to_user_id` remains the paired
+   * bot/user identity; it is not interchangeable with this group id. */
+  group_id?: string;
   /**
    * Caller-generated, format `openclaw-weixin:<ms-timestamp>-<8 hex
    * chars>` in the reference client (not required to match exactly, but

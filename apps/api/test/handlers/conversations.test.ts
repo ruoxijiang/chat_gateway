@@ -71,6 +71,7 @@ async function seedConversation(overrides: Partial<Parameters<typeof insertConve
     client_id: clientId,
     type: "direct",
     external_id: `wechat-${id}`,
+    reply_to_user_id: `wechat-${id}`,
     context_token: "ctx-token",
     display_name: null,
     participants: "[]",

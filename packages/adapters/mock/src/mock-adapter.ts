@@ -26,6 +26,7 @@ import type {
   Platform,
   PlatformAdapter,
   PollCycleResult,
+  ReplyTarget,
 } from "@chat-gateway/contracts/adapter";
 import { beginMockPairing, type MockPairingOutcome } from "./mock-pairing-session.js";
 
@@ -210,7 +211,7 @@ export class MockAdapter implements PlatformAdapter {
   }
 
   sendMessage(
-    _conversationId: string,
+    _target: ReplyTarget,
     _content: OutboundContent,
     idempotencyKey: string,
   ): Promise<MessageReceipt> {

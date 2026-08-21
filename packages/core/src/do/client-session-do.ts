@@ -517,6 +517,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
       conversation: {
         externalId: message.conversationExternalId,
         type: message.conversationType,
+        replyToUserExternalId: message.replyToUserExternalId,
         participantExternalIds: [message.fromContactExternalId],
       },
       fromContactExternalId: message.fromContactExternalId,
@@ -556,6 +557,10 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
       SafeLogger.error("ClientSessionDO: failed to enqueue inbound event", {
         detail: detailFromError(e),
       });
+      // The long-poll adapter awaits this handler before advancing its
+      // upstream cursor. Swallowing a queue failure here would acknowledge
+      // and permanently skip the platform message (T5.3 review round 3).
+      throw e;
     }
   }
 
@@ -802,11 +807,19 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
 
     const conversation = await getConversation(this.env.DB, args.conversationId);
     if (!conversation) return errResult("malformed", false, "unknown conversationId");
+    if (!conversation.context_token || !conversation.reply_to_user_id) {
+      return errResult("malformed", false, "conversation has no observed reply context");
+    }
 
     const adapter = this.getOrCreateAdapter();
     const messageId = crypto.randomUUID();
     try {
-      const receipt = await adapter.sendMessage(conversation.external_id, args.content, args.idempotencyKey);
+      const receipt = await adapter.sendMessage({
+        conversationExternalId: conversation.external_id,
+        conversationType: conversation.type,
+        contextToken: conversation.context_token,
+        replyToUserExternalId: conversation.reply_to_user_id,
+      }, args.content, args.idempotencyKey);
       await insertMessage(this.env.DB, {
         id: messageId,
         conversation_id: args.conversationId,
@@ -999,10 +1012,18 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
 
     const conversation = await getConversation(this.env.DB, args.conversationId);
     if (!conversation) return errResult("malformed", false, "unknown conversationId");
+    if (!conversation.context_token || !conversation.reply_to_user_id) {
+      return errResult("malformed", false, "conversation has no observed reply context");
+    }
 
     const adapter = this.getOrCreateAdapter();
     try {
-      const receipt = await adapter.sendMessage(conversation.external_id, args.content, args.idempotencyKey);
+      const receipt = await adapter.sendMessage({
+        conversationExternalId: conversation.external_id,
+        conversationType: conversation.type,
+        contextToken: conversation.context_token,
+        replyToUserExternalId: conversation.reply_to_user_id,
+      }, args.content, args.idempotencyKey);
       const delivered = await markOutboundSentIfQueued(
         this.env.DB,
         args.clientId,

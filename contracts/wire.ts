@@ -267,11 +267,11 @@ export type DisconnectOk = { status: ClientStatus };
  * not a server-generated substitute"; corrected 2026-08-19 from an earlier
  * "400" here, which never matched the contract), (b) lands in
  * `messages.idempotency_key` (C1.1), (c) rides the outbound queue envelope
- * through every retry (`OutboundSendEnvelope`), and (d) becomes WeChat's
- * wire-level `WeixinMessageEnvelope.client_id`
- * (adapter-wechat-transport.ts). One value, four hops, no regeneration at
- * any of them — regenerating it anywhere is what turns a §10 queue retry
- * into a duplicate message on the platform.
+ * through every retry (`OutboundSendEnvelope`), and (d) becomes the primary
+ * WeChat wire-level `WeixinMessageEnvelope.client_id`
+ * (adapter-wechat-transport.ts). An attachment's required separate caption
+ * request deterministically derives `${idempotencyKey}:caption`; both values
+ * are stable across a queue retry, so neither half can be duplicated.
  */
 export interface SendArgs {
   clientId: string;
@@ -916,6 +916,10 @@ export interface EnvelopeProducer {
 export interface InboundConversationRef {
   externalId: string;
   type: ConversationType;
+  /** Platform reply identity observed with this message. For WeChat group
+   * conversations this is the required `to_user_id`, distinct from the
+   * conversation's `group_id`. Kept internal and never exposed by the API. */
+  replyToUserExternalId?: string;
   displayName?: string;
   /** C1.1 `conversations.participants` is a JSON array of these. */
   participantExternalIds?: string[];
@@ -1094,8 +1098,9 @@ export interface OutboundSendEnvelope {
    * envelope without one. It is the same string all the way down: API
    * `Idempotency-Key` → `SendArgs.idempotencyKey` → this field →
    * `messages.idempotency_key` (C1.1, `UNIQUE(client_id, idempotency_key)`)
-   * → `PlatformAdapter.sendMessage(..., idempotencyKey)` → WeChat's wire
-   * `client_id`. A queue retry re-delivers *this* envelope, so the key is
+   * → `PlatformAdapter.sendMessage(..., idempotencyKey)` → WeChat's primary
+   * wire `client_id` (an attachment caption derives a stable `:caption`
+   * companion id). A queue retry re-delivers *this* envelope, so the key is
    * reused by construction rather than by remembering to reuse it.
    */
   idempotencyKey: string;

@@ -1181,6 +1181,16 @@ which permit three `qr_refreshing` attempts; the fourth expiry terminates.
   at this layer (§2).
 - **Depends on**: T5.1, T5.3 (context tokens come from inbound), T4.4.
 
+**Correction (T5.4, 2026-08-21):** an observed WeChat group message carries
+two non-interchangeable reply fields: its `group_id` (the conversation's
+`external_id`) and `to_user_id` (persisted internally as `reply_to_user_id`).
+The inbound consumer advances that reply target atomically with the newest
+`context_token`, and the DO passes both to the adapter; neither is caller
+input. The primary request maps `idempotency_key` to `client_id` exactly; the
+required distinct caption request deterministically uses
+`${idempotency_key}:caption`, retaining retry safety without inventing a
+second API-level message idempotency key.
+
 ### T5.5 [BUILD] Media (upload, download, R2)
 - **Tests first**: **L0 golden vectors from S0.4** for plaintext size/MD5,
   ciphertext size, ciphertext MD5; L1 for `getuploadurl` → encrypt → `PUT` →

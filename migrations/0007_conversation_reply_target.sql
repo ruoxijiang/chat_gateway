@@ -1,0 +1,4 @@
+-- T5.4: a WeChat group reply needs both its group_id (external_id) and the
+-- paired bot/user identity for to_user_id.  Persist the latter beside the
+-- context token so an outbound retry uses the same authoritative reply state.
+ALTER TABLE conversations ADD COLUMN reply_to_user_id TEXT;

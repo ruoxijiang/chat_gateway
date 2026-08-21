@@ -30,6 +30,7 @@ export function parseInboundMessage(raw: WeixinInboundMessage, receivedAt: numbe
     message: {
       conversationExternalId: raw.group_id || raw.to_user_id,
       conversationType: raw.group_id ? "group" : "direct",
+      replyToUserExternalId: raw.to_user_id,
       fromContactExternalId: raw.from_user_id,
       content: { type: "text", text: item.text_item.text },
       externalId: String(raw.message_id),

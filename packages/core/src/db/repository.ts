@@ -170,15 +170,16 @@ export async function insertConversation(db: D1Database, row: ConversationRow): 
   await db
     .prepare(
       `INSERT INTO conversations (
-        id, client_id, type, external_id, context_token, display_name, participants,
+        id, client_id, type, external_id, reply_to_user_id, context_token, display_name, participants,
         created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
       row.id,
       row.client_id,
       row.type,
       row.external_id,
+      row.reply_to_user_id,
       row.context_token,
       row.display_name,
       row.participants,
@@ -257,8 +258,8 @@ export async function upsertConversationOnObservation(
 ): Promise<{ id: string }> {
   const result = await db
     .prepare(
-      `INSERT INTO conversations (id, client_id, type, external_id, display_name, participants, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO conversations (id, client_id, type, external_id, reply_to_user_id, display_name, participants, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(client_id, external_id) DO UPDATE SET
          display_name = excluded.display_name,
          participants = (
@@ -276,6 +277,7 @@ export async function upsertConversationOnObservation(
       row.client_id,
       row.type,
       row.external_id,
+      row.reply_to_user_id,
       row.display_name,
       row.participants,
       row.created_at,
@@ -322,13 +324,14 @@ export async function updateContextTokenIfNewest(
   db: D1Database,
   conversationId: string,
   contextToken: string,
+  replyToUserId: string | null,
   updatedAt: number,
   sentAt: number,
 ): Promise<boolean> {
   const result = await db
     .prepare(
       `UPDATE conversations
-          SET context_token = ?, updated_at = ?
+          SET context_token = ?, reply_to_user_id = ?, updated_at = ?
         WHERE id = ?
           AND NOT EXISTS (
                 SELECT 1 FROM messages m
@@ -337,7 +340,7 @@ export async function updateContextTokenIfNewest(
                    AND m.sent_at > ?
               )`,
     )
-    .bind(contextToken, updatedAt, conversationId, conversationId, sentAt)
+    .bind(contextToken, replyToUserId, updatedAt, conversationId, conversationId, sentAt)
     .run();
   return (result.meta?.changes ?? 0) > 0;
 }

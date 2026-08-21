@@ -6,8 +6,8 @@ const base = { message_id: 42, from_user_id: "sender", to_user_id: "bot", messag
 
 describe("parseInboundMessage", () => {
   it("parses stable direct and group text messages with the reply context", () => {
-    expect(parseInboundMessage(base, 10)).toEqual({ kind: "message", message: { conversationExternalId: "bot", conversationType: "direct", fromContactExternalId: "sender", content: { type: "text", text: "hello" }, externalId: "42", contextToken: "context", receivedAt: 10 } });
-    expect(parseInboundMessage({ ...base, group_id: "group-1" }, 10)).toMatchObject({ kind: "message", message: { conversationExternalId: "group-1", conversationType: "group" } });
+    expect(parseInboundMessage(base, 10)).toEqual({ kind: "message", message: { conversationExternalId: "bot", conversationType: "direct", replyToUserExternalId: "bot", fromContactExternalId: "sender", content: { type: "text", text: "hello" }, externalId: "42", contextToken: "context", receivedAt: 10 } });
+    expect(parseInboundMessage({ ...base, group_id: "group-1" }, 10)).toMatchObject({ kind: "message", message: { conversationExternalId: "group-1", conversationType: "group", replyToUserExternalId: "bot" } });
   });
   it("defers generating output and ignores TOOL_CALL or non-text items", () => {
     expect(parseInboundMessage({ ...base, message_state: 1 }, 10)).toEqual({ kind: "ignored", reason: "generating" });

@@ -104,6 +104,7 @@ beforeEach(async () => {
     client_id: clientId,
     type: "direct",
     external_id: "wechat-user-1",
+    reply_to_user_id: "wechat-user-1",
     context_token: "ctx-token-1",
     display_name: null,
     participants: "[]",
