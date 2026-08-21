@@ -54,8 +54,20 @@ function flakyDlq(failTimes: number) {
   };
 }
 
-function testEnv(dlq: ReturnType<typeof fakeDlq>): OutboundQueueConsumerEnv {
-  return { CLIENT_SESSION: env.CLIENT_SESSION, OUTBOUND_DLQ: dlq };
+function testEnv(
+  dlq: ReturnType<typeof fakeDlq>,
+  deferred: Array<{ body: string; delaySeconds: number | undefined }>,
+): OutboundQueueConsumerEnv {
+  return {
+    CLIENT_SESSION: env.CLIENT_SESSION,
+    OUTBOUND_DLQ: dlq,
+    OUTBOUND_QUEUE: {
+      send: (body: string, options?: QueueSendOptions) => {
+        deferred.push({ body, delaySeconds: options?.delaySeconds });
+        return Promise.resolve({ metadata: { metrics: { backlogCount: 0, backlogBytes: 0 } } });
+      },
+    },
+  };
 }
 
 async function runBatch(bodies: { body: string; attempts: number }[], dlq: ReturnType<typeof fakeDlq>) {
@@ -64,9 +76,10 @@ async function runBatch(bodies: { body: string; attempts: number }[], dlq: Retur
     bodies.map((b, i) => ({ id: `q-${i}`, timestamp: new Date(), attempts: b.attempts, body: b.body })),
   );
   const ctx = createExecutionContext();
-  await handleOutboundQueueBatch(batch, testEnv(dlq));
+  const deferred: Array<{ body: string; delaySeconds: number | undefined }> = [];
+  await handleOutboundQueueBatch(batch, testEnv(dlq, deferred));
   await waitOnExecutionContext(ctx);
-  return getQueueResult(batch, ctx);
+  return { ...await getQueueResult(batch, ctx), deferred };
 }
 
 function stubFor(id: string) {
@@ -152,8 +165,9 @@ describe("handleOutboundQueueBatch", () => {
     await env.DB.prepare("UPDATE clients SET send_rate_limit_per_minute = 1 WHERE id = ?").bind(clientId).run();
     const { envelope, idempotencyKey } = await seedQueuedSend();
     const delivery = await runBatch([{ body: envelope, attempts: 1 }], fakeDlq());
-    expect(delivery.retryMessages).toHaveLength(1);
-    expect(delivery.explicitAcks).toHaveLength(0);
+    expect(delivery.retryMessages).toHaveLength(0);
+    expect(delivery.explicitAcks).toHaveLength(1);
+    expect(delivery.deferred).toEqual([{ body: envelope, delaySeconds: expect.any(Number) }]);
     const row = await env.DB.prepare("SELECT status FROM messages WHERE client_id = ? AND idempotency_key = ?")
       .bind(clientId, idempotencyKey).first<{ status: string }>();
     expect(row?.status).toBe("queued");
@@ -164,8 +178,9 @@ describe("handleOutboundQueueBatch", () => {
     const { envelope, idempotencyKey } = await seedQueuedSend();
     const dlq = fakeDlq();
     const delivery = await runBatch([{ body: envelope, attempts: 3 }], dlq);
-    expect(delivery.retryMessages).toHaveLength(1);
-    expect(delivery.explicitAcks).toHaveLength(0);
+    expect(delivery.retryMessages).toHaveLength(0);
+    expect(delivery.explicitAcks).toHaveLength(1);
+    expect(delivery.deferred).toEqual([{ body: envelope, delaySeconds: expect.any(Number) }]);
     expect(dlq.sent).toHaveLength(0);
     const row = await env.DB.prepare("SELECT status FROM messages WHERE client_id = ? AND idempotency_key = ?")
       .bind(clientId, idempotencyKey).first<{ status: string }>();

@@ -60,6 +60,9 @@ const MAX_ATTEMPTS = 3;
  * cannot express — this is exactly why `clientSessionStub()` (router.ts)
  * accepts `Pick<Env, "CLIENT_SESSION">` rather than a hand-rolled shape. */
 export interface OutboundQueueConsumerEnv extends Pick<Env, "CLIENT_SESSION"> {
+  /** Used only to re-enqueue capacity-waiting envelopes with a fresh Queue
+   * attempt budget. Sending succeeds before the current delivery is acked. */
+  OUTBOUND_QUEUE: Pick<Queue<string>, "send">;
   OUTBOUND_DLQ: Pick<Queue<string>, "send">;
 }
 
@@ -237,8 +240,9 @@ async function consumeOne(message: Message<string>, env: OutboundQueueConsumerEn
 
     // A rate limit is capacity waiting, not a failed delivery attempt: its
     // precise reset time can outlast this queue's generic platform-failure
-    // budget. Preserve the envelope and ask Queues to redeliver after the
-    // DO's authoritative permit time rather than DLQing it at attempt 3.
+    // budget. Re-enqueue a fresh delivery (not Message.retry()) after the
+    // DO's authoritative permit time: Queue retry attempts are capped, while
+    // a busy client can legitimately need several permit windows.
     const rateLimited = result.error.code === "rate_limited";
     if (!result.error.retryable || (!rateLimited && message.attempts >= MAX_ATTEMPTS)) {
       await giveUp(env, message, envelope, result.error, firstAttemptAt);
@@ -249,7 +253,11 @@ async function consumeOne(message: Message<string>, env: OutboundQueueConsumerEn
       detail: result.error.detail,
     });
     if (rateLimited && result.error.retryAfterMs !== undefined) {
-      message.retry({ delaySeconds: Math.max(1, Math.ceil(result.error.retryAfterMs / 1_000)) });
+      await env.OUTBOUND_QUEUE.send(message.body, {
+        contentType: "text",
+        delaySeconds: Math.max(1, Math.ceil(result.error.retryAfterMs / 1_000)),
+      });
+      message.ack();
       return;
     }
     message.retry();
