@@ -101,6 +101,9 @@ export interface AttachmentRef {
   sizeBytes: number;
   /** R2 key, once persisted: '{clientId}/{attachmentId}' per design-spec §10. */
   r2Key?: string;
+  /** Platform-private media reference (WeChat CDNMedia + stable file key).
+   * The owning DO encrypts this before it reaches attachments.platform_ref_blob. */
+  platformRef?: string;
 }
 
 export interface MessageReceipt {
@@ -276,7 +279,7 @@ export interface PlatformAdapter {
     idempotencyKey: string,
   ): Promise<MessageReceipt>;
 
-  uploadMedia(bytes: ReadableStream, mime: string): Promise<AttachmentRef>;
+  uploadMedia(bytes: ReadableStream, mime: string, attachmentId?: string): Promise<AttachmentRef>;
 
   /**
    * Typing indicator on/off. Only ever called when `capabilities.typing`

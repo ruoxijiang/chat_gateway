@@ -649,7 +649,7 @@ describe("uploadMedia (T4.3 — see wire.ts's UploadMediaArgs doc comment)", () 
     await stub.connectClient({ clientId, reason: "user_request" });
 
     const bytes = new TextEncoder().encode("hello attachment").buffer as ArrayBuffer;
-    const result = await stub.uploadMedia({ clientId, bytes, mime: "text/plain" });
+    const result = await stub.uploadMedia({ clientId, attachmentId: crypto.randomUUID(), bytes, mime: "text/plain" });
     expect(result.ok).toBe(true);
     if (!result.ok) throw new Error("unreachable");
     expect(result.contentType).toBe("text/plain");
@@ -664,7 +664,7 @@ describe("uploadMedia (T4.3 — see wire.ts's UploadMediaArgs doc comment)", () 
     await runInDurableObject<ClientSessionDO, void>(stub, (instance) => instance.setStatusForTesting("needs_reauth"));
 
     const bytes = new TextEncoder().encode("x").buffer as ArrayBuffer;
-    const result = await stub.uploadMedia({ clientId, bytes, mime: "text/plain" });
+    const result = await stub.uploadMedia({ clientId, attachmentId: crypto.randomUUID(), bytes, mime: "text/plain" });
     expect(result.ok).toBe(true);
   });
 });

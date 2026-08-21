@@ -75,10 +75,12 @@ registerHandler("uploadMedia", async (request, env) => {
   // external side effect from this call, so the worst case is an orphaned
   // R2 object — real but low-severity; not worth a saga/rollback for a
   // phase-4 dev-auth vertical slice.
-  const result = await clientSessionStub(env, client.id).uploadMedia({ clientId: client.id, bytes, mime });
+  // Allocate before the platform call: WeChat uses it as the stable file key
+  // for any retry, rather than generating a fresh encrypted upload each time.
+  const id = crypto.randomUUID();
+  const result = await clientSessionStub(env, client.id).uploadMedia({ clientId: client.id, attachmentId: id, bytes, mime });
   if (!result.ok) return wireErrorResponse(result.error);
 
-  const id = crypto.randomUUID();
   const r2Key = `${client.id}/${id}`;
   await env.MEDIA.put(r2Key, bytes, { httpMetadata: { contentType: result.contentType } });
 
@@ -89,8 +91,8 @@ registerHandler("uploadMedia", async (request, env) => {
     r2_key: r2Key,
     content_type: result.contentType,
     size_bytes: result.sizeBytes,
-    platform_ref_blob: null,
-    key_id: null,
+    platform_ref_blob: result.platformRefBlob ?? null,
+    key_id: result.platformRefKeyId ?? null,
     created_at: now,
   };
   await insertAttachment(env.DB, row);

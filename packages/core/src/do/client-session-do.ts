@@ -1412,7 +1412,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     const adapter = this.getOrCreateAdapter();
     try {
       const stream = new Response(args.bytes).body!;
-      const ref = await adapter.uploadMedia(stream, args.mime);
+      const ref = await adapter.uploadMedia(stream, args.mime, args.attachmentId);
       return { ok: true, contentType: ref.contentType, sizeBytes: ref.sizeBytes };
     } catch (e) {
       return errResult("platform_rejected", true, detailFromError(e));

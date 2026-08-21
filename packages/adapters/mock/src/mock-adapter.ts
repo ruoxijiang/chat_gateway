@@ -225,7 +225,7 @@ export class MockAdapter implements PlatformAdapter {
     return Promise.resolve({ externalId: `mock-msg-${Date.now()}-${Math.random().toString(36).slice(2)}`, sentAt: Date.now() });
   }
 
-  async uploadMedia(bytes: ReadableStream, mime: string): Promise<AttachmentRef> {
+  async uploadMedia(bytes: ReadableStream, mime: string, _attachmentId?: string): Promise<AttachmentRef> {
     let sizeBytes = 0;
     const reader = bytes.getReader();
     for (;;) {

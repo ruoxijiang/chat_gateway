@@ -354,6 +354,9 @@ export type SetTypingOk = Record<never, never>;
  */
 export interface UploadMediaArgs {
   clientId: string;
+  /** Allocated by the API before the DO call so a platform upload can use a
+   * stable file key and retries can recover the same encrypted reference. */
+  attachmentId: string;
   bytes: ArrayBuffer;
   /** Becomes the adapter's `mime` argument verbatim — the multipart part's
    *  own `Content-Type`, defaulting to `application/octet-stream`
@@ -369,6 +372,10 @@ export interface UploadMediaOk {
    *  `Content-Length`. */
   contentType: string;
   sizeBytes: number;
+  /** Encrypted by the owning DO; the API persists it verbatim and never
+   * receives a plaintext CDN AES key. */
+  platformRefBlob?: ArrayBuffer;
+  platformRefKeyId?: string;
 }
 
 /**
