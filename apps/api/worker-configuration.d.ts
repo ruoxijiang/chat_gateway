@@ -11,6 +11,7 @@ interface __BaseEnv_Env {
 	OUTBOUND_DLQ: Queue;
 	CLIENT_EVENTS_QUEUE: Queue;
 	CLIENT_EVENTS_DLQ: Queue;
+	UI_ORIGIN: string;
 	ILINK_APP_ID: "bot";
 	CLIENT_SESSION: DurableObjectNamespace<import("./src/index").ClientSessionDO>;
 }

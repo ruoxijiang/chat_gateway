@@ -19,6 +19,8 @@ const MAX_ATTEMPTS = 3;
 
 export interface ClientEventsQueueConsumerEnv extends WebhookDeliveryEnv {
   CLIENT_EVENTS_DLQ: Pick<Queue<string>, "send">;
+  /** Absolute origin of the UI deployment, configured per environment. */
+  UI_ORIGIN: string;
 }
 
 function toBase64(text: string): string {
@@ -34,6 +36,18 @@ function isClientNeedsReauthEvent(value: unknown): value is ClientNeedsReauthEve
     typeof event.eventId === "string" && typeof event.clientId === "string" &&
     typeof event.userId === "string" && typeof event.platform === "string" &&
     typeof event.occurredAt === "number" && typeof event.reauthCooldownUntil === "number";
+}
+
+/** A lifecycle webhook can be consumed on an unrelated origin, so a relative
+ * route would point at the subscriber instead of the Gateway UI. Keep this
+ * deployment-owned base explicit and reject an invalid setting before any
+ * endpoint is contacted (the message will use normal retry/DLQ handling). */
+function reauthUrl(uiOrigin: string, clientId: string): string {
+  const origin = new URL(uiOrigin);
+  if ((origin.protocol !== "https:" && origin.protocol !== "http:") || origin.origin !== uiOrigin.replace(/\/$/, "")) {
+    throw new Error("UI_ORIGIN must be an absolute origin without a path");
+  }
+  return new URL(`/clients/${encodeURIComponent(clientId)}/repair`, origin).toString();
 }
 
 async function sendToDlq(env: ClientEventsQueueConsumerEnv, raw: string, decoded: ClientNeedsReauthEventEnvelope | undefined, attempts: number, firstAttemptAt: number, stage: "decode" | "validate" | "webhook"): Promise<void> {
@@ -85,7 +99,7 @@ async function consumeOne(message: Message<string>, env: ClientEventsQueueConsum
         // This is a UI SPA route, not the API's read-only pairing-event
         // stream. T10.3 owns the screen behind it; the stable route lets a
         // subscriber hand the user directly to that re-pair flow meanwhile.
-        reauthUrl: `/clients/${encodeURIComponent(decoded.clientId)}/repair`,
+        reauthUrl: reauthUrl(env.UI_ORIGIN, decoded.clientId),
         notificationPolicy: "webhook-only-no-gateway-email",
       },
     }, env, message.attempts);

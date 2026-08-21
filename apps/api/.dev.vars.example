@@ -6,3 +6,8 @@
 # data key. Versioned via clients.key_id (C1.1) for rotation without a data
 # migration. Generate with e.g. `openssl rand -base64 32`. T2.6 consumes this.
 MASTER_KEY=
+
+# T6.1 — absolute origin of the UI deployment. Lifecycle webhooks use this
+# to send subscribers a self-contained re-pair deep link. Production values
+# are deployment configuration (`wrangler secret put UI_ORIGIN --env <env>`).
+UI_ORIGIN=http://localhost:8788

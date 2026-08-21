@@ -125,6 +125,8 @@ declare global {
       CLIENT_EVENTS_QUEUE: Queue<string>;
       /** T6.1's explicit structured-DLQ destination for lifecycle events. */
       CLIENT_EVENTS_DLQ: Queue<string>;
+      /** Absolute origin for T6.1 lifecycle-webhook deep links. */
+      UI_ORIGIN: string;
       /** The owning DO reads a persisted attachment only when a platform
        * requires recipient-bound media preparation immediately before send.
        * The API worker still owns the initial upload/R2 write. */

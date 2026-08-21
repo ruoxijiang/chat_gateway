@@ -29,8 +29,8 @@ function fakeDlq() {
   };
 }
 
-function testEnv(dlq: ReturnType<typeof fakeDlq>, fetchImpl?: typeof fetch): ClientEventsQueueConsumerEnv {
-  return { DB: env.DB, CLIENT_EVENTS_DLQ: dlq, fetchImpl, now: () => 1_760_000_100_000 };
+function testEnv(dlq: ReturnType<typeof fakeDlq>, fetchImpl?: typeof fetch, uiOrigin = "https://ui.gateway.example"): ClientEventsQueueConsumerEnv {
+  return { DB: env.DB, CLIENT_EVENTS_DLQ: dlq, UI_ORIGIN: uiOrigin, fetchImpl, now: () => 1_760_000_100_000 };
 }
 
 function envelope(): ClientNeedsReauthEventEnvelope {
@@ -47,12 +47,12 @@ function envelope(): ClientNeedsReauthEventEnvelope {
   };
 }
 
-async function run(body: string, dlq: ReturnType<typeof fakeDlq>, attempts = 1, fetchImpl?: typeof fetch) {
+async function run(body: string, dlq: ReturnType<typeof fakeDlq>, attempts = 1, fetchImpl?: typeof fetch, uiOrigin?: string) {
   const batch = createMessageBatch<string>("chat-gateway-client-events-dev", [
     { id: "client-event-queue-message", timestamp: new Date(1_760_000_000_123), attempts, body },
   ]);
   const ctx = createExecutionContext();
-  await handleClientEventsQueueBatch(batch, testEnv(dlq, fetchImpl));
+  await handleClientEventsQueueBatch(batch, testEnv(dlq, fetchImpl, uiOrigin));
   await waitOnExecutionContext(ctx);
   return getQueueResult(batch, ctx);
 }
@@ -108,7 +108,7 @@ describe("T6.1 client-events queue consumer", () => {
         since: 1_760_000_000_000,
         lastErrorCode: "-14",
         reauthCooldownUntil: 1_760_003_600_000,
-        reauthUrl: "/clients/client-1/repair",
+        reauthUrl: "https://ui.gateway.example/clients/client-1/repair",
         notificationPolicy: "webhook-only-no-gateway-email",
       },
     });
@@ -136,5 +136,16 @@ describe("T6.1 client-events queue consumer", () => {
     });
     const subscription = await env.DB.prepare("SELECT active FROM webhook_subscriptions WHERE id = ?").bind(subscriptionId).first<{ active: number }>();
     expect(subscription?.active).toBe(0);
+  });
+
+  it("rejects a relative UI origin instead of sending subscribers an unusable deep link", async () => {
+    const dlq = fakeDlq();
+    const fetchImpl = async () => {
+      throw new Error("must not contact endpoint for invalid deployment configuration");
+    };
+    const result = await run(JSON.stringify(envelope()), dlq, 1, fetchImpl as typeof fetch, "/not-an-origin");
+    expect(result.retryMessages).toHaveLength(1);
+    expect(result.explicitAcks).toHaveLength(0);
+    expect(dlq.sent).toHaveLength(0);
   });
 });
