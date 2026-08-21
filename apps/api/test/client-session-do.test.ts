@@ -806,6 +806,7 @@ describe("WeChat reauthentication health transition (T5.6)", () => {
     adapter.injectPollFailure(Object.assign(new Error("expired"), { errcode: -14 }));
     await runDurableObjectAlarm(stub);
     expect(delivered).toHaveLength(0);
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => instance.setStatusForTesting("connected"));
     await runInDurableObject<ClientSessionDO, void>(stub, (instance) => instance.retryPendingClientEventsForTesting());
     expect(delivered).toHaveLength(1);
     expect(attempts).toBe(2);

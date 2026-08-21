@@ -693,10 +693,14 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
         await this.ctx.storage.setAlarm(nextPollAt);
       }
     } else if (state !== "connected" && wasConnected) {
-      await this.ctx.storage.deleteAlarm();
+      if (!this.pendingReauthEvent) await this.ctx.storage.deleteAlarm();
       this.health.nextPollAt = null;
       await this.persistHealth(false);
     }
+    // A lifecycle notification is an outbox concern, not a polling concern:
+    // continue retrying it even if the client re-pairs or is removed before
+    // the queue comes back.
+    if (this.pendingReauthEvent) await this.ctx.storage.setAlarm(Date.now() + 60_000);
   }
 
   private async createAndFlushNeedsReauthEvent(): Promise<void> {
@@ -1258,9 +1262,14 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
    */
   async alarm(): Promise<void> {
     await this.ready;
-    if (this.status === "needs_reauth") {
+    if (this.pendingReauthEvent) {
       await this.flushNeedsReauthEvent();
-      if (this.pendingReauthEvent) await this.ctx.storage.setAlarm(Date.now() + 60_000);
+      if (this.pendingReauthEvent) {
+        await this.ctx.storage.setAlarm(Date.now() + 60_000);
+        return;
+      }
+    }
+    if (this.status === "needs_reauth") {
       return;
     }
     if (this.status !== "connected") {
