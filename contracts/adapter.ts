@@ -271,7 +271,10 @@ export interface PlatformAdapter {
   // Inbound events pushed to the owning Durable Object by the platform
   // connection (the alarm-driven poll loop, for long-poll platforms —
   // design-spec §4.1).
-  onInboundMessage(handler: (msg: InboundMessage) => void): void;
+  /** The handler may be async. A pull adapter must await it before advancing
+   * its durable upstream cursor, preventing queue-write failures from
+   * silently skipping an already-consumed platform message. */
+  onInboundMessage(handler: (msg: InboundMessage) => void | Promise<void>): void;
   onStatusChange(handler: (status: ClientStatus) => void): void;
 
   /**

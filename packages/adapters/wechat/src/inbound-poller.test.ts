@@ -12,7 +12,7 @@ describe("pollInboundOnce", () => {
     ] }) } as unknown as IlinkTransport;
     const delivered: string[] = [];
     const dropped: string[] = [];
-    const result = await pollInboundOnce(null, { transport, allowFrom: new Set(["owner"]), onInboundMessage: (message) => delivered.push(message.content.type === "text" ? message.content.text : ""), onUnauthorizedDrop: (from) => dropped.push(from), now: () => 5 });
+    const result = await pollInboundOnce(null, { transport, allowFrom: new Set(["owner"]), onInboundMessage: (message) => { delivered.push(message.content.type === "text" ? message.content.text : ""); }, onUnauthorizedDrop: (from) => { dropped.push(from); }, now: () => 5 });
 
     expect(result).toEqual({ cursor: "next-secret-cursor", delivered: 1, longPollingTimeoutMs: 35_000 });
     expect(delivered).toEqual(["allowed"]);
@@ -36,7 +36,7 @@ describe("pollInboundOnce", () => {
     const body = fixture.response.body as { msgs: Array<{ from_user_id: string }>; get_updates_buf: string };
     const transport = { getUpdates: vi.fn().mockResolvedValue(body) } as unknown as IlinkTransport;
     const received: string[] = [];
-    const result = await pollInboundOnce("", { transport, allowFrom: new Set([body.msgs[0]!.from_user_id]), onInboundMessage: (message) => received.push(message.externalId!), onUnauthorizedDrop: () => undefined, now: () => 5 });
+    const result = await pollInboundOnce("", { transport, allowFrom: new Set([body.msgs[0]!.from_user_id]), onInboundMessage: (message) => { received.push(message.externalId!); }, onUnauthorizedDrop: () => undefined, now: () => 5 });
     expect(result.cursor).toBe(body.get_updates_buf);
     expect(result.delivered).toBe(1);
     expect(received).toHaveLength(1);

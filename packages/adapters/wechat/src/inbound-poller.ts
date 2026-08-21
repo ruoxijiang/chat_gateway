@@ -7,7 +7,7 @@ import { parseInboundMessage } from "./inbound-parser.js";
 export interface InboundPollerOptions {
   transport: IlinkTransport;
   allowFrom: ReadonlySet<string>;
-  onInboundMessage(message: InboundMessage): void;
+  onInboundMessage(message: InboundMessage): void | Promise<void>;
   onUnauthorizedDrop(fromUserId: string): void;
   now?: () => number;
 }
@@ -37,7 +37,7 @@ export async function pollInboundOnce(cursor: string | null, options: InboundPol
     }
     const parsed = parseInboundMessage(raw, (options.now ?? Date.now)());
     if (parsed.kind !== "message") continue;
-    options.onInboundMessage(parsed.message);
+    await options.onInboundMessage(parsed.message);
     delivered += 1;
   }
   return {

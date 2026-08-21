@@ -14,11 +14,11 @@ export interface WechatInboundChannelOptions {
 }
 
 export class WechatInboundChannel {
-  private readonly handlers = new Set<(message: InboundMessage) => void>();
+  private readonly handlers = new Set<(message: InboundMessage) => void | Promise<void>>();
 
   constructor(private readonly options: WechatInboundChannelOptions) {}
 
-  onInboundMessage(handler: (message: InboundMessage) => void): void {
+  onInboundMessage(handler: (message: InboundMessage) => void | Promise<void>): void {
     this.handlers.add(handler);
   }
 
@@ -26,8 +26,8 @@ export class WechatInboundChannel {
     const result = await pollInboundOnce(cursor, {
       transport: this.options.transport,
       allowFrom: this.options.getAllowFrom(),
-      onInboundMessage: (message) => {
-        for (const handler of this.handlers) handler(message);
+      onInboundMessage: async (message) => {
+        for (const handler of this.handlers) await handler(message);
       },
       onUnauthorizedDrop: this.options.onUnauthorizedDrop,
       now: this.options.now,

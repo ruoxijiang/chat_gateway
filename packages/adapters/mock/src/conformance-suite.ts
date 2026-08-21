@@ -137,8 +137,8 @@ export function runAdapterConformanceSuite(harness: AdapterConformanceHarness): 
         const adapter = harness.createAdapter();
         const a: string[] = [];
         const b: string[] = [];
-        adapter.onInboundMessage((msg) => a.push(msg.externalId!));
-        adapter.onInboundMessage((msg) => b.push(msg.externalId!));
+        adapter.onInboundMessage((msg) => { a.push(msg.externalId!); });
+        adapter.onInboundMessage((msg) => { b.push(msg.externalId!); });
         await harness.deliverInbound(adapter, [sampleInbound(1)]);
         expect(a).toEqual(["ext-1"]);
         expect(b).toEqual(["ext-1"]);

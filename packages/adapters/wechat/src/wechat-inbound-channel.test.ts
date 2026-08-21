@@ -8,7 +8,7 @@ describe("WechatInboundChannel", () => {
     const persisted: Array<string | null> = [];
     const channel = new WechatInboundChannel({ transport, getAllowFrom: () => new Set(["owner"]), onUnauthorizedDrop: vi.fn(), persistCursor: async (cursor) => { persisted.push(cursor); }, now: () => 1 });
     const seen: string[] = [];
-    channel.onInboundMessage((message) => seen.push(message.content.type === "text" ? message.content.text : ""));
+    channel.onInboundMessage((message) => { seen.push(message.content.type === "text" ? message.content.text : ""); });
 
     await expect(channel.pollOnce(null)).resolves.toEqual({ cursor: "next", delivered: 1, longPollingTimeoutMs: undefined });
     expect(seen).toEqual(["hello"]);

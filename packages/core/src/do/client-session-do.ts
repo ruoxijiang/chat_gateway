@@ -434,8 +434,8 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
       // by T3.3's alarm loop; today, whenever the adapter's own transport
       // decides to), and this is the DO's one persistent subscription to
       // that stream for as long as this incarnation holds the adapter.
-      this.adapter.onInboundMessage((message) => {
-        void this.enqueueInboundEvent(message);
+      this.adapter.onInboundMessage(async (message) => {
+        await this.enqueueInboundEvent(message);
       });
     }
     return this.adapter;

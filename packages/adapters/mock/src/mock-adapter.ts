@@ -61,7 +61,7 @@ export class MockAdapter implements PlatformAdapter {
   private status: ClientStatus;
   private readonly conversations = new Map<string, Conversation>();
   private readonly contacts = new Map<string, Contact>();
-  private readonly inboundHandlers: Array<(msg: InboundMessage) => void> = [];
+  private readonly inboundHandlers: Array<(msg: InboundMessage) => void | Promise<void>> = [];
   private readonly statusHandlers: Array<(status: ClientStatus) => void> = [];
 
   /** Errors to reject the next N sendMessage() calls with, in order — "T3.1:
@@ -108,7 +108,7 @@ export class MockAdapter implements PlatformAdapter {
       await sleep(this.inboundDelayMs);
       this.upsertFromInbound(message);
       for (const handler of this.inboundHandlers) {
-        handler(message);
+        await handler(message);
       }
     }
   }
@@ -247,7 +247,7 @@ export class MockAdapter implements PlatformAdapter {
     return Promise.resolve();
   }
 
-  onInboundMessage(handler: (msg: InboundMessage) => void): void {
+  onInboundMessage(handler: (msg: InboundMessage) => void | Promise<void>): void {
     this.inboundHandlers.push(handler);
   }
 

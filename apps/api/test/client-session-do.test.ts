@@ -1282,7 +1282,7 @@ describe("alarm() — demand-scaled poll loop (T3.3, design-spec §4.1/§4.2)", 
     // Safe to register a second handler on the captured instance from the
     // test's own context — onInboundMessage only pushes into an array, no
     // I/O, unlike scriptInbound's delivery (see scriptInboundInDO's header).
-    adapter1.onInboundMessage((msg) => delivered.push(msg.externalId ?? "missing-external-id"));
+    adapter1.onInboundMessage((msg) => { delivered.push(msg.externalId ?? "missing-external-id"); });
 
     const firstRan = await runDurableObjectAlarm(stub);
     expect(firstRan).toBe(true);
@@ -1301,7 +1301,7 @@ describe("alarm() — demand-scaled poll loop (T3.3, design-spec §4.1/§4.2)", 
     const adapter2 = new MockAdapter();
     adapter2.scriptPollCycles(cycles);
     await runInDurableObject<ClientSessionDO, void>(stub, (instance) => instance.configureAdapterFactory(() => adapter2));
-    adapter2.onInboundMessage((msg) => delivered.push(msg.externalId ?? "missing-external-id"));
+    adapter2.onInboundMessage((msg) => { delivered.push(msg.externalId ?? "missing-external-id"); });
 
     const secondRan = await runDurableObjectAlarm(stub);
     expect(secondRan).toBe(true);

@@ -133,7 +133,7 @@ describe("MockAdapter — adapter-specific behavior beyond the shared conformanc
   it("inboundDelayMs is honored before each scriptInbound delivery", async () => {
     const adapter = new MockAdapter({ inboundDelayMs: 20 });
     const timestamps: number[] = [];
-    adapter.onInboundMessage(() => timestamps.push(Date.now()));
+    adapter.onInboundMessage(() => { timestamps.push(Date.now()); });
     const start = Date.now();
     await adapter.scriptInbound([
       { conversationExternalId: "c1", conversationType: "direct", fromContactExternalId: "u1", content: { type: "text", text: "a" }, receivedAt: Date.now() },
@@ -146,7 +146,7 @@ describe("MockAdapter — adapter-specific behavior beyond the shared conformanc
   it("pollOnce delivers a scripted cycle's messages via onInboundMessage and advances the cursor, upserting the cache along the way", async () => {
     const adapter = new MockAdapter();
     const delivered: string[] = [];
-    adapter.onInboundMessage((msg) => delivered.push(msg.externalId ?? ""));
+    adapter.onInboundMessage((msg) => { delivered.push(msg.externalId ?? ""); });
     const message: InboundMessage = {
       conversationExternalId: "conv-poll",
       conversationType: "direct",
