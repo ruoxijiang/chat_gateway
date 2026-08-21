@@ -231,7 +231,9 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
   private health: HealthState = defaultHealth();
   private pairingSnapshot: PairingSnapshotState | undefined;
   private rateLimitCounters: RateLimitCounters | null = null;
-  private pendingReauthEvent: PendingReauthEvent | undefined;
+  /** Durable FIFO: a distinct transition must never overwrite an earlier
+   * undelivered lifecycle event during a queue outage. */
+  private pendingReauthEvents: PendingReauthEvent[] = [];
   /** design-spec §4.1 rule 3 / §5's `get_updates_buf`: the opaque long-poll
    * cursor, advanced and persisted after every poll cycle by `alarm()`
    * (T3.3). */
@@ -310,7 +312,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
       this.health = (await ctx.storage.get<HealthState>("health")) ?? defaultHealth();
       this.pairingSnapshot = await ctx.storage.get<PairingSnapshotState>("pairingSnapshot");
       this.rateLimitCounters = (await ctx.storage.get<RateLimitCounters>("rateLimitCounters")) ?? null;
-      this.pendingReauthEvent = await ctx.storage.get<PendingReauthEvent>("pendingReauthEvent");
+      this.pendingReauthEvents = (await ctx.storage.get<PendingReauthEvent[]>("pendingReauthEvents")) ?? [];
       this.pollCursor = (await ctx.storage.get<string>("pollCursor")) ?? null;
       this.interestExpiresAt = (await ctx.storage.get<number>("interestExpiresAt")) ?? null;
     });
@@ -693,32 +695,32 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
         await this.ctx.storage.setAlarm(nextPollAt);
       }
     } else if (state !== "connected" && wasConnected) {
-      if (!this.pendingReauthEvent) await this.ctx.storage.deleteAlarm();
+      if (this.pendingReauthEvents.length === 0) await this.ctx.storage.deleteAlarm();
       this.health.nextPollAt = null;
       await this.persistHealth(false);
     }
     // A lifecycle notification is an outbox concern, not a polling concern:
     // continue retrying it even if the client re-pairs or is removed before
     // the queue comes back.
-    if (this.pendingReauthEvent) await this.ctx.storage.setAlarm(Date.now() + 60_000);
+    if (this.pendingReauthEvents.length > 0) await this.ctx.storage.setAlarm(Date.now() + 60_000);
   }
 
   private async createAndFlushNeedsReauthEvent(): Promise<void> {
-    if (!this.clientId || !this.health.reauthCooldownUntil || this.pendingReauthEvent) return;
+    if (!this.clientId || !this.health.reauthCooldownUntil) return;
     const userId = await this.resolveUserId();
     if (!userId) return;
     const adapter = this.getOrCreateAdapter();
-    this.pendingReauthEvent = {
+    this.pendingReauthEvents.push({
       eventId: crypto.randomUUID(), clientId: this.clientId, userId,
       platform: adapter.platform, occurredAt: Date.now(), lastErrorCode: this.health.lastErrorCode,
       reauthCooldownUntil: this.health.reauthCooldownUntil,
-    };
-    await this.ctx.storage.put("pendingReauthEvent", this.pendingReauthEvent);
+    });
+    await this.ctx.storage.put("pendingReauthEvents", this.pendingReauthEvents);
     await this.flushNeedsReauthEvent();
   }
 
   private async flushNeedsReauthEvent(): Promise<void> {
-    const event = this.pendingReauthEvent;
+    const event = this.pendingReauthEvents[0];
     if (!event) return;
     try {
       const queue = this.clientEventsQueueOverride ?? this.env.CLIENT_EVENTS_QUEUE;
@@ -727,8 +729,8 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
         kind: "client_needs_reauth",
         ...event,
       }), { contentType: "text" });
-      this.pendingReauthEvent = undefined;
-      await this.ctx.storage.delete("pendingReauthEvent");
+      this.pendingReauthEvents.shift();
+      await this.ctx.storage.put("pendingReauthEvents", this.pendingReauthEvents);
     } catch (error) {
       // Status/cooldown are authoritative and must never roll back because
       // an asynchronous notification path is unavailable. T6.1 retries the
@@ -1262,9 +1264,9 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
    */
   async alarm(): Promise<void> {
     await this.ready;
-    if (this.pendingReauthEvent) {
+    if (this.pendingReauthEvents.length > 0) {
       await this.flushNeedsReauthEvent();
-      if (this.pendingReauthEvent) {
+      if (this.pendingReauthEvents.length > 0 && this.status !== "connected") {
         await this.ctx.storage.setAlarm(Date.now() + 60_000);
         return;
       }

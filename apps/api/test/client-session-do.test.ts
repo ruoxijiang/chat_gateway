@@ -811,6 +811,32 @@ describe("WeChat reauthentication health transition (T5.6)", () => {
     expect(delivered).toHaveLength(1);
     expect(attempts).toBe(2);
   });
+
+  it("retains one lifecycle event for each separate reauth transition during an outage", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    const adapter = new MockAdapter();
+    const delivered: string[] = [];
+    let attempts = 0;
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => {
+      instance.configureAdapterFactory(() => adapter);
+      instance.setClientEventsQueueForTesting({ send: async (body: string) => {
+        attempts += 1;
+        if (attempts <= 2) throw new Error("outage");
+        delivered.push(body); return {} as QueueSendResponse;
+      } });
+    });
+    await stub.connectClient({ clientId, reason: "user_request" });
+    adapter.injectPollFailure(Object.assign(new Error("first"), { errcode: -14 }));
+    await runDurableObjectAlarm(stub);
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => instance.setStatusForTesting("connected"));
+    adapter.injectPollFailure(Object.assign(new Error("second"), { errcode: -14 }));
+    await runDurableObjectAlarm(stub);
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => instance.retryPendingClientEventsForTesting());
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => instance.retryPendingClientEventsForTesting());
+    expect(delivered).toHaveLength(2);
+    expect(new Set(delivered.map((body) => JSON.parse(body).eventId))).toHaveLength(2);
+  });
 });
 
 describe("getHealth", () => {
