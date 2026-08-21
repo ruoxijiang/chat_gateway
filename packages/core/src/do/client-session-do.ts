@@ -471,13 +471,11 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
    * `PlatformAdapter.onInboundMessage` → `InboundEventEnvelope` →
    * `env.INBOUND_QUEUE`. The consumer half (apps/api's queue handler,
    * persisting to conversations/messages/contacts_cache) is a separate
-   * Worker — this DO's only job is producing a well-formed envelope. Never
-   * throws: a malformed or unenqueueable inbound message is logged and
-   * dropped rather than crashing the adapter's dispatch loop, which this
-   * runs inside of (`getOrCreateAdapter()`'s onInboundMessage callback is
-   * synchronous and fire-and-forget, same reasoning as
-   * consumePairingEvents' "deliberately not ctx.waitUntil" — an inbound
-   * message is transient, not worth blocking eviction over). */
+   * Worker — this DO's only job is producing a well-formed envelope. A
+   * malformed message is logged and dropped, but an enqueue failure is
+   * logged and rethrown: pull adapters await this handler before committing
+   * their upstream cursor, so swallowing that failure would permanently lose
+   * the platform message. */
   private async enqueueInboundEvent(message: InboundMessage): Promise<void> {
     // Both call sites that can create an adapter (connectClient(),
     // beginPairing()) call establishClientId() before getOrCreateAdapter(),

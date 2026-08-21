@@ -174,6 +174,29 @@ describe("migrations/ (applied in order) matches contracts/schema.sql (C1.1 drif
     expect(frozen).not.toMatch(/^\s*label\s+TEXT/m);
     expect(frozen).not.toMatch(/^\s*caption\s+TEXT/m);
   });
+
+  it("0007 backfills reply targets for pre-existing direct conversations only", () => {
+    const db = new DatabaseSync(":memory:");
+    for (const file of migrationFiles().filter((file) => file !== "0007_conversation_reply_target.sql")) {
+      db.exec(readFileSync(`migrations/${file}`, "utf8"));
+    }
+    // The migration is row-local; disable unrelated client FK setup so this
+    // upgrade test can isolate legacy conversation rows compactly.
+    db.exec("PRAGMA foreign_keys = OFF");
+    db.exec(`INSERT INTO conversations (id, client_id, type, external_id, context_token, display_name, participants, created_at, updated_at)
+      VALUES ('direct', 'client', 'direct', 'wx-user', 'ctx', NULL, '[]', 1, 1),
+             ('group', 'client', 'group', 'wx-group', 'ctx', NULL, '[]', 1, 1)`);
+
+    db.exec(readFileSync("migrations/0007_conversation_reply_target.sql", "utf8"));
+    const rows = db.prepare("SELECT id, reply_to_user_id FROM conversations ORDER BY id").all() as {
+      id: string;
+      reply_to_user_id: string | null;
+    }[];
+    expect(rows).toEqual([
+      { id: "direct", reply_to_user_id: "wx-user" },
+      { id: "group", reply_to_user_id: null },
+    ]);
+  });
 });
 
 // T2.4 → widened in T2.8 (plan §3.5's CI enforcement list: "any DELETE path
