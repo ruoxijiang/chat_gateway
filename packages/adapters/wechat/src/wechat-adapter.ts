@@ -1,0 +1,212 @@
+/** The complete WeChat PlatformAdapter. It remains constructible entirely
+ * from injected persistence/transport seams; the API composition root wires
+ * those seams once all Phase-5 behavior is present. */
+import type {
+  AttachmentRef,
+  BeginPairingOptions,
+  ClientStatus,
+  Contact,
+  Conversation,
+  EncryptedBlob,
+  InboundMessage,
+  MessageReceipt,
+  OutboundContent,
+  PairingSession,
+  PlatformAdapter,
+  PollCycleResult,
+  ReplyTarget,
+  StoredAdapterCredentials,
+} from "@chat-gateway/contracts/adapter";
+import type { CDNMedia, IlinkTransport } from "@chat-gateway/contracts/adapter-wechat-transport";
+import { MAX_WECHAT_MEDIA_BYTES } from "./media-crypto.js";
+import { WechatInboundChannel, type WechatInboundChannelOptions } from "./wechat-inbound-channel.js";
+import { persistInboundWechatMedia } from "./inbound-media.js";
+import { WechatMediaPreparer } from "./media-preparer.js";
+import type { WechatMediaReference } from "./media-uploader.js";
+import { WechatOutboundSender } from "./outbound-sender.js";
+import { WechatPairingSession, type WechatPairingSessionOptions } from "./wechat-pairing-session.js";
+
+type PairingOptions = Omit<WechatPairingSessionOptions, "transport">;
+
+export interface WechatAdapterOptions {
+  clientId: string;
+  transport: IlinkTransport;
+  inbound: Omit<WechatInboundChannelOptions, "transport" | "persistInboundAttachment">;
+  pairing?: PairingOptions;
+  inboundMedia?: { bucket: R2Bucket };
+  now?: () => number;
+}
+
+function isCdnMedia(value: unknown): value is CDNMedia {
+  if (!value || typeof value !== "object") return false;
+  const media = value as Partial<CDNMedia>;
+  return typeof media.encrypt_query_param === "string" && typeof media.aes_key === "string" && media.encrypt_type === 1;
+}
+
+function parseMediaReference(value: string | undefined): WechatMediaReference {
+  if (!value) throw new Error("outbound WeChat attachment has no prepared CDN reference");
+  const parsed: unknown = JSON.parse(value);
+  if (!parsed || typeof parsed !== "object") throw new Error("invalid prepared WeChat media reference");
+  const reference = parsed as Partial<WechatMediaReference>;
+  if (!reference.fileKey || !isCdnMedia(reference.media)) throw new Error("invalid prepared WeChat media reference");
+  return { fileKey: reference.fileKey, media: reference.media };
+}
+
+async function consumeAtMost(bytes: ReadableStream, maximum: number): Promise<number> {
+  const reader = bytes.getReader();
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return size;
+      size += value?.byteLength ?? 0;
+      if (size > maximum) throw new Error("outbound WeChat media exceeds the 10 MiB hard limit");
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+export class WechatAdapter implements PlatformAdapter {
+  readonly platform = "wechat" as const;
+  readonly capabilities = { roster: false, history: false, typing: true };
+  private readonly channel: WechatInboundChannel;
+  private readonly sender: WechatOutboundSender;
+  private readonly mediaPreparer: WechatMediaPreparer;
+  private readonly statusHandlers = new Set<(status: ClientStatus) => void>();
+  private readonly typingTickets = new Map<string, string>();
+  private readonly allowFrom = new Set<string>();
+
+  constructor(private readonly options: WechatAdapterOptions) {
+    this.sender = new WechatOutboundSender({ transport: options.transport, now: options.now });
+    this.mediaPreparer = new WechatMediaPreparer(options.transport);
+    for (const value of options.inbound.getAllowFrom()) this.allowFrom.add(value);
+    this.channel = new WechatInboundChannel({
+      ...options.inbound,
+      transport: options.transport,
+      getAllowFrom: () => this.allowFrom,
+      persistInboundAttachment: (message) => this.persistInboundAttachment(message),
+    });
+  }
+
+  async connect(_credentials: EncryptedBlob): Promise<ClientStatus> {
+    await this.options.transport.notifyStart();
+    const status = { state: "connected" as const, updatedAt: (this.options.now ?? Date.now)() };
+    this.emitStatus(status);
+    return status;
+  }
+
+  async restoreStoredCredentials(credentials: StoredAdapterCredentials): Promise<void> {
+    if (!this.options.transport.restoreStoredCredentials) {
+      throw new Error("WeChat transport cannot restore stored credentials");
+    }
+    this.options.transport.restoreStoredCredentials({
+      baseUrl: credentials.baseUrl ?? "https://ilinkai.weixin.qq.com",
+      botToken: credentials.secret,
+    });
+    this.allowFrom.clear();
+    for (const value of credentials.allowFrom ?? []) this.allowFrom.add(value);
+  }
+
+  async disconnect(): Promise<void> {
+    await this.options.transport.notifyStop();
+    this.emitStatus({ state: "disconnected", updatedAt: (this.options.now ?? Date.now)() });
+  }
+
+  async beginPairing(_opts?: BeginPairingOptions): Promise<PairingSession> {
+    if (!this.options.pairing) throw new Error("WeChat pairing persistence is not configured");
+    return new WechatPairingSession({
+      ...this.options.pairing,
+      transport: this.options.transport,
+      confirmedPersistence: {
+        ...this.options.pairing.confirmedPersistence,
+        saveConfirmed: async (input) => {
+          this.allowFrom.clear();
+          for (const value of input.allowFrom) this.allowFrom.add(value);
+          await this.options.pairing!.confirmedPersistence.saveConfirmed(input);
+        },
+      },
+    });
+  }
+
+  listConversations(): Promise<Conversation[]> { return Promise.resolve([]); }
+  listContacts(_conversationId: string): Promise<Contact[]> { return Promise.resolve([]); }
+  fetchHistory(_conversationId: string, _cursor?: string): Promise<InboundMessage[]> { return Promise.resolve([]); }
+
+  async sendMessage(target: ReplyTarget, content: OutboundContent, idempotencyKey: string): Promise<MessageReceipt> {
+    if (content.type === "text") return this.sender.sendText(target, content.text, idempotencyKey);
+    const reference = parseMediaReference(content.attachment.platformRef);
+    const receipts = await this.sender.sendFile(target, {
+      media: reference.media,
+      fileName: reference.fileKey,
+      plaintextLength: content.attachment.sizeBytes,
+      caption: content.caption,
+    }, idempotencyKey);
+    return receipts[0]!;
+  }
+
+  async uploadMedia(bytes: ReadableStream, mime: string, _attachmentId?: string): Promise<AttachmentRef> {
+    // Generic intake has no reply target. It validates the bounded upload;
+    // recipient-bound CDN work occurs in prepareAttachment immediately before
+    // send, after the API worker has durably placed bytes in R2.
+    return { contentType: mime, sizeBytes: await consumeAtMost(bytes, MAX_WECHAT_MEDIA_BYTES) };
+  }
+
+  prepareAttachment(target: ReplyTarget, attachment: AttachmentRef, bytes: ReadableStream): Promise<AttachmentRef> {
+    return this.mediaPreparer.prepare(target, attachment, bytes);
+  }
+
+  async setTyping(conversationId: string, on: boolean): Promise<void> {
+    let ticket = this.typingTickets.get(conversationId);
+    if (!ticket) {
+      const config = await this.options.transport.getConfig(conversationId);
+      if (config.ret !== 0 || !config.typing_ticket) throw new Error("iLink getconfig did not return a typing ticket");
+      ticket = config.typing_ticket;
+      this.typingTickets.set(conversationId, ticket);
+    }
+    await this.options.transport.sendTyping(conversationId, ticket, on ? 1 : 2);
+  }
+
+  onInboundMessage(handler: (msg: InboundMessage) => void | Promise<void>): void {
+    this.channel.onInboundMessage(handler);
+  }
+
+  onStatusChange(handler: (status: ClientStatus) => void): void {
+    this.statusHandlers.add(handler);
+  }
+
+  pollOnce(cursor: string | null): Promise<PollCycleResult> {
+    return this.channel.pollOnce(cursor);
+  }
+
+  private emitStatus(status: ClientStatus): void {
+    for (const handler of this.statusHandlers) handler(status);
+  }
+
+  private async persistInboundAttachment(message: InboundMessage): Promise<InboundMessage> {
+    if (message.content.type === "text" || !message.content.attachment.platformRef) return message;
+    if (!this.options.inboundMedia) throw new Error("WeChat inbound media storage is not configured");
+    const raw: unknown = JSON.parse(message.content.attachment.platformRef);
+    const media = raw && typeof raw === "object" ? (raw as { media?: unknown }).media : undefined;
+    if (!isCdnMedia(media) || !media.full_url) throw new Error("invalid inbound WeChat media reference");
+    const attachmentId = crypto.randomUUID();
+    const stored = await persistInboundWechatMedia(this.options.transport, media, {
+      bucket: this.options.inboundMedia.bucket,
+      clientId: this.options.clientId,
+      attachmentId,
+      contentType: message.content.attachment.contentType,
+    });
+    return {
+      ...message,
+      content: {
+        ...message.content,
+        attachment: {
+          id: attachmentId,
+          contentType: message.content.attachment.contentType,
+          sizeBytes: stored.sizeBytes,
+          r2Key: stored.r2Key,
+        },
+      },
+    };
+  }
+}

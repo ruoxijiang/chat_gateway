@@ -1,7 +1,7 @@
 /** T5.3's pure getupdates parser. Authorization and persistence belong to
  * the alarm/DO caller; this function only turns a stable iLink wire message
  * into the platform-neutral C1.3 inbound shape. */
-import type { InboundMessage } from "@chat-gateway/contracts/adapter";
+import type { AttachmentContent, InboundMessage } from "@chat-gateway/contracts/adapter";
 import type { WeixinInboundMessage } from "@chat-gateway/contracts/adapter-wechat-transport";
 
 export type InboundParseResult =
@@ -14,6 +14,21 @@ export type InboundParseResult =
  * the only values it can emit. */
 const USER_CONTENT_TYPES = new Set([1, 2, 3, 4, 5]);
 
+function contentTypeFor(itemType: number): AttachmentContent["type"] | undefined {
+  switch (itemType) {
+    case 2: return "image";
+    case 3: return "voice";
+    case 4: return "file";
+    case 5: return "video";
+    default: return undefined;
+  }
+}
+
+function mimeFor(contentType: AttachmentContent["type"]): string {
+  if (contentType === "voice") return "audio/silk";
+  return "application/octet-stream";
+}
+
 export function parseInboundMessage(raw: WeixinInboundMessage, receivedAt: number): InboundParseResult {
   if (raw.message_state === 1) return { kind: "ignored", reason: "generating" };
   // 1 = USER, 2 = BOT. Never feed the gateway's own reply back through the
@@ -24,7 +39,27 @@ export function parseInboundMessage(raw: WeixinInboundMessage, receivedAt: numbe
   }
   const item = raw.item_list[0]!;
   if (!USER_CONTENT_TYPES.has(item.type)) return { kind: "ignored", reason: "tool_call" };
-  if (item.type !== 1 || !item.text_item?.text) return { kind: "ignored", reason: "unsupported_content" };
+  if (item.type === 1) {
+    if (!item.text_item?.text) return { kind: "ignored", reason: "unsupported_content" };
+    return {
+      kind: "message",
+      message: {
+        conversationExternalId: raw.group_id || raw.to_user_id,
+        conversationType: raw.group_id ? "group" : "direct",
+        replyToUserExternalId: raw.to_user_id,
+        fromContactExternalId: raw.from_user_id,
+        content: { type: "text", text: item.text_item.text },
+        externalId: String(raw.message_id),
+        contextToken: raw.context_token,
+        receivedAt,
+      },
+    };
+  }
+  const contentType = contentTypeFor(item.type);
+  // The observed file item is the only phase-1 inbound-media shape. It is
+  // used for FILE and, provisionally, other item tags when WeChat supplies
+  // the same CDN descriptor; otherwise do not invent image/video fields.
+  if (!contentType || !item.file_item?.media.full_url) return { kind: "ignored", reason: "unsupported_content" };
   return {
     kind: "message",
     message: {
@@ -32,7 +67,17 @@ export function parseInboundMessage(raw: WeixinInboundMessage, receivedAt: numbe
       conversationType: raw.group_id ? "group" : "direct",
       replyToUserExternalId: raw.to_user_id,
       fromContactExternalId: raw.from_user_id,
-      content: { type: "text", text: item.text_item.text },
+      content: {
+        type: contentType,
+        attachment: {
+          contentType: mimeFor(contentType),
+          sizeBytes: Number(item.file_item.len) || 0,
+          // This encrypted CDN descriptor is deliberately short-lived: the
+          // inbound channel consumes it to decrypt into R2 before the queue
+          // envelope is produced, so its AES material never enters D1/Queue.
+          platformRef: JSON.stringify({ media: item.file_item.media }),
+        },
+      },
       externalId: String(raw.message_id),
       contextToken: raw.context_token,
       receivedAt,

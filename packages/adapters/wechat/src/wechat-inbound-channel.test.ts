@@ -15,4 +15,28 @@ describe("WechatInboundChannel", () => {
     expect(persisted).toEqual(["next"]);
     expect(transport.getUpdates).toHaveBeenCalledTimes(1);
   });
+
+  it("persists inbound media before exposing it to a queue handoff", async () => {
+    const transport = { getUpdates: vi.fn().mockResolvedValue({ ret: 0, get_updates_buf: "next", msgs: [{ message_id: 1, from_user_id: "owner", to_user_id: "bot", message_type: 1, message_state: 2, item_list: [{ type: 4, file_item: { file_name: "x", len: "2", media: { encrypt_query_param: "q", aes_key: "a", encrypt_type: 1, full_url: "https://cdn.example/download" } } }] }] }) } as unknown as IlinkTransport;
+    const persistInboundAttachment = vi.fn(async (message) => ({
+      ...message,
+      content: message.content.type === "text"
+        ? message.content
+        : {
+            ...message.content,
+            attachment: {
+              ...message.content.attachment,
+              id: "attachment",
+              r2Key: "client/attachment",
+              platformRef: undefined,
+            },
+          },
+    }));
+    const channel = new WechatInboundChannel({ transport, getAllowFrom: () => new Set(["owner"]), onUnauthorizedDrop: vi.fn(), persistCursor: async () => undefined, persistInboundAttachment });
+    const seen: unknown[] = [];
+    channel.onInboundMessage((message) => { seen.push(message); });
+    await channel.pollOnce(null);
+    expect(persistInboundAttachment).toHaveBeenCalledTimes(1);
+    expect(seen).toMatchObject([{ content: { attachment: { id: "attachment", r2Key: "client/attachment", platformRef: undefined } } }]);
+  });
 });

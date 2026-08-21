@@ -1,0 +1,58 @@
+import { describe, expect, it, vi } from "vitest";
+import type { IlinkTransport } from "@chat-gateway/contracts/adapter-wechat-transport";
+import { WechatAdapter } from "./wechat-adapter.js";
+
+function streamOf(text: string): ReadableStream<Uint8Array> {
+  const bytes = new TextEncoder().encode(text);
+  return new ReadableStream({ start(controller) { controller.enqueue(bytes); controller.close(); } });
+}
+
+function makeTransport() {
+  return {
+    notifyStart: vi.fn().mockResolvedValue(undefined),
+    notifyStop: vi.fn().mockResolvedValue(undefined),
+    restoreStoredCredentials: vi.fn(),
+    getConfig: vi.fn().mockResolvedValue({ ret: 0, typing_ticket: "ticket" }),
+    sendTyping: vi.fn().mockResolvedValue(undefined),
+    sendMessage: vi.fn().mockResolvedValue({ message_id: 7 }),
+    getUploadUrl: vi.fn().mockResolvedValue({ upload_full_url: "https://cdn.example/upload" }),
+    uploadToCdn: vi.fn().mockResolvedValue({ encryptedQueryParam: "query" }),
+    getUpdates: vi.fn().mockResolvedValue({ ret: 0, msgs: [] }),
+  } as unknown as IlinkTransport;
+}
+
+function makeAdapter(transport = makeTransport()) {
+  return new WechatAdapter({
+    clientId: "client",
+    transport,
+    inbound: { getAllowFrom: () => new Set(["owner"]), onUnauthorizedDrop: () => undefined, persistCursor: async () => undefined },
+    now: () => 7,
+  });
+}
+
+describe("WechatAdapter", () => {
+  it("owns the real lifecycle and typing transport calls", async () => {
+    const transport = makeTransport();
+    const adapter = makeAdapter(transport);
+    await expect(adapter.connect({ ciphertext: new Uint8Array(), keyId: "v1" })).resolves.toEqual({ state: "connected", updatedAt: 7 });
+    await adapter.setTyping("bot-user", true);
+    await adapter.setTyping("bot-user", false);
+    await adapter.disconnect();
+    expect(transport.notifyStart).toHaveBeenCalledTimes(1);
+    expect(transport.getConfig).toHaveBeenCalledTimes(1);
+    expect(transport.sendTyping).toHaveBeenNthCalledWith(1, "bot-user", "ticket", 1);
+    expect(transport.sendTyping).toHaveBeenNthCalledWith(2, "bot-user", "ticket", 2);
+    expect(transport.notifyStop).toHaveBeenCalledTimes(1);
+  });
+
+  it("prepares recipient-bound media then sends its real CDN reference", async () => {
+    const transport = makeTransport();
+    const adapter = makeAdapter(transport);
+    const target = { conversationExternalId: "bot-user", conversationType: "direct" as const, replyToUserExternalId: "bot-user", contextToken: "ctx" };
+    const prepared = await adapter.prepareAttachment(target, { id: "attachment", contentType: "text/plain", sizeBytes: 5 }, streamOf("hello"));
+    await adapter.sendMessage(target, { type: "file", attachment: prepared }, "idem");
+    expect(transport.getUploadUrl).toHaveBeenCalledWith(expect.objectContaining({ to_user_id: "bot-user", filekey: "attachment" }));
+    expect(transport.uploadToCdn).toHaveBeenCalledTimes(1);
+    expect(transport.sendMessage).toHaveBeenCalledWith(expect.objectContaining({ item_list: [expect.objectContaining({ file_item: expect.objectContaining({ media: expect.objectContaining({ encrypt_query_param: "query" }) }) })] }));
+  });
+});

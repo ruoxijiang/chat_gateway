@@ -231,6 +231,10 @@ export type TypingStatus = 1 | 2; // 1 = typing, 2 = cancel
 // ============================================================================
 
 export interface IlinkTransport extends PlatformTransport {
+  /** Hydrates a fresh transport from credentials decrypted by the owning DO.
+   * This is a restart restore, not a network request and must not re-persist
+   * the same state. */
+  restoreStoredCredentials?(state: { baseUrl: string; botToken?: string }): void;
   /** botType is always 3 per design-spec §14 (`bot_type=3`) — the protocol
    *  has no other observed or documented value, so this is a literal, not
    *  `string`, to make passing anything else a compile error rather than a

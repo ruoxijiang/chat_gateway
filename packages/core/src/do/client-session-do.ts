@@ -25,6 +25,7 @@ import type {
   InboundMessage,
   OutboundContent,
   PlatformAdapter,
+  StoredAdapterCredentials,
 } from "@chat-gateway/contracts/adapter";
 import type { PairingEvent } from "@chat-gateway/contracts/pairing-events";
 import type {
@@ -749,6 +750,18 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     const blob: EncryptedBlob = { ciphertext: new Uint8Array(row.credential_blob), keyId: row.key_id };
     let status: ClientStatus;
     try {
+      if (adapter.restoreStoredCredentials) {
+        const secret = await decrypt(blob.ciphertext, blob.keyId, this.mediaKeyRing());
+        let allowFrom: string[] = [];
+        try {
+          const parsed: unknown = JSON.parse(row.allow_from);
+          if (Array.isArray(parsed)) allowFrom = parsed.filter((value): value is string => typeof value === "string");
+        } catch {
+          throw new Error("client allow_from is malformed");
+        }
+        const credentials: StoredAdapterCredentials = { secret, baseUrl: row.base_url ?? undefined, allowFrom };
+        await adapter.restoreStoredCredentials(credentials);
+      }
       status = await adapter.connect(blob);
     } catch (e) {
       return errResult("platform_rejected", true, detailFromError(e));
@@ -1450,6 +1463,68 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     const masterKey = (this.env as unknown as { MASTER_KEY?: string }).MASTER_KEY;
     if (!masterKey) throw new Error("MASTER_KEY is required to encrypt WeChat media references");
     return { v1: masterKey };
+  }
+
+  /** Protected composition-root seams. They keep encryption/decryption in
+   * core while allowing apps/api to construct a concrete transport with the
+   * durable callbacks it needs, without importing crypto internals. */
+  protected requireAdapterClientId(): string {
+    if (!this.clientId) throw new Error("adapter requested before a client id was established");
+    return this.clientId;
+  }
+
+  protected async saveAdapterState(key: string, value: unknown): Promise<void> {
+    await this.ctx.storage.put(key, value);
+  }
+
+  protected async clearAdapterState(key: string): Promise<void> {
+    await this.ctx.storage.delete(key);
+  }
+
+  protected async setAdapterAlarm(at: number): Promise<void> {
+    await this.ctx.storage.setAlarm(at);
+  }
+
+  protected async clearAdapterAlarm(): Promise<void> {
+    await this.ctx.storage.deleteAlarm();
+  }
+
+  protected async encryptAdapterSecret(secret: string): Promise<{ blob: Uint8Array; keyId: string }> {
+    return encryptCredential(secret, this.mediaKeyRing(), "v1");
+  }
+
+  protected async persistIlinkTransportCredentials(state: { baseUrl: string; botToken?: string }): Promise<void> {
+    const clientId = this.requireAdapterClientId();
+    if (state.botToken) {
+      const encrypted = await this.encryptAdapterSecret(state.botToken);
+      await this.env.DB.prepare(
+        "UPDATE clients SET base_url = ?, credential_blob = ?, key_id = ?, updated_at = ? WHERE id = ?",
+      ).bind(state.baseUrl, Uint8Array.from(encrypted.blob).buffer, encrypted.keyId, Date.now(), clientId).run();
+      return;
+    }
+    await this.env.DB.prepare("UPDATE clients SET base_url = ?, updated_at = ? WHERE id = ?")
+      .bind(state.baseUrl, Date.now(), clientId).run();
+  }
+
+  protected async persistConfirmedIlinkPairing(input: {
+    encryptedToken: Uint8Array;
+    keyId: string;
+    ilinkBotId: string;
+    ownerIlinkUserId: string;
+    allowFrom: string[];
+  }): Promise<void> {
+    const clientId = this.requireAdapterClientId();
+    await this.env.DB.prepare(
+      "UPDATE clients SET credential_blob = ?, key_id = ?, ilink_bot_id = ?, ilink_user_id = ?, allow_from = ?, updated_at = ? WHERE id = ?",
+    ).bind(
+      Uint8Array.from(input.encryptedToken).buffer,
+      input.keyId,
+      input.ilinkBotId,
+      input.ownerIlinkUserId,
+      JSON.stringify(input.allowFrom),
+      Date.now(),
+      clientId,
+    ).run();
   }
 
   private async resolveAttachmentPlatformRef(

@@ -1,32 +1,52 @@
-// T4.2: the production adapter-selection seam. packages/core's
-// `ClientSessionDO` cannot default to a concrete adapter itself —
-// `@chat-gateway/adapter-mock` already depends on `@chat-gateway/core` (its
-// own package.json), so the reverse edge would be a circular workspace
-// dependency (see `configureAdapterFactory()`'s own doc comment in
-// client-session-do.ts). This subclass is the composition root: apps/api can
-// depend on both packages, and Cloudflare instantiates whatever class
-// wrangler.jsonc's `durable_objects` binding names — which is this one, not
-// core's directly (see index.ts's re-export).
-//
-// MockAdapter is the production default because it is the only adapter that
-// exists pre-Phase-5 — WeChat's real adapter is unbuilt. Once Phase 5 adds a
-// real per-platform dispatch (keyed on `clients.platform`, per
-// client-session-do.ts's original constructor comment), this file is where
-// that dispatch table replaces the unconditional MockAdapter() call below.
+// API composition root. Core owns credential encryption; this layer selects
+// the concrete platform adapter and provides only Worker bindings/storage
+// callbacks. Keeping that split prevents API route handlers from acquiring a
+// decrypt capability while making WeChat's full lifecycle reachable here.
+import { IlinkTransport, WechatAdapter } from "@chat-gateway/adapter-wechat";
 import { MockAdapter } from "@chat-gateway/adapter-mock";
 import { ClientSessionDO as CoreClientSessionDO } from "@chat-gateway/core";
 
 export class ClientSessionDO extends CoreClientSessionDO {
-  // `Cloudflare.Env`, not this Worker's own generated `Env` — matching the
-  // base class's own constructor signature exactly. The two are the same
-  // runtime bindings shape; `Cloudflare.Env` is the wider ambient type
-  // because apps/api/test/env.d.ts augments it with `TEST_MIGRATIONS` for
-  // vitest-pool-workers, and this file's tsconfig.json compiles src/ and
-  // test/ as one program, so that augmentation is visible here too (same
-  // class of Workers ambient-global-type interaction as router.test.ts's
-  // URL/fileURLToPath issue, T4.1).
   constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
     super(ctx, env);
-    this.configureAdapterFactory(() => new MockAdapter());
+    // Worker integration tests exercise route/queue contracts with their
+    // deterministic fixture adapter. Deployed environments have no
+    // TEST_MIGRATIONS binding and always take the concrete WeChat branch.
+    if ("TEST_MIGRATIONS" in (env as object)) {
+      this.configureAdapterFactory(() => new MockAdapter());
+      return;
+    }
+    const productionEnv = env as unknown as Cloudflare.Env & { ILINK_APP_ID: string; MEDIA: R2Bucket };
+    this.configureAdapterFactory(() => {
+      const clientId = this.requireAdapterClientId();
+      const transport = new IlinkTransport({
+        appId: productionEnv.ILINK_APP_ID,
+        fetchImpl: fetch,
+        onCredentialsChange: (state) => this.persistIlinkTransportCredentials(state),
+      });
+      return new WechatAdapter({
+        clientId,
+        transport,
+        inbound: {
+          getAllowFrom: () => new Set(),
+          onUnauthorizedDrop: () => undefined,
+          persistCursor: async (cursor) => this.saveAdapterState("pollCursor", cursor),
+        },
+        inboundMedia: { bucket: productionEnv.MEDIA },
+        pairing: {
+          clientId,
+          store: {
+            save: (state) => this.saveAdapterState("wechatPairingReducer", state),
+            clear: () => this.clearAdapterState("wechatPairingReducer"),
+            setAlarm: (at) => this.setAdapterAlarm(at),
+            clearAlarm: () => this.clearAdapterAlarm(),
+          },
+          confirmedPersistence: {
+            encryptToken: (token) => this.encryptAdapterSecret(token),
+            saveConfirmed: (input) => this.persistConfirmedIlinkPairing(input),
+          },
+        },
+      });
+    });
   }
 }

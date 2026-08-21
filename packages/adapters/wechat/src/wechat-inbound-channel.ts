@@ -10,6 +10,9 @@ export interface WechatInboundChannelOptions {
   onUnauthorizedDrop(fromUserId: string): void;
   /** The owning DO persists the cursor before pollOnce resolves. */
   persistCursor(cursor: string | null): Promise<void>;
+  /** Converts a just-parsed platform attachment into the gateway's R2-backed
+   * reference before it reaches queue data. */
+  persistInboundAttachment?(message: InboundMessage): Promise<InboundMessage>;
   now?: () => number;
 }
 
@@ -27,7 +30,8 @@ export class WechatInboundChannel {
       transport: this.options.transport,
       allowFrom: this.options.getAllowFrom(),
       onInboundMessage: async (message) => {
-        for (const handler of this.handlers) await handler(message);
+        const persisted = await this.options.persistInboundAttachment?.(message) ?? message;
+        for (const handler of this.handlers) await handler(persisted);
       },
       onUnauthorizedDrop: this.options.onUnauthorizedDrop,
       now: this.options.now,

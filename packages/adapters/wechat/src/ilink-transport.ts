@@ -167,6 +167,14 @@ export class IlinkTransport implements IlinkTransportInterface {
     return { baseUrl: this.baseUrl, botToken: this.botToken };
   }
 
+  /** Hydrates a newly-created transport from credentials the owning DO has
+   * already decrypted. This is intentionally not persisted again: it is a
+   * restart restore, not a protocol transition. */
+  restoreStoredCredentials(state: CredentialsState): void {
+    this.baseUrl = state.baseUrl || DEFAULT_BASE_URL;
+    this.botToken = state.botToken;
+  }
+
   private async setCredentials(updateState: CredentialsUpdate): Promise<void> {
     const persistThenPublish = async () => {
       // Merge inside the serialized operation, not at response-arrival time:

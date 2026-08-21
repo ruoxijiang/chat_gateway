@@ -156,6 +156,16 @@ export interface EncryptedBlob {
   keyId: string;
 }
 
+/** Plaintext adapter credentials are supplied only by the owning DO after it
+ * decrypts its D1 envelope. This is deliberately an optional lifecycle hook:
+ * most adapters can use the opaque `connect()` blob, while WeChat's transport
+ * needs the bot token and redirect base URL to construct HTTP headers. */
+export interface StoredAdapterCredentials {
+  secret: string;
+  baseUrl?: string;
+  allowFrom?: string[];
+}
+
 // ============================================================================
 // Pairing (new in this contract — see file header)
 // ============================================================================
@@ -241,6 +251,8 @@ export interface PlatformAdapter {
    * client that was never paired is a programmer error.
    */
   connect(credentials: EncryptedBlob): Promise<ClientStatus>;
+
+  restoreStoredCredentials?(credentials: StoredAdapterCredentials): Promise<void>;
 
   disconnect(): Promise<void>;
 

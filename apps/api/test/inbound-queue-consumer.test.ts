@@ -101,6 +101,29 @@ beforeEach(async () => {
 });
 
 describe("handleInboundQueueBatch — exactly-once persistence across a batch", () => {
+  it("persists a pre-staged inbound R2 attachment and links the received message to it", async () => {
+    const envelope = makeEnvelope(1, 1);
+    envelope.message = {
+      ...envelope.message,
+      contentType: "file",
+      body: undefined,
+      attachment: {
+        attachmentId: "inbound-attachment",
+        contentType: "application/octet-stream",
+        sizeBytes: 12,
+        r2Key: `${clientId}/inbound-attachment`,
+      },
+    };
+    const dlq = fakeDlq();
+    await runBatch([JSON.stringify(envelope)], dlq);
+    const attachment = await env.DB.prepare("SELECT id, r2_key, size_bytes FROM attachments WHERE id = ?")
+      .bind("inbound-attachment").first<{ id: string; r2_key: string; size_bytes: number }>();
+    expect(attachment).toEqual({ id: "inbound-attachment", r2_key: `${clientId}/inbound-attachment`, size_bytes: 12 });
+    const message = await env.DB.prepare("SELECT attachment_id FROM messages WHERE client_id = ? AND external_id = ?")
+      .bind(clientId, envelope.message.externalId).first<{ attachment_id: string | null }>();
+    expect(message?.attachment_id).toBe("inbound-attachment");
+  });
+
   it("100 messages across 5 conversations land exactly once each, deduped by C1.1's UNIQUE(client_id, external_id)", async () => {
     const MESSAGE_COUNT = 100;
     const CONVERSATION_COUNT = 5;

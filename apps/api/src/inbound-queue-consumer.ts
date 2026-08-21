@@ -12,6 +12,7 @@
 // specified as "the original body bytes", which is only meaningful if the
 // wire body really is text, not an already-deserialized object.
 import {
+  insertAttachment,
   insertMessage,
   updateContextTokenIfNewest,
   upsertContactOnObservation,
@@ -198,6 +199,26 @@ async function consumeOne(message: Message<string>, env: InboundQueueConsumerEnv
       updated_at: now,
     });
 
+    const inboundAttachment = envelope.message.attachment;
+    if (inboundAttachment?.attachmentId && inboundAttachment.r2Key) {
+      try {
+        await insertAttachment(env.DB, {
+          id: inboundAttachment.attachmentId,
+          client_id: envelope.clientId,
+          r2_key: inboundAttachment.r2Key,
+          content_type: inboundAttachment.contentType,
+          size_bytes: inboundAttachment.sizeBytes,
+          platform_ref_blob: null,
+          key_id: null,
+          created_at: now,
+        });
+      } catch (err) {
+        // Queue redelivery repeats the already-written R2 key/attachment id.
+        // The primary key is the durable dedup boundary for this side effect.
+        if (!isUniqueViolation(err, ["attachments.id"])) throw err;
+      }
+    }
+
     try {
       await insertMessage(env.DB, {
         id: crypto.randomUUID(),
@@ -206,9 +227,7 @@ async function consumeOne(message: Message<string>, env: InboundQueueConsumerEnv
         direction: "inbound",
         content_type: envelope.message.contentType,
         body: envelope.message.body ?? null,
-        // R2 persistence of inbound attachments is T5.5's job, not T3.4's
-        // (wire.ts InboundEventEnvelope.message.attachment's own comment).
-        attachment_id: null,
+        attachment_id: inboundAttachment?.attachmentId ?? null,
         caption: null,
         external_id: externalId,
         idempotency_key: null,

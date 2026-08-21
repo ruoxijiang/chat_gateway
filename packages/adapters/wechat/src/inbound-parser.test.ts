@@ -9,11 +9,19 @@ describe("parseInboundMessage", () => {
     expect(parseInboundMessage(base, 10)).toEqual({ kind: "message", message: { conversationExternalId: "bot", conversationType: "direct", replyToUserExternalId: "bot", fromContactExternalId: "sender", content: { type: "text", text: "hello" }, externalId: "42", contextToken: "context", receivedAt: 10 } });
     expect(parseInboundMessage({ ...base, group_id: "group-1" }, 10)).toMatchObject({ kind: "message", message: { conversationExternalId: "group-1", conversationType: "group", replyToUserExternalId: "bot" } });
   });
-  it("defers generating output and ignores TOOL_CALL or non-text items", () => {
+  it("defers generating output and ignores TOOL_CALL or malformed media items", () => {
     expect(parseInboundMessage({ ...base, message_state: 1 }, 10)).toEqual({ kind: "ignored", reason: "generating" });
     expect(parseInboundMessage({ ...base, item_list: [{ type: 99 } as unknown as WeixinMessageItem] }, 10)).toEqual({ kind: "ignored", reason: "tool_call" });
     expect(parseInboundMessage({ ...base, item_list: [{ type: 2 as const }] }, 10)).toEqual({ kind: "ignored", reason: "unsupported_content" });
     expect(parseInboundMessage({ ...base, message_type: 2 }, 10)).toEqual({ kind: "ignored", reason: "not_user" });
     expect(parseInboundMessage({ ...base, message_type: undefined }, 10)).toEqual({ kind: "ignored", reason: "not_user" });
+  });
+  it("passes observed file CDN descriptors to the inbound persistence boundary", () => {
+    const result = parseInboundMessage({ ...base, item_list: [{
+      type: 4, file_item: { file_name: "note.txt", len: "12", media: { encrypt_query_param: "q", aes_key: "a", encrypt_type: 1, full_url: "https://cdn.example/download" } },
+    }] }, 10);
+    expect(result).toMatchObject({ kind: "message", message: { content: { type: "file", attachment: { contentType: "application/octet-stream", sizeBytes: 12 } } } });
+    if (result.kind !== "message" || result.message.content.type === "text") throw new Error("unreachable");
+    expect(JSON.parse(result.message.content.attachment.platformRef!)).toEqual({ media: expect.objectContaining({ full_url: "https://cdn.example/download" }) });
   });
 });
