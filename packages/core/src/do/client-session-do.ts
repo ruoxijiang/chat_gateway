@@ -500,11 +500,11 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
    * fan-out failure converges instead of leaving a client hot (or idle)
    * indefinitely.
    */
-  private async reconcileWebhookInterestFromD1(): Promise<void> {
+  private async reconcileWebhookInterestFromD1(): Promise<boolean> {
     const userId = await this.resolveUserId();
-    if (!userId) return;
+    if (!userId) return false;
     const attached = (await listActiveWebhookSubscriptions(this.env.DB, userId)).length > 0;
-    if (attached === this.webhookInterest) return;
+    if (attached === this.webhookInterest) return false;
 
     this.webhookInterest = attached;
     await this.ctx.storage.put("webhookInterest", attached);
@@ -512,6 +512,23 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
       clientId: this.clientId,
       attached,
     });
+    return true;
+  }
+
+  /** Reconcile before an externally-observable health read and immediately
+   * re-plan the durable alarm at the corrected cadence. The connected
+   * transition and an already-firing alarm each own their normal scheduling,
+   * so they call the lower-level reconciliation directly. */
+  private async reconcileWebhookInterestAndRearm(): Promise<void> {
+    if (!await this.reconcileWebhookInterestFromD1() || this.status !== "connected") return;
+    const nextPollAt = Date.now() + nextPollPlan(
+      this.schedulerState(),
+      Date.now(),
+      this.interestState(),
+    ).cadenceMs;
+    this.health.nextPollAt = nextPollAt;
+    await this.persistHealth(false);
+    if (this.status === "connected") await this.ctx.storage.setAlarm(nextPollAt);
   }
 
   /** Select from the client row's persisted platform, never from a route
@@ -1260,7 +1277,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     await this.ready;
     const mismatch = this.clientIdMismatch<GetHealthOk>(args.clientId);
     if (mismatch) return mismatch;
-    await this.reconcileWebhookInterestFromD1();
+    await this.reconcileWebhookInterestAndRearm();
 
     const health: ClientHealth = {
       clientId: args.clientId,

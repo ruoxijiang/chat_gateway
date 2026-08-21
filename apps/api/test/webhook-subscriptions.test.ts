@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { runDurableObjectAlarm } from "cloudflare:test";
-import { insertClient, insertUser } from "@chat-gateway/core";
+import { disableWebhookSubscription, insertClient, insertUser, insertWebhookSubscription } from "@chat-gateway/core";
 import { beforeEach, describe, expect, it } from "vitest";
 import { attachWebhookSubscription, detachWebhookSubscription, disableFailedWebhookSubscriptionsAndSync } from "../src/webhook-subscriptions.js";
 
@@ -73,9 +73,35 @@ describe("T6.2 webhook subscription interest wiring", () => {
 
   it("reconciles stale attached interest after a lifecycle fan-out failure", async () => {
     const stub = await seedClient();
-    // This is the durable state left behind if D1 commits an automatic
-    // disable but its subsequent setWebhookInterest(false) RPC is lost.
-    await expect(stub.setWebhookInterest({ clientId, attached: true })).resolves.toMatchObject({ ok: true });
-    expect(await stub.getHealth({ clientId })).toMatchObject({ ok: true, health: { pollTier: "idle" } });
+    const subscriptionId = crypto.randomUUID();
+    await attachWebhookSubscription({ DB: env.DB, CLIENT_SESSION: env.CLIENT_SESSION }, {
+      id: subscriptionId, user_id: userId, url: "https://hooks.example/lost-fanout", secret: "whsec", events: "[\"message.received\"]", active: 1, created_at: Date.now(),
+    });
+    // Model the exact partial-failure window: the D1 disable commits but the
+    // following setWebhookInterest(false) RPC is lost. Let the now-stale hot
+    // state arm its normal short poll before recovery observes D1.
+    await runDurableObjectAlarm(stub);
+    await disableWebhookSubscription(env.DB, subscriptionId);
+    const recovered = await stub.getHealth({ clientId });
+    expect(recovered).toMatchObject({ ok: true, health: { pollTier: "idle" } });
+    if (!recovered.ok) throw new Error("unreachable");
+    expect(recovered.health.nextPollAt! - Date.now()).toBeGreaterThan(60_000);
+    await runDurableObjectAlarm(stub);
+    const rearmed = await stub.getHealth({ clientId });
+    expect(rearmed).toMatchObject({ ok: true, health: { pollTier: "idle" } });
+    if (!rearmed.ok) throw new Error("unreachable");
+    expect(rearmed.health.nextPollAt! - Date.now()).toBeGreaterThan(60_000);
+  });
+
+  it("recovers a lost attach fan-out onto hot cadence", async () => {
+    const stub = await seedClient();
+    // The D1 insert succeeded but its following DO RPC was lost.
+    await insertWebhookSubscription(env.DB, {
+      id: crypto.randomUUID(), user_id: userId, url: "https://hooks.example/lost-attach", secret: "whsec", events: "[\"message.received\"]", active: 1, created_at: Date.now(),
+    });
+    const recovered = await stub.getHealth({ clientId });
+    expect(recovered).toMatchObject({ ok: true, health: { pollTier: "hot" } });
+    if (!recovered.ok) throw new Error("unreachable");
+    expect(recovered.health.nextPollAt! - Date.now()).toBeLessThan(50_000);
   });
 });
