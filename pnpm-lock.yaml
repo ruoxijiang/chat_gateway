@@ -50,6 +50,9 @@ importers:
       '@chat-gateway/adapter-mock':
         specifier: workspace:*
         version: link:../../packages/adapters/mock
+      '@chat-gateway/adapter-wechat':
+        specifier: workspace:*
+        version: link:../../packages/adapters/wechat
       '@chat-gateway/contracts':
         specifier: workspace:*
         version: link:../../contracts

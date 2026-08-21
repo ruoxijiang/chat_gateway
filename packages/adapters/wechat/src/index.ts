@@ -24,3 +24,14 @@ export { parseInboundMessage, type InboundParseResult } from "./inbound-parser.j
 export { IlinkPollError, pollInboundOnce, type InboundPollerOptions, type InboundPollResult } from "./inbound-poller.js";
 export { WechatInboundChannel, type WechatInboundChannelOptions } from "./wechat-inbound-channel.js";
 export { UnobservedConversationError, WechatOutboundSender, type FileReply, type WechatOutboundSenderOptions } from "./outbound-sender.js";
+export {
+  MAX_WECHAT_MEDIA_BYTES,
+  aesEcbPaddedSize,
+  decryptWechatMedia,
+  encryptWechatMedia,
+  makeCdnMedia,
+  md5Hex,
+  type EncryptedWechatMedia,
+} from "./media-crypto.js";
+export { uploadWechatMedia, type UploadedWechatMedia } from "./media-uploader.js";
+export { persistInboundWechatMedia } from "./inbound-media.js";

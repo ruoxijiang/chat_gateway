@@ -6,6 +6,7 @@
   "description": "API Worker — all business logic, OAuth AS (design-spec.md §4). May import @chat-gateway/core, never packages/core's decrypt path.",
   "dependencies": {
     "@chat-gateway/adapter-mock": "workspace:*",
+    "@chat-gateway/adapter-wechat": "workspace:*",
     "@chat-gateway/contracts": "workspace:*",
     "@chat-gateway/core": "workspace:*"
   },

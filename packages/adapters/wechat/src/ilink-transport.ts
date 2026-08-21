@@ -310,6 +310,14 @@ export class IlinkTransport implements IlinkTransportInterface {
     return { encryptedQueryParam };
   }
 
+  async downloadFromCdn(downloadUrl: string): Promise<Uint8Array> {
+    const response = await this.fetchImpl(downloadUrl);
+    if (!response.ok) {
+      throw new Error(`iLink CDN download: HTTP ${response.status}`);
+    }
+    return new Uint8Array(await response.arrayBuffer());
+  }
+
   /** @unvalidated — no S0.2 fixture recorded this call (the spike never
    *  exercised typing). Best-effort shape per design-spec §14's endpoint
    *  table ("Fetch typing_ticket for a user"); not proven against the live

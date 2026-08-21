@@ -1193,11 +1193,12 @@ second API-level message idempotency key.
 
 ### T5.5 [BUILD] Media (upload, download, R2)
 - **Tests first**: **L0 golden vectors from S0.4** for plaintext size/MD5,
-  ciphertext size, ciphertext MD5; L1 for `getuploadurl` → encrypt → `PUT` →
+  ciphertext size, ciphertext MD5; L1 for `getuploadurl` → encrypt → `POST` →
   `CDNMedia`, and inbound download+decrypt into R2 at
   `{clientId}/{attachmentId}`; an oversized attachment is rejected **at the API
-  boundary before any DO memory is committed**; L2 confirms DO peak memory during
-  a max-size upload stays within S0.4's headroom. **OQ-A**: `VOICE`/SILK passes
+  boundary before any DO memory is committed**; L2 confirms the max-size upload's
+  bounded buffer shape matches S0.4's analytical 2.5–3× headroom estimate
+  (local workerd cannot measure deployed-isolate peak memory). **OQ-A**: `VOICE`/SILK passes
   through as an opaque `audio/silk` attachment.
 - **Implements**: §14 media upload, §10 R2 note.
 - **Depends on**: T5.1, T5.4, S0.4, T2.3 (R2 enabled).

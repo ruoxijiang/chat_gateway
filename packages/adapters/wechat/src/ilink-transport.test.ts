@@ -5,7 +5,7 @@
 //  - iLink-App-Id is read from injected config, never a literal
 //  - the @unvalidated endpoints (no S0.2 fixture exists for these)
 //  - error paths (HTTP failure, CDN upload failure shapes)
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createIlinkTransport, IlinkTransport, type CredentialsState, type CredentialsStore } from "./ilink-transport.js";
 import { scriptedFetch } from "./test-fixtures.js";
 
@@ -332,6 +332,19 @@ describe("error paths", () => {
     await expect(transport.uploadToCdn("https://cdn.example.test/upload", new Uint8Array(1))).rejects.toThrow(
       /x-encrypted-param/,
     );
+  });
+});
+
+describe("iLink CDN download", () => {
+  it("fetches encrypted media bytes and rejects an HTTP failure", async () => {
+    const bytes = new Uint8Array([1, 2, 3]);
+    const fetchImpl = vi.fn().mockResolvedValue(new Response(bytes, { status: 200 })) as unknown as typeof fetch;
+    const transport = new IlinkTransport({ appId: APP_ID, fetchImpl });
+    await expect(transport.downloadFromCdn("https://cdn.example.test/download")).resolves.toEqual(bytes);
+    expect(fetchImpl).toHaveBeenCalledWith("https://cdn.example.test/download");
+
+    const failed = new IlinkTransport({ appId: APP_ID, fetchImpl: vi.fn().mockResolvedValue(new Response(null, { status: 404 })) as unknown as typeof fetch });
+    await expect(failed.downloadFromCdn("https://cdn.example.test/download")).rejects.toThrow("HTTP 404");
   });
 });
 

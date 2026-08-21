@@ -246,6 +246,9 @@ export interface IlinkTransport extends PlatformTransport {
 
   getUploadUrl(params: GetUploadUrlParams): Promise<GetUploadUrlResponse>;
   uploadToCdn(uploadUrl: string, ciphertext: Uint8Array): Promise<CdnUploadResult>;
+  /** Fetches the encrypted bytes referenced by an inbound CDNMedia.full_url.
+   * Decryption stays in the adapter layer; callers never receive AES keys. */
+  downloadFromCdn(downloadUrl: string): Promise<Uint8Array>;
 
   getConfig(ilinkUserId: string, contextToken?: string): Promise<GetConfigResponse>;
   sendTyping(
