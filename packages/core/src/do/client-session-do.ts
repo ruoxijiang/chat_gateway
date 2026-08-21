@@ -24,6 +24,7 @@ import type {
   EncryptedBlob,
   InboundMessage,
   OutboundContent,
+  Platform,
   PlatformAdapter,
   StoredAdapterCredentials,
 } from "@chat-gateway/contracts/adapter";
@@ -265,7 +266,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
    * `retryOutboundSend` only after `send()`'s own attempt already
    * completed and inserted the `queued` row). */
   private readonly inFlightRetries = new Map<string, Promise<RpcResult<RetryOutboundSendOk>>>();
-  private adapterFactory: () => PlatformAdapter = () => {
+  private adapterFactory: (platform: Platform) => PlatformAdapter = () => {
     throw new Error(
       "ClientSessionDO: no PlatformAdapterFactory registered. A production subclass must call " +
         "configureAdapterFactory() from its own constructor (apps/api/src/client-session-do.ts) " +
@@ -326,8 +327,8 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
    * no constructor-injection point from outside this class — but a *subclass*
    * IS a real seam, and is exactly what apps/api/src/client-session-do.ts
    * uses this method for: its constructor calls this once, immediately after
-   * `super()`, to wire `MockAdapter` in as the production default (the only
-   * adapter that exists pre-Phase-5 — WeChat's real adapter is unbuilt).
+   * `super()`, to select the concrete adapter from the persisted client
+   * platform. Core deliberately does not import any adapter package.
    * `packages/core` cannot default to `MockAdapter` itself:
    * `@chat-gateway/adapter-mock` already depends on `@chat-gateway/core`
    * (its own package.json), so the reverse edge would be a circular
@@ -335,7 +336,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
    * both), is the only place this composition can live without restructuring
    * package boundaries.
    */
-  configureAdapterFactory(factory: () => PlatformAdapter): void {
+  configureAdapterFactory(factory: (platform: Platform) => PlatformAdapter): void {
     this.adapterFactory = factory;
     this.adapter = undefined;
   }
@@ -470,9 +471,18 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     return { expiresAt: this.interestExpiresAt };
   }
 
-  private getOrCreateAdapter(): PlatformAdapter {
+  /** Select from the client row's persisted platform, never from a route
+   * parameter or a default. This is the composition boundary that prevents a
+   * future platform row from silently speaking WeChat's protocol. */
+  private async getOrCreateAdapter(): Promise<PlatformAdapter> {
     if (!this.adapter) {
-      this.adapter = this.adapterFactory();
+      if (!this.clientId) throw new Error("adapter requested before a client id was established");
+      const client = await getClient(this.env.DB, this.clientId);
+      if (!client) throw new Error("adapter requested for a client that does not exist");
+      if (client.platform !== "wechat" && client.platform !== "whatsapp" && client.platform !== "telegram") {
+        throw new Error(`client has an unsupported platform value: ${client.platform}`);
+      }
+      this.adapter = this.adapterFactory(client.platform);
       // T3.4: wired once per fresh adapter instance, not per RPC call — an
       // adapter created via connectClient() or beginPairing() may go on to
       // deliver inbound messages any time afterward (in production, driven
@@ -556,7 +566,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     // and by construction this callback only runs for an adapter that
     // exists — capture it once rather than re-invoking the getter purely
     // for its `.platform` field below.
-    const adapter = this.getOrCreateAdapter();
+    const adapter = await this.getOrCreateAdapter();
     const content = message.content;
     const envelope: InboundEventEnvelope = {
       v: WIRE_VERSION,
@@ -709,7 +719,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     if (!this.clientId || !this.health.reauthCooldownUntil) return;
     const userId = await this.resolveUserId();
     if (!userId) return;
-    const adapter = this.getOrCreateAdapter();
+    const adapter = await this.getOrCreateAdapter();
     this.pendingReauthEvents.push({
       eventId: crypto.randomUUID(), clientId: this.clientId, userId,
       platform: adapter.platform, occurredAt: Date.now(), lastErrorCode: this.health.lastErrorCode,
@@ -823,7 +833,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
       await this.ctx.storage.put("userId", row.user_id);
     }
 
-    const adapter = this.getOrCreateAdapter();
+    const adapter = await this.getOrCreateAdapter();
     const blob: EncryptedBlob = { ciphertext: new Uint8Array(row.credential_blob), keyId: row.key_id };
     let status: ClientStatus;
     try {
@@ -915,7 +925,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
       return errResult("malformed", false, "conversation has no observed reply context");
     }
 
-    const adapter = this.getOrCreateAdapter();
+    const adapter = await this.getOrCreateAdapter();
     const messageId = crypto.randomUUID();
     try {
       const target = {
@@ -1121,7 +1131,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
       return errResult("malformed", false, "conversation has no observed reply context");
     }
 
-    const adapter = this.getOrCreateAdapter();
+    const adapter = await this.getOrCreateAdapter();
     try {
       const target = {
         conversationExternalId: conversation.external_id,
@@ -1170,7 +1180,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
       return errResult("client_needs_reauth", false, "typing calls fail fast during the reauth cooldown (§11)");
     }
 
-    const adapter = this.getOrCreateAdapter();
+    const adapter = await this.getOrCreateAdapter();
     if (!adapter.capabilities.typing) {
       return errResult("capability_unsupported", false, "typing");
     }
@@ -1209,7 +1219,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
       // cached — a capability set is a property of the platform+adapter,
       // not connection state (openapi.yaml's ClientCapabilities: "Not a D1
       // column — read from the adapter at request time").
-      capabilities: this.getOrCreateAdapter().capabilities,
+      capabilities: (await this.getOrCreateAdapter()).capabilities,
       // Correction (T4.2, wire.ts): the DO's own live pairing-attempt
       // handle, cleared (undefined) once a terminal event lands
       // (consumePairingEvents' finally block) — null on the wire whenever
@@ -1282,7 +1292,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
       return;
     }
 
-    const adapter = this.getOrCreateAdapter();
+    const adapter = await this.getOrCreateAdapter();
     // Deliberately NOT captured once and reused for both the firing plan
     // and the rearm plan below (review round 1, T3.3): `pollOnce` awaits
     // real I/O, and Workers RPC lets another method (registerInterest(),
@@ -1406,7 +1416,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     if (abandonedSnapshot) this.pairingRegistry.delete(abandonedSnapshot.pairingSessionId);
     await this.ctx.storage.put("pairingSnapshot", this.pairingSnapshot);
 
-    const adapter = this.getOrCreateAdapter();
+    const adapter = await this.getOrCreateAdapter();
     let session;
     try {
       session = await adapter.beginPairing();
@@ -1511,7 +1521,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     const mismatch = this.clientIdMismatch<{ contacts: Contact[] }>(args.clientId);
     if (mismatch) return mismatch;
 
-    const adapter = this.getOrCreateAdapter();
+    const adapter = await this.getOrCreateAdapter();
     if (!adapter.capabilities.roster) {
       return errResult("capability_unsupported", false, "roster");
     }
@@ -1547,7 +1557,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     const mismatch = this.clientIdMismatch<UploadMediaOk>(args.clientId);
     if (mismatch) return mismatch;
 
-    const adapter = this.getOrCreateAdapter();
+    const adapter = await this.getOrCreateAdapter();
     try {
       const stream = new Response(args.bytes).body!;
       const ref = await adapter.uploadMedia(stream, args.mime, args.attachmentId);

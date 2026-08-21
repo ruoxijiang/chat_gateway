@@ -5,6 +5,36 @@ import type { IlinkTransport, WeixinInboundMessage } from "@chat-gateway/contrac
 import { runAdapterConformanceSuite, type AdapterConformanceHarness } from "@chat-gateway/adapter-mock";
 import { WechatAdapter } from "./wechat-adapter.js";
 
+/** The shared suite flips flags to prove generic capability-gating. This
+ * wrapper exists only in the test harness: the concrete WeChat adapter must
+ * keep its protocol-declared capabilities immutable in production. */
+class CapabilityHarnessAdapter implements PlatformAdapter {
+  readonly platform: PlatformAdapter["platform"];
+  readonly capabilities: AdapterCapabilities;
+
+  constructor(readonly concrete: WechatAdapter, overrides?: Partial<AdapterCapabilities>) {
+    this.platform = concrete.platform;
+    this.capabilities = { ...concrete.capabilities, ...overrides };
+  }
+
+  connect = (credentials: Parameters<PlatformAdapter["connect"]>[0]) => this.concrete.connect(credentials);
+  disconnect = () => this.concrete.disconnect();
+  beginPairing = (options?: Parameters<PlatformAdapter["beginPairing"]>[0]) => this.concrete.beginPairing(options);
+  listConversations = () => this.concrete.listConversations();
+  listContacts = (conversationId: string) => this.concrete.listContacts(conversationId);
+  fetchHistory = (conversationId: string, cursor?: string) => this.concrete.fetchHistory(conversationId, cursor);
+  sendMessage = (...args: Parameters<PlatformAdapter["sendMessage"]>) => this.concrete.sendMessage(...args);
+  uploadMedia = (...args: Parameters<PlatformAdapter["uploadMedia"]>) => this.concrete.uploadMedia(...args);
+  prepareAttachment = (...args: Parameters<NonNullable<PlatformAdapter["prepareAttachment"]>>) => this.concrete.prepareAttachment(...args);
+  async setTyping(...args: Parameters<PlatformAdapter["setTyping"]>): Promise<void> {
+    if (!this.capabilities.typing) throw new Error("typing disabled by conformance harness");
+    await this.concrete.setTyping(...args);
+  }
+  onInboundMessage = (handler: Parameters<PlatformAdapter["onInboundMessage"]>[0]) => this.concrete.onInboundMessage(handler);
+  onStatusChange = (handler: Parameters<PlatformAdapter["onStatusChange"]>[0]) => this.concrete.onStatusChange(handler);
+  pollOnce = (cursor: Parameters<PlatformAdapter["pollOnce"]>[0]) => this.concrete.pollOnce(cursor);
+}
+
 /** A scripted transport keeps the shared conformance tests on the actual
  * WeChat adapter/channel path while making the only network seam observable.
  * `message_id` is a string at runtime solely to preserve the suite's generic
@@ -64,9 +94,9 @@ class ConformanceTransport {
   }
 }
 
-const transports = new WeakMap<WechatAdapter, ConformanceTransport>();
+const transports = new WeakMap<PlatformAdapter, { concrete: WechatAdapter; driver: ConformanceTransport }>();
 
-function createAdapter(capabilityOverrides?: Partial<AdapterCapabilities>, pairingOutcome: "success" | "failure" = "success"): WechatAdapter {
+function createAdapter(capabilityOverrides?: Partial<AdapterCapabilities>, pairingOutcome: "success" | "failure" = "success"): PlatformAdapter {
   const driver = new ConformanceTransport(pairingOutcome);
   const adapter = new WechatAdapter({
     clientId: "conformance-client",
@@ -89,11 +119,11 @@ function createAdapter(capabilityOverrides?: Partial<AdapterCapabilities>, pairi
         saveConfirmed: async () => undefined,
       },
     },
-    capabilityOverrides,
     now: () => 7,
   });
-  transports.set(adapter, driver);
-  return adapter;
+  const harnessAdapter = new CapabilityHarnessAdapter(adapter, capabilityOverrides);
+  transports.set(harnessAdapter, { concrete: adapter, driver });
+  return harnessAdapter;
 }
 
 const harness: AdapterConformanceHarness = {
@@ -102,10 +132,9 @@ const harness: AdapterConformanceHarness = {
   createAdapterForSuccessfulPairing: () => createAdapter(),
   createAdapterForFailedPairing: () => createAdapter(undefined, "failure"),
   deliverInbound(adapter: PlatformAdapter, messages: readonly InboundMessage[]) {
-    const concrete = adapter as WechatAdapter;
-    const transport = transports.get(concrete);
-    if (!transport) throw new Error("conformance adapter was not constructed by this harness");
-    return transport.deliver(messages, concrete);
+    const entry = transports.get(adapter);
+    if (!entry) throw new Error("conformance adapter was not constructed by this harness");
+    return entry.driver.deliver(messages, entry.concrete);
   },
 };
 
@@ -113,19 +142,19 @@ runAdapterConformanceSuite(harness);
 
 describe("WechatAdapter conformance transport", () => {
   it("uses the actual iLink inbound channel for shared FIFO delivery", async () => {
-    const adapter = createAdapter();
-    const transport = transports.get(adapter)!;
+    const adapter = createAdapter() as CapabilityHarnessAdapter;
+    const entry = transports.get(adapter)!;
     const received: string[] = [];
     adapter.onInboundMessage((message) => { received.push(message.externalId!); });
-    await transport.deliver([{
+    await entry.driver.deliver([{
       conversationExternalId: "conv-1",
       conversationType: "direct",
       fromContactExternalId: "contact-1",
       content: { type: "text", text: "hello" },
       externalId: "external-1",
       receivedAt: 7,
-    }], adapter);
+    }], entry.concrete);
     expect(received).toEqual(["external-1"]);
-    expect(transport.transport.getUpdates).toHaveBeenCalledOnce();
+    expect(entry.driver.transport.getUpdates).toHaveBeenCalledOnce();
   });
 });

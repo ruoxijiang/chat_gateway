@@ -17,7 +17,10 @@ export class ClientSessionDO extends CoreClientSessionDO {
       return;
     }
     const productionEnv = env as unknown as Cloudflare.Env & { ILINK_APP_ID: string; MEDIA: R2Bucket };
-    this.configureAdapterFactory(() => {
+    this.configureAdapterFactory((platform) => {
+      if (platform !== "wechat") {
+        throw new Error(`platform \"${platform}\" is not implemented in this deployment`);
+      }
       const clientId = this.requireAdapterClientId();
       const transport = new IlinkTransport({
         appId: productionEnv.ILINK_APP_ID,

@@ -143,6 +143,21 @@ describe("connectClient", () => {
     if (result.ok) throw new Error("unreachable");
     expect(result.error.code).toBe("client_not_found");
   });
+
+  it("selects the adapter from the persisted client platform, never a composition default", async () => {
+    await seedClient({ platform: "telegram" });
+    const stub = stubFor(clientId);
+    let selectedPlatform: string | undefined;
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => {
+      instance.configureAdapterFactory((platform) => {
+        selectedPlatform = platform;
+        return new MockAdapter({ platform });
+      });
+    });
+
+    await expect(stub.connectClient({ clientId, reason: "user_request" })).resolves.toMatchObject({ ok: true });
+    expect(selectedPlatform).toBe("telegram");
+  });
 });
 
 describe("disconnect", () => {
