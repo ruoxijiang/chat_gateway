@@ -6,7 +6,7 @@ import type { WeixinInboundMessage } from "@chat-gateway/contracts/adapter-wecha
 
 export type InboundParseResult =
   | { kind: "message"; message: InboundMessage }
-  | { kind: "ignored"; reason: "generating" | "tool_call" | "unsupported_content" | "malformed" };
+  | { kind: "ignored"; reason: "generating" | "tool_call" | "unsupported_content" | "malformed" | "not_user" };
 
 /** TOOL_CALL_* values are agent-control items, not user chat content. Their
  * numeric values were absent from S0.2's regular-message fixture, so the
@@ -16,6 +16,9 @@ const USER_CONTENT_TYPES = new Set([1, 2, 3, 4, 5]);
 
 export function parseInboundMessage(raw: WeixinInboundMessage, receivedAt: number): InboundParseResult {
   if (raw.message_state === 1) return { kind: "ignored", reason: "generating" };
+  // 1 = USER, 2 = BOT. Never feed the gateway's own reply back through the
+  // inbound queue as though it came from a contact.
+  if (raw.message_type !== 1) return { kind: "ignored", reason: "not_user" };
   if (!raw.from_user_id || !raw.to_user_id || raw.message_id === undefined || !raw.item_list?.length) {
     return { kind: "ignored", reason: "malformed" };
   }

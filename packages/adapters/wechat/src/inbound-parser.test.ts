@@ -13,5 +13,7 @@ describe("parseInboundMessage", () => {
     expect(parseInboundMessage({ ...base, message_state: 1 }, 10)).toEqual({ kind: "ignored", reason: "generating" });
     expect(parseInboundMessage({ ...base, item_list: [{ type: 99 } as unknown as WeixinMessageItem] }, 10)).toEqual({ kind: "ignored", reason: "tool_call" });
     expect(parseInboundMessage({ ...base, item_list: [{ type: 2 as const }] }, 10)).toEqual({ kind: "ignored", reason: "unsupported_content" });
+    expect(parseInboundMessage({ ...base, message_type: 2 }, 10)).toEqual({ kind: "ignored", reason: "not_user" });
+    expect(parseInboundMessage({ ...base, message_type: undefined }, 10)).toEqual({ kind: "ignored", reason: "not_user" });
   });
 });

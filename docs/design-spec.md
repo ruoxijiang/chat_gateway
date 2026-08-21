@@ -792,7 +792,7 @@ of one bot instance):
 
 | Endpoint | Purpose |
 |---|---|
-| `getupdates` | Long-poll inbound messages. Body: `{get_updates_buf}` (opaque cursor, `""` on first call). Response: `{ret, msgs: WeixinMessage[], get_updates_buf, longpolling_timeout_ms}`. `ret≠0`/`errcode` (e.g. `-14` = session timeout) signals reauth is needed. |
+| `getupdates` | Long-poll inbound messages. Body: `{get_updates_buf}` (opaque cursor, `""` on first call). Response: `{ret?, msgs: WeixinMessage[], get_updates_buf, longpolling_timeout_ms}`. A non-zero `ret`/`errcode` (e.g. `-14` = session timeout) signals reauth is needed. **Correction (T5.3, 2026-08-21):** the original table marked `ret` required, but S0.2's successful live fixture omits it entirely; absence is therefore treated as success, while a non-zero value remains an error. |
 | `sendmessage` | Send. Body: `{msg: WeixinMessage}` — see the required-fields correction below; a naive minimal body (`to_user_id`/`context_token`/`item_list` only) is accepted with HTTP 200 but **silently never delivered to the client**. |
 | `getuploadurl` | Pre-signed CDN params for media, keyed by plaintext/ciphertext size+MD5 (see upload flow below). |
 | `getconfig` | Fetch `typing_ticket` for a user. |

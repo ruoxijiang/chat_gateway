@@ -1,13 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import type { IlinkTransport } from "@chat-gateway/contracts/adapter-wechat-transport";
-import { pollInboundOnce } from "./inbound-poller.js";
+import { IlinkPollError, pollInboundOnce } from "./inbound-poller.js";
+import { loadFixture } from "./test-fixtures.js";
 
 describe("pollInboundOnce", () => {
   it("delivers only allowed stable messages and persists the returned cursor", async () => {
     const transport = { getUpdates: vi.fn().mockResolvedValue({ ret: 0, get_updates_buf: "next-secret-cursor", longpolling_timeout_ms: 35_000, msgs: [
-      { message_id: 1, from_user_id: "owner", to_user_id: "bot", message_state: 2, item_list: [{ type: 1, text_item: { text: "allowed" } }] },
-      { message_id: 2, from_user_id: "stranger", to_user_id: "bot", message_state: 2, item_list: [{ type: 1, text_item: { text: "dropped" } }] },
-      { message_id: 3, from_user_id: "owner", to_user_id: "bot", message_state: 1, item_list: [{ type: 1, text_item: { text: "generating" } }] },
+      { message_id: 1, from_user_id: "owner", to_user_id: "bot", message_type: 1, message_state: 2, item_list: [{ type: 1, text_item: { text: "allowed" } }] },
+      { message_id: 2, from_user_id: "stranger", to_user_id: "bot", message_type: 1, message_state: 2, item_list: [{ type: 1, text_item: { text: "dropped" } }] },
+      { message_id: 3, from_user_id: "owner", to_user_id: "bot", message_type: 1, message_state: 1, item_list: [{ type: 1, text_item: { text: "generating" } }] },
     ] }) } as unknown as IlinkTransport;
     const delivered: string[] = [];
     const dropped: string[] = [];
@@ -21,5 +22,19 @@ describe("pollInboundOnce", () => {
   it("does not erase an established cursor on a quiet response", async () => {
     const transport = { getUpdates: vi.fn().mockResolvedValue({ ret: 0, msgs: [] }) } as unknown as IlinkTransport;
     expect(await pollInboundOnce("known", { transport, allowFrom: new Set(), onInboundMessage: () => undefined, onUnauthorizedDrop: () => undefined })).toMatchObject({ cursor: "known", delivered: 0 });
+  });
+  it("rejects protocol failures so the DO records a failed cycle and handles reauth", async () => {
+    const transport = { getUpdates: vi.fn().mockResolvedValue({ ret: -1, errcode: -14 }) } as unknown as IlinkTransport;
+    await expect(pollInboundOnce(null, { transport, allowFrom: new Set(), onInboundMessage: () => undefined, onUnauthorizedDrop: () => undefined })).rejects.toEqual(new IlinkPollError(-1, -14));
+  });
+  it("replays S0.2's live getupdates fixture, including its success response without ret", async () => {
+    const fixture = loadFixture("11-getupdates-1786973765116.json");
+    const body = fixture.response.body as { msgs: Array<{ from_user_id: string }>; get_updates_buf: string };
+    const transport = { getUpdates: vi.fn().mockResolvedValue(body) } as unknown as IlinkTransport;
+    const received: string[] = [];
+    const result = await pollInboundOnce("", { transport, allowFrom: new Set([body.msgs[0]!.from_user_id]), onInboundMessage: (message) => received.push(message.externalId!), onUnauthorizedDrop: () => undefined, now: () => 5 });
+    expect(result.cursor).toBe(body.get_updates_buf);
+    expect(result.delivered).toBe(1);
+    expect(received).toHaveLength(1);
   });
 });

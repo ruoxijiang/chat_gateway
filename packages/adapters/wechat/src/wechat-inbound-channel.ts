@@ -8,6 +8,8 @@ export interface WechatInboundChannelOptions {
   transport: IlinkTransport;
   getAllowFrom(): ReadonlySet<string>;
   onUnauthorizedDrop(fromUserId: string): void;
+  /** The owning DO persists the cursor before pollOnce resolves. */
+  persistCursor(cursor: string | null): Promise<void>;
   now?: () => number;
 }
 
@@ -30,6 +32,7 @@ export class WechatInboundChannel {
       onUnauthorizedDrop: this.options.onUnauthorizedDrop,
       now: this.options.now,
     });
-    return { cursor: result.cursor, delivered: result.delivered };
+    await this.options.persistCursor(result.cursor);
+    return { cursor: result.cursor, delivered: result.delivered, longPollingTimeoutMs: result.longPollingTimeoutMs };
   }
 }

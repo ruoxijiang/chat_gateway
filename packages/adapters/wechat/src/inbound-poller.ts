@@ -18,8 +18,15 @@ export interface InboundPollResult {
   longPollingTimeoutMs?: number;
 }
 
+export class IlinkPollError extends Error {
+  constructor(readonly ret: number, readonly errcode: number | undefined) {
+    super(`iLink getupdates failed: ret=${ret}${errcode === undefined ? "" : ` errcode=${errcode}`}`);
+  }
+}
+
 export async function pollInboundOnce(cursor: string | null, options: InboundPollerOptions): Promise<InboundPollResult> {
   const response = await options.transport.getUpdates(cursor ?? "");
+  if ((response.ret ?? 0) !== 0 || response.errcode !== undefined) throw new IlinkPollError(response.ret ?? 0, response.errcode);
   let delivered = 0;
   for (const raw of response.msgs ?? []) {
     if (raw.from_user_id && !options.allowFrom.has(raw.from_user_id)) {

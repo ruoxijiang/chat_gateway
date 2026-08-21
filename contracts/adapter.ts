@@ -313,6 +313,9 @@ export interface PollCycleResult {
    *  exists. Never used to decide anything: delivery already happened
    *  (via `onInboundMessage`) by the time this resolves. */
   delivered: number;
+  /** Platform-requested long-poll hold used by the alarm scheduler to avoid
+   * firing faster than the upstream can answer (WeChat T5.3). */
+  longPollingTimeoutMs?: number;
 }
 
 /**

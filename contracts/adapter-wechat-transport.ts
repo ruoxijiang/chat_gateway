@@ -156,7 +156,9 @@ export interface WeixinInboundMessage {
 }
 
 export interface GetUpdatesResponse {
-  ret: number;
+  /** Absent on S0.2's successful getupdates fixture; non-zero when present
+   * signals a protocol failure. */
+  ret?: number;
   errcode?: number; // e.g. -14 = session timeout, signals needs_reauth
   msgs?: WeixinInboundMessage[];
   /**
