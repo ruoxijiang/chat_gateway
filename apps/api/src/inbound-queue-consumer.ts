@@ -14,6 +14,7 @@
 import {
   insertAttachment,
   insertMessage,
+  getMessageByClientExternalId,
   updateContextTokenIfNewest,
   upsertContactOnObservation,
   upsertConversationOnObservation,
@@ -27,6 +28,11 @@ import {
   type InboundEventEnvelope,
   type WireError,
 } from "@chat-gateway/contracts/wire";
+import {
+  disableFailedWebhookSubscriptions,
+  deliverWebhookEvent,
+  WebhookDeliveryError,
+} from "./webhook-delivery.js";
 
 /** Matches wire.queue-sufficiency.test.ts's reference consumer — a
  * transient failure gets this many total attempts (including the first)
@@ -50,6 +56,7 @@ const MAX_ATTEMPTS = 3;
 export interface InboundQueueConsumerEnv {
   DB: D1Database;
   INBOUND_DLQ: Pick<Queue<string>, "send">;
+  fetchImpl?: typeof fetch;
 }
 
 function toBase64(text: string): string {
@@ -253,15 +260,44 @@ async function consumeOne(message: Message<string>, env: InboundQueueConsumerEnv
       );
     }
 
+    const persistedMessage = await getMessageByClientExternalId(env.DB, envelope.clientId, externalId);
+    if (!persistedMessage) throw new Error("inbound message disappeared after persistence");
+    await deliverWebhookEvent({
+      // Queue envelope ids identify a producer attempt, while the persisted
+      // message id survives platform duplicates/redeliveries. Subscribers
+      // dedup on deliveryId, so this must use the latter.
+      eventId: persistedMessage.id,
+      event: "message.received",
+      userId: envelope.userId,
+      createdAt: envelope.receivedAt,
+      data: {
+        clientId: envelope.clientId,
+        platform: envelope.platform,
+        conversationId: conversation.id,
+        conversationExternalId: envelope.conversation.externalId,
+        conversationType: envelope.conversation.type,
+        messageId: persistedMessage.id,
+        ...(persistedMessage.external_id ? { messageExternalId: persistedMessage.external_id } : {}),
+        fromContactExternalId: envelope.fromContactExternalId,
+        contentType: envelope.message.contentType,
+        ...(inboundAttachment?.attachmentId ? { attachmentId: inboundAttachment.attachmentId } : {}),
+        sentAt: envelope.message.sentAt,
+      },
+    }, { DB: env.DB, fetchImpl: env.fetchImpl }, message.attempts);
+
     message.ack();
   } catch (err) {
+    const webhookFailure = err instanceof WebhookDeliveryError ? err : undefined;
     if (message.attempts >= MAX_ATTEMPTS) {
+      if (webhookFailure) await disableFailedWebhookSubscriptions({ DB: env.DB }, webhookFailure.subscriptionIds);
       await sendToDlq(
         env,
         message.body,
         envelope,
-        "persist",
-        { code: "persistence_failed", retryable: true, detail: "max attempts exhausted" },
+        webhookFailure ? "webhook" : "persist",
+        webhookFailure
+          ? { code: "platform_unreachable", retryable: true, detail: "webhook endpoint failed after max attempts" }
+          : { code: "persistence_failed", retryable: true, detail: "max attempts exhausted" },
         message.attempts,
         firstAttemptAt,
       );

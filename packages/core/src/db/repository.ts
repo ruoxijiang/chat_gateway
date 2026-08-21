@@ -481,6 +481,18 @@ export async function insertMessage(db: D1Database, row: MessageRow): Promise<vo
 export async function getMessage(db: D1Database, id: string): Promise<MessageRow | null> {
   return db.prepare("SELECT * FROM messages WHERE id = ?").bind(id).first<MessageRow>();
 }
+
+/** Resolves the durable inbound dedup row after either a first insert or a
+ * Queue redelivery, so downstream webhook fan-out uses the same message id. */
+export async function getMessageByClientExternalId(
+  db: D1Database,
+  clientId: string,
+  externalId: string,
+): Promise<MessageRow | null> {
+  return db.prepare("SELECT * FROM messages WHERE client_id = ? AND external_id = ?")
+    .bind(clientId, externalId)
+    .first<MessageRow>();
+}
 // No deleteMessage here (design-spec §2 non-goal, schema.sql's own header).
 
 /** T4.3's `GET /v1/conversations/{id}/messages`. "Ordered newest-first by
@@ -644,6 +656,25 @@ export async function insertWebhookSubscription(
     )
     .bind(row.id, row.user_id, row.url, row.secret, row.events, row.active, row.created_at)
     .run();
+}
+
+/** T6.1 delivery fan-out reads only active subscriptions. Event filtering is
+ * performed after JSON parsing so D1 remains the source of truth and a
+ * future index can be added without changing the public row format. */
+export async function listActiveWebhookSubscriptions(
+  db: D1Database,
+  userId: string,
+): Promise<WebhookSubscriptionRow[]> {
+  const result = await db.prepare(
+    "SELECT * FROM webhook_subscriptions WHERE user_id = ? AND active = 1 ORDER BY created_at ASC, id ASC",
+  ).bind(userId).all<WebhookSubscriptionRow>();
+  return result.results;
+}
+
+/** Disabling is monotonic: a retrying delivery must never re-enable a
+ * subscription another worker has already disabled. */
+export async function disableWebhookSubscription(db: D1Database, id: string): Promise<void> {
+  await db.prepare("UPDATE webhook_subscriptions SET active = 0 WHERE id = ? AND active = 1").bind(id).run();
 }
 
 export async function insertUserDisclosureAck(

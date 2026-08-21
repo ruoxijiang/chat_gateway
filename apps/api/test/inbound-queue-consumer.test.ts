@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { createExecutionContext, createMessageBatch, getQueueResult, waitOnExecutionContext } from "cloudflare:test";
-import { insertClient, insertUser } from "@chat-gateway/core";
+import { insertClient, insertUser, insertWebhookSubscription } from "@chat-gateway/core";
 import { beforeEach, describe, expect, it } from "vitest";
 import { handleInboundQueueBatch, type InboundQueueConsumerEnv } from "../src/inbound-queue-consumer.js";
 import type { DeadLetterEnvelope, InboundEventEnvelope } from "@chat-gateway/contracts/wire";
@@ -28,8 +28,8 @@ function fakeDlq() {
   };
 }
 
-function testEnv(dlq: ReturnType<typeof fakeDlq>): InboundQueueConsumerEnv {
-  return { DB: env.DB, INBOUND_DLQ: dlq };
+function testEnv(dlq: ReturnType<typeof fakeDlq>, fetchImpl?: typeof fetch): InboundQueueConsumerEnv {
+  return { DB: env.DB, INBOUND_DLQ: dlq, fetchImpl };
 }
 
 function makeEnvelope(index: number, conversationCount: number): InboundEventEnvelope {
@@ -62,13 +62,13 @@ function makeEnvelope(index: number, conversationCount: number): InboundEventEnv
   };
 }
 
-async function runBatch(bodies: string[], dlq: ReturnType<typeof fakeDlq>) {
+async function runBatch(bodies: string[], dlq: ReturnType<typeof fakeDlq>, attempts = 1, fetchImpl?: typeof fetch) {
   const batch = createMessageBatch<string>(
     "chat-gateway-inbound-dev",
-    bodies.map((body, i) => ({ id: `q-${i}`, timestamp: new Date(), attempts: 1, body })),
+    bodies.map((body, i) => ({ id: `q-${i}`, timestamp: new Date(), attempts, body })),
   );
   const ctx = createExecutionContext();
-  await handleInboundQueueBatch(batch, testEnv(dlq));
+  await handleInboundQueueBatch(batch, testEnv(dlq, fetchImpl));
   await waitOnExecutionContext(ctx);
   return getQueueResult(batch, ctx);
 }
@@ -351,6 +351,32 @@ describe("handleInboundQueueBatch — poisoned messages reach the DLQ without bl
     expect(result.explicitAcks).toHaveLength(0);
     expect(result.retryMessages).toHaveLength(1);
     expect(dlq.sent).toHaveLength(0);
+  });
+
+  it("a failing webhook retries and then DLQs/disables its endpoint without rolling back the persisted message", async () => {
+    const subscriptionId = crypto.randomUUID();
+    await insertWebhookSubscription(env.DB, {
+      id: subscriptionId, user_id: userId, url: "https://hooks.example/failing", secret: "whsec", events: JSON.stringify(["message.received"]), active: 1, created_at: Date.now(),
+    });
+    const envelope = makeEnvelope(91, 1);
+    const failingFetch: typeof fetch = async () => new Response(null, { status: 503 });
+    const dlq = fakeDlq();
+
+    const first = await runBatch([JSON.stringify(envelope)], dlq, 1, failingFetch);
+    expect(first.retryMessages).toHaveLength(1);
+    const persisted = await env.DB.prepare("SELECT id FROM messages WHERE client_id = ? AND external_id = ?")
+      .bind(clientId, envelope.message.externalId).first<{ id: string }>();
+    expect(persisted?.id).toBeTruthy();
+
+    const final = await runBatch([JSON.stringify(envelope)], dlq, 3, failingFetch);
+    expect(final.explicitAcks).toHaveLength(1);
+    expect(dlq.sent).toHaveLength(1);
+    expect(dlq.sent[0]!.stage).toBe("webhook");
+    const subscription = await env.DB.prepare("SELECT active FROM webhook_subscriptions WHERE id = ?").bind(subscriptionId).first<{ active: number }>();
+    expect(subscription?.active).toBe(0);
+    const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM messages WHERE client_id = ? AND external_id = ?")
+      .bind(clientId, envelope.message.externalId).first<{ n: number }>();
+    expect(count?.n).toBe(1);
   });
 });
 

@@ -1148,6 +1148,9 @@ export type DeadLetterStage =
   | "persist"
   /** The adapter/platform rejected it past `maxAttempts` (outbound only). */
   | "adapter"
+  /** A subscriber endpoint failed after persistence had already completed.
+   * The subscription is disabled, while the gateway message remains stored. */
+  | "webhook"
   /** The consumer threw something it did not classify. Always a bug. */
   | "unknown";
 
