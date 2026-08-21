@@ -1121,11 +1121,14 @@ sharing one ID broke both, on the largest and costliest-to-under-review task).
     **third** consecutive expiry terminating rather than looping),
     `binded_redirect` (success, no token overwrite), `confirmed`, and the
     5-minute TTL. Every emitted event is asserted to be in the C1.5b union.
-  - **L1** — the driver persists state to DO storage on every transition; TTL
-    expiry leaves a cleanly re-pairable client with no orphaned alarm; on
+  - **Driver seam (L0)** — injected DO-storage callbacks observe persistence
+    on every transition; TTL expiry leaves a cleanly re-pairable client with
+    no orphaned alarm; on
     `confirmed`, `bot_token` is stored encrypted (T2.6) and `allow_from` is
-    seeded with the owner **only** (**OQ6**); `submitVerifyCode` arriving over
-    the C1.5 DO RPC reaches the adapter's live `PairingSession`.
+    seeded with the owner **only** (**OQ6**). The generic C1.5
+    `submitVerifyCode` → live `PairingSession` forwarding is already proven
+    by T3.2's DO test surface; this task proves the concrete WeChat driver at
+    its injected storage/persistence seam.
 - **Implementation**: reducer first (all L0 green), then the driver.
 - **Implements**: §11, §14, §5, §6.
 - **Honesty rule**: any transition S0.2 could not record live is marked
@@ -1143,6 +1146,17 @@ sharing one ID broke both, on the largest and costliest-to-under-review task).
   0005-s0.2-lead-time-waived.md` for why this is required (the condition
   the S0.2 lead-time waiver was made under).
 - **Depends on**: T5.1, T3.2, C1.5b.
+
+**Correction (T5.2, 2026-08-21):** this entry previously implied that T5.2
+would select the concrete WeChat session in the production API DO. That is
+not safe at this point in the task order: `PlatformAdapter` also owns polling,
+outbound messaging, media, and typing, whose real implementations are T5.3–
+T5.6. Selecting a pairing-only adapter would make those live operations reach
+mock or unimplemented behavior. T5.2 therefore delivers the reducer and thin
+driver behind injected DO storage/credential seams; T5.7, once the complete
+adapter passes conformance, owns the composition-root dispatch from
+`apps/api/src/client-session-do.ts`. This changes task sequencing and tests,
+not the C1.3/C1.5 runtime contract or the §11 pairing behavior.
 
 ### T5.3 [BUILD] Inbound messaging (`getupdates`)
 - **Tests first** (L0 against fixtures, L1 for persistence): `WeixinMessage`
@@ -1194,7 +1208,9 @@ sharing one ID broke both, on the largest and costliest-to-under-review task).
   structurally-absent error, not an empty success; **the WeChat adapter passes
   T3.1's conformance suite unmodified.**
 - **Implementation**: `capabilities = {roster:false, history:false, typing:true}`
-  plus cache-backed reads.
+  plus cache-backed reads, then replace the API composition root's temporary
+  `MockAdapter` default with the complete platform-keyed WeChat dispatch
+  (including T5.2's pairing-session driver).
 - **Depends on**: T5.3, T5.6, T3.1.
 
 ### T5.8 [OPS] Live smoke run (L3)

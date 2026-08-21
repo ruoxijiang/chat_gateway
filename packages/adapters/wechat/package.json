@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@chat-gateway/contracts": "workspace:*",
+    "@chat-gateway/core": "workspace:*",
     "vitest": "^4.1.10"
   },
   "scripts": {
