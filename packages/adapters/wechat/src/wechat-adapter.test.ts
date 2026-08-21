@@ -55,6 +55,17 @@ describe("WechatAdapter", () => {
     expect(states).toEqual(["connected"]);
   });
 
+  it("declares cache-only roster/history reads without touching the iLink transport", async () => {
+    const transport = makeTransport();
+    const adapter = makeAdapter(transport);
+    await expect(adapter.listConversations()).resolves.toEqual([]);
+    await expect(adapter.listContacts("conversation")).resolves.toEqual([]);
+    await expect(adapter.fetchHistory("conversation")).resolves.toEqual([]);
+    expect(transport.getUpdates).not.toHaveBeenCalled();
+    expect(transport.getConfig).not.toHaveBeenCalled();
+    expect(transport.sendMessage).not.toHaveBeenCalled();
+  });
+
   it("prepares recipient-bound media then sends its real CDN reference", async () => {
     const transport = makeTransport();
     const adapter = makeAdapter(transport);

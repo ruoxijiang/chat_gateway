@@ -18,6 +18,7 @@ import type {
   StoredAdapterCredentials,
 } from "@chat-gateway/contracts/adapter";
 import type { CDNMedia, IlinkTransport } from "@chat-gateway/contracts/adapter-wechat-transport";
+import type { AdapterCapabilities } from "@chat-gateway/core/capability-gate";
 import { MAX_WECHAT_MEDIA_BYTES } from "./media-crypto.js";
 import { WechatInboundChannel, type WechatInboundChannelOptions } from "./wechat-inbound-channel.js";
 import { persistInboundWechatMedia } from "./inbound-media.js";
@@ -35,6 +36,10 @@ export interface WechatAdapterOptions {
   pairing?: PairingOptions;
   inboundMedia?: { bucket: R2Bucket };
   now?: () => number;
+  /** Test seam for the shared PlatformAdapter conformance suite. Production
+   * composition never supplies this: WeChat's protocol capabilities are
+   * fixed below. */
+  capabilityOverrides?: Partial<AdapterCapabilities>;
 }
 
 function isCdnMedia(value: unknown): value is CDNMedia {
@@ -69,7 +74,7 @@ async function consumeAtMost(bytes: ReadableStream, maximum: number): Promise<nu
 
 export class WechatAdapter implements PlatformAdapter {
   readonly platform = "wechat" as const;
-  readonly capabilities = { roster: false, history: false, typing: true };
+  readonly capabilities: AdapterCapabilities;
   private readonly channel: WechatInboundChannel;
   private readonly sender: WechatOutboundSender;
   private readonly mediaPreparer: WechatMediaPreparer;
@@ -78,6 +83,7 @@ export class WechatAdapter implements PlatformAdapter {
   private readonly allowFrom = new Set<string>();
 
   constructor(private readonly options: WechatAdapterOptions) {
+    this.capabilities = { roster: false, history: false, typing: true, ...options.capabilityOverrides };
     this.sender = new WechatOutboundSender({ transport: options.transport, now: options.now });
     this.mediaPreparer = new WechatMediaPreparer(options.transport);
     for (const value of options.inbound.getAllowFrom()) this.allowFrom.add(value);
@@ -156,6 +162,7 @@ export class WechatAdapter implements PlatformAdapter {
   }
 
   async setTyping(target: ReplyTarget, on: boolean): Promise<void> {
+    if (!this.capabilities.typing) throw new Error("WeChat typing is disabled by adapter capabilities");
     const ilinkUserId = target.replyToUserExternalId;
     if (!ilinkUserId) throw new Error("cannot type without an observed WeChat reply target");
     let ticket = this.typingTickets.get(ilinkUserId);

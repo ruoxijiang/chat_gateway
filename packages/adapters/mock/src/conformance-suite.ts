@@ -31,7 +31,7 @@
 // because the workspace root happens to hoist one.
 import { describe, expect, it } from "vitest";
 import { checkCapability, type AdapterCapabilities } from "@chat-gateway/core/capability-gate";
-import type { InboundMessage, PairingSession, PlatformAdapter } from "@chat-gateway/contracts/adapter";
+import type { InboundMessage, PairingSession, PlatformAdapter, ReplyTarget } from "@chat-gateway/contracts/adapter";
 import type { PairingEvent } from "@chat-gateway/contracts/pairing-events";
 
 export interface AdapterConformanceHarness {
@@ -54,6 +54,16 @@ export interface AdapterConformanceHarness {
 }
 
 const SAMPLE_TEXT_CONTENT = { type: "text", text: "conformance-suite probe" } as const;
+// C1.3/T5.4 made an observed reply target the authoritative send boundary.
+// Keep this common fixture valid for every adapter: platforms that do not
+// need threading simply ignore the optional fields, while WeChat requires
+// both values before it can send.
+const SAMPLE_REPLY_TARGET: ReplyTarget = {
+  conversationExternalId: "conv-1",
+  conversationType: "direct",
+  replyToUserExternalId: "contact-1",
+  contextToken: "observed-context-token",
+};
 
 // PairingSession.events is deliberately typed AsyncIterable<unknown> at the
 // interface level (adapter.ts's own comment: "so C1.3 stays buildable
@@ -98,24 +108,24 @@ export function runAdapterConformanceSuite(harness: AdapterConformanceHarness): 
     describe("setTyping present iff capabilities.typing", () => {
       it("resolves when capabilities.typing is true", async () => {
         const adapter = harness.createAdapter({ typing: true });
-        await expect(adapter.setTyping({ conversationExternalId: "conv-1", conversationType: "direct" }, true)).resolves.toBeUndefined();
+        await expect(adapter.setTyping(SAMPLE_REPLY_TARGET, true)).resolves.toBeUndefined();
       });
 
       it("rejects when capabilities.typing is false — never a silent no-op success", async () => {
         const adapter = harness.createAdapter({ typing: false });
-        await expect(adapter.setTyping({ conversationExternalId: "conv-1", conversationType: "direct" }, true)).rejects.toThrow();
+        await expect(adapter.setTyping(SAMPLE_REPLY_TARGET, true)).rejects.toThrow();
       });
     });
 
     describe("sendMessage requires idempotencyKey", () => {
       it("rejects an empty idempotencyKey rather than sending", async () => {
         const adapter = harness.createAdapter();
-        await expect(adapter.sendMessage({ conversationExternalId: "conv-1", conversationType: "direct" }, SAMPLE_TEXT_CONTENT, "")).rejects.toThrow();
+        await expect(adapter.sendMessage(SAMPLE_REPLY_TARGET, SAMPLE_TEXT_CONTENT, "")).rejects.toThrow();
       });
 
       it("accepts a real idempotencyKey", async () => {
         const adapter = harness.createAdapter();
-        await expect(adapter.sendMessage({ conversationExternalId: "conv-1", conversationType: "direct" }, SAMPLE_TEXT_CONTENT, "idem-1")).resolves.toMatchObject({
+        await expect(adapter.sendMessage(SAMPLE_REPLY_TARGET, SAMPLE_TEXT_CONTENT, "idem-1")).resolves.toMatchObject({
           sentAt: expect.any(Number),
         });
       });

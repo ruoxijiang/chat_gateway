@@ -1220,8 +1220,9 @@ second API-level message idempotency key.
 - **Tests first**: a transport spy asserts **zero** upstream requests for
   `listConversations`/`listContacts`/`fetchHistory` (§6's `roster:false`); a
   history request predating the first observed message returns the C1.4
-  structurally-absent error, not an empty success; **the WeChat adapter passes
-  T3.1's conformance suite unmodified.**
+  structurally-absent result — `200` with `history_complete:false`, never an
+  empty response that claims history is complete; **the WeChat adapter passes
+  T3.1's shared conformance suite with its current C1.3 ReplyTarget fixture.**
 - **Implementation**: `capabilities = {roster:false, history:false, typing:true}`
   plus cache-backed reads, then replace the API composition root's temporary
   `MockAdapter` default with the complete platform-keyed WeChat dispatch

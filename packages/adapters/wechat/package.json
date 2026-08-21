@@ -12,6 +12,9 @@
     "@chat-gateway/core": "workspace:*",
     "vitest": "^4.1.10"
   },
+  "devDependencies": {
+    "@chat-gateway/adapter-mock": "workspace:*"
+  },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
