@@ -158,6 +158,27 @@ describe("connectClient", () => {
     await expect(stub.connectClient({ clientId, reason: "user_request" })).resolves.toMatchObject({ ok: true });
     expect(selectedPlatform).toBe("telegram");
   });
+
+  it("single-flights async platform selection across concurrent connects", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    let constructions = 0;
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => {
+      instance.configureAdapterFactory(() => {
+        constructions += 1;
+        return new MockAdapter();
+      });
+    });
+
+    await expect(Promise.all([
+      stub.connectClient({ clientId, reason: "user_request" }),
+      stub.connectClient({ clientId, reason: "user_request" }),
+    ])).resolves.toEqual([
+      expect.objectContaining({ ok: true }),
+      expect.objectContaining({ ok: true }),
+    ]);
+    expect(constructions).toBe(1);
+  });
 });
 
 describe("disconnect", () => {

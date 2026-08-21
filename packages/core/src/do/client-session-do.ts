@@ -249,6 +249,10 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
   private latestPairingEvent: PairingEvent | undefined;
   private readonly pairingSubscribers = new Set<(event: PairingEvent) => void>();
   private adapter: PlatformAdapter | undefined;
+  /** Async platform selection reads D1. Keep that whole creation path
+   * single-flight so concurrent RPC continuations never subscribe two
+   * adapters to the same client session. */
+  private adapterInitialization: Promise<PlatformAdapter> | undefined;
   /** send()'s single-flight guard (review round 1, T3.2): the DB dedup
    * check, adapter.sendMessage(), and insertMessage() span multiple
    * `await`s, and Workers RPC lets a second call's continuation run while
@@ -339,6 +343,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
   configureAdapterFactory(factory: (platform: Platform) => PlatformAdapter): void {
     this.adapterFactory = factory;
     this.adapter = undefined;
+    this.adapterInitialization = undefined;
   }
 
   // ==========================================================================
@@ -475,33 +480,45 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
    * parameter or a default. This is the composition boundary that prevents a
    * future platform row from silently speaking WeChat's protocol. */
   private async getOrCreateAdapter(): Promise<PlatformAdapter> {
-    if (!this.adapter) {
-      if (!this.clientId) throw new Error("adapter requested before a client id was established");
-      const client = await getClient(this.env.DB, this.clientId);
-      if (!client) throw new Error("adapter requested for a client that does not exist");
-      if (client.platform !== "wechat" && client.platform !== "whatsapp" && client.platform !== "telegram") {
-        throw new Error(`client has an unsupported platform value: ${client.platform}`);
-      }
-      this.adapter = this.adapterFactory(client.platform);
-      // T3.4: wired once per fresh adapter instance, not per RPC call — an
-      // adapter created via connectClient() or beginPairing() may go on to
-      // deliver inbound messages any time afterward (in production, driven
-      // by T3.3's alarm loop; today, whenever the adapter's own transport
-      // decides to), and this is the DO's one persistent subscription to
-      // that stream for as long as this incarnation holds the adapter.
-      this.adapter.onInboundMessage(async (message) => {
-        await this.enqueueInboundEvent(message);
-      });
-      this.adapter.onStatusChange((status) => {
-        // Adapter lifecycle notifications (e.g. WeChat notifystop) arrive
-        // outside an RPC. Persisting through the same transition path keeps
-        // D1 health/status coherent with explicit connect/disconnect calls.
-        void this.setStatus(status.state).catch((error: unknown) => {
-          SafeLogger.error("ClientSessionDO: failed to persist adapter status", { detail: detailFromError(error) });
-        });
-      });
+    if (this.adapter) return this.adapter;
+    if (this.adapterInitialization) return this.adapterInitialization;
+
+    const initializing = this.initializeAdapter();
+    this.adapterInitialization = initializing;
+    try {
+      return await initializing;
+    } finally {
+      if (this.adapterInitialization === initializing) this.adapterInitialization = undefined;
     }
-    return this.adapter;
+  }
+
+  private async initializeAdapter(): Promise<PlatformAdapter> {
+    if (!this.clientId) throw new Error("adapter requested before a client id was established");
+    const client = await getClient(this.env.DB, this.clientId);
+    if (!client) throw new Error("adapter requested for a client that does not exist");
+    if (client.platform !== "wechat" && client.platform !== "whatsapp" && client.platform !== "telegram") {
+      throw new Error(`client has an unsupported platform value: ${client.platform}`);
+    }
+    const adapter = this.adapterFactory(client.platform);
+    this.adapter = adapter;
+    // T3.4: wired once per fresh adapter instance, not per RPC call — an
+    // adapter created via connectClient() or beginPairing() may go on to
+    // deliver inbound messages any time afterward (in production, driven
+    // by T3.3's alarm loop; today, whenever the adapter's own transport
+    // decides to), and this is the DO's one persistent subscription to
+    // that stream for as long as this incarnation holds the adapter.
+    adapter.onInboundMessage(async (message) => {
+      await this.enqueueInboundEvent(message);
+    });
+    adapter.onStatusChange((status) => {
+      // Adapter lifecycle notifications (e.g. WeChat notifystop) arrive
+      // outside an RPC. Persisting through the same transition path keeps
+      // D1 health/status coherent with explicit connect/disconnect calls.
+      void this.setStatus(status.state).catch((error: unknown) => {
+        SafeLogger.error("ClientSessionDO: failed to persist adapter status", { detail: detailFromError(error) });
+      });
+    });
+    return adapter;
   }
 
   /** T3.4: `InboundEventEnvelope.userId` is denormalised onto every
