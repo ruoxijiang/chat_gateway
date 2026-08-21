@@ -1237,6 +1237,17 @@ second API-level message idempotency key.
   coverage; its job is drift detection.
 - **Depends on**: T5.7.
 
+**Result (2026-08-22): passed on a throwaway WeChat account.** The manual
+run confirmed pairing, inbound text, outbound text, encrypted file upload,
+an actual outbound image plus caption visible in WeChat, and an inbound JPEG
+received as a type-2 `image_item` with a CDN reference. Its ciphertext was
+downloaded and AES-128-ECB/PKCS#7-decrypted in memory to a valid JPEG; no
+credentials, message identifiers, or CDN URLs were retained in the repository.
+The run exposed one implementation gap: outbound images had been encoded as
+generic files. `0b85ff2` corrected that to WeChat's type-2 `image_item` shape
+(including encrypted padded size); parser and regression coverage were added
+at the same time. No additional fixture drift was observed.
+
 ---
 
 ## Phase 6 — Delivery guarantees, webhooks, and rate limits
