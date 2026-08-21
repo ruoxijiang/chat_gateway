@@ -65,6 +65,7 @@ import {
 } from "@chat-gateway/contracts/wire";
 import {
   getClient,
+  getAttachment,
   getConversation,
   getMessageByIdempotencyKey,
   insertMessage,
@@ -73,6 +74,9 @@ import {
   updateClientHealth,
   updateClientStatus,
 } from "../db/repository.js";
+import { decrypt } from "../crypto/decrypt.js";
+import { encryptCredential } from "../crypto/encrypt.js";
+import type { KeyRing } from "../crypto/key-ring.js";
 import { redactString } from "../redact/redact.js";
 import { SafeLogger } from "../redact/safe-logger.js";
 import { shouldWriteThroughHealth } from "./health-throttle.js";
@@ -817,7 +821,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
         conversationType: conversation.type,
         contextToken: conversation.context_token,
         replyToUserExternalId: conversation.reply_to_user_id,
-      }, args.content, args.idempotencyKey);
+      }, await this.resolveAttachmentPlatformRef(args.content), args.idempotencyKey);
       await insertMessage(this.env.DB, {
         id: messageId,
         conversation_id: args.conversationId,
@@ -1021,7 +1025,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
         conversationType: conversation.type,
         contextToken: conversation.context_token,
         replyToUserExternalId: conversation.reply_to_user_id,
-      }, args.content, args.idempotencyKey);
+      }, await this.resolveAttachmentPlatformRef(args.content), args.idempotencyKey);
       const delivered = await markOutboundSentIfQueued(
         this.env.DB,
         args.clientId,
@@ -1413,9 +1417,31 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     try {
       const stream = new Response(args.bytes).body!;
       const ref = await adapter.uploadMedia(stream, args.mime, args.attachmentId);
-      return { ok: true, contentType: ref.contentType, sizeBytes: ref.sizeBytes };
+      if (!ref.platformRef) return { ok: true, contentType: ref.contentType, sizeBytes: ref.sizeBytes };
+      const encrypted = await encryptCredential(ref.platformRef, this.mediaKeyRing(), "v1");
+      return {
+        ok: true,
+        contentType: ref.contentType,
+        sizeBytes: ref.sizeBytes,
+        platformRefBlob: Uint8Array.from(encrypted.blob).buffer,
+        platformRefKeyId: encrypted.keyId,
+      };
     } catch (e) {
       return errResult("platform_rejected", true, detailFromError(e));
     }
+  }
+
+  private mediaKeyRing(): KeyRing {
+    const masterKey = (this.env as unknown as { MASTER_KEY?: string }).MASTER_KEY;
+    if (!masterKey) throw new Error("MASTER_KEY is required to encrypt WeChat media references");
+    return { v1: masterKey };
+  }
+
+  private async resolveAttachmentPlatformRef(content: OutboundContent): Promise<OutboundContent> {
+    if (content.type === "text" || !content.attachment.id) return content;
+    const attachment = await getAttachment(this.env.DB, content.attachment.id);
+    if (!attachment?.platform_ref_blob || !attachment.key_id) return content;
+    const platformRef = await decrypt(new Uint8Array(attachment.platform_ref_blob), attachment.key_id, this.mediaKeyRing());
+    return { ...content, attachment: { ...content.attachment, platformRef } };
   }
 }
