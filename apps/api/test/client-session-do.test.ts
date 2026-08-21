@@ -792,7 +792,7 @@ describe("recipient-bound attachment preparation (T5.5)", () => {
 });
 
 describe("WeChat reauthentication health transition (T5.6)", () => {
-  it("turns an injected iLink errcode -14 into needs_reauth with a one-hour cooldown", async () => {
+  it("emits exactly one lifecycle event across repeated errcode -14 poll failures", async () => {
     await seedClient();
     const stub = stubFor(clientId);
     const adapter = new MockAdapter();
@@ -811,7 +811,9 @@ describe("WeChat reauthentication health transition (T5.6)", () => {
     expect(health.health.reauthCooldownUntil).toBeGreaterThan(Date.now() + 59 * 60_000);
     expect(events).toHaveLength(1);
     expect(JSON.parse(events[0]!)).toMatchObject({ kind: "client_needs_reauth", clientId, lastErrorCode: "-14" });
-    await runDurableObjectAlarm(stub);
+    // Once the transition is recorded, repeated alarm firings during the
+    // cooldown must never publish a second client.needs_reauth event.
+    for (let i = 0; i < 8; i++) await runDurableObjectAlarm(stub);
     expect(events).toHaveLength(1);
 
     const send = await stub.send({

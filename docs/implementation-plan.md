@@ -1285,6 +1285,13 @@ at the same time. No additional fixture drift was observed.
   that state, across a sequence of many consecutive poll failures.
 - **Depends on**: T6.1, T5.6.
 
+**Status: done (2026-08-22).** T5.6's durable per-client outbox records one
+event for each `connected → needs_reauth` transition and T6.1 delivers its
+signed webhook. The L1 regression drives eight subsequent alarm firings after
+an injected iLink `errcode -14` and proves no duplicate lifecycle event is
+published; separate outage/reconnect tests prove the pending outbox remains
+durable and each later, distinct transition receives its own event.
+
 ---
 
 ## Phase 7 — Auth: human sessions and the OAuth 2.1 authorization server
