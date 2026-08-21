@@ -56,10 +56,9 @@ export function parseInboundMessage(raw: WeixinInboundMessage, receivedAt: numbe
     };
   }
   const contentType = contentTypeFor(item.type);
-  // The observed file item is the only phase-1 inbound-media shape. It is
-  // used for FILE and, provisionally, other item tags when WeChat supplies
-  // the same CDN descriptor; otherwise do not invent image/video fields.
-  if (!contentType || !item.file_item?.media.full_url) return { kind: "ignored", reason: "unsupported_content" };
+  const media = item.type === 2 ? item.image_item?.media : item.file_item?.media;
+  const size = item.type === 2 ? item.image_item?.mid_size : item.file_item?.len;
+  if (!contentType || !media?.full_url) return { kind: "ignored", reason: "unsupported_content" };
   return {
     kind: "message",
     message: {
@@ -71,11 +70,11 @@ export function parseInboundMessage(raw: WeixinInboundMessage, receivedAt: numbe
         type: contentType,
         attachment: {
           contentType: mimeFor(contentType),
-          sizeBytes: Number(item.file_item.len) || 0,
+          sizeBytes: Number(size) || 0,
           // This encrypted CDN descriptor is deliberately short-lived: the
           // inbound channel consumes it to decrypt into R2 before the queue
           // envelope is produced, so its AES material never enters D1/Queue.
-          platformRef: JSON.stringify({ media: item.file_item.media }),
+          platformRef: JSON.stringify({ media }),
         },
       },
       externalId: String(raw.message_id),

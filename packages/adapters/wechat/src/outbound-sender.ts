@@ -2,6 +2,7 @@
  * inbound path has observed and retained its context token. */
 import type { ReplyTarget } from "@chat-gateway/contracts/adapter";
 import type { CDNMedia, IlinkTransport, WeixinMessageItem } from "@chat-gateway/contracts/adapter-wechat-transport";
+import { aesEcbPaddedSize } from "./media-crypto.js";
 
 export class UnobservedConversationError extends Error {
   constructor() { super("cannot send a WeChat message to a conversation with no observed context_token"); }
@@ -17,6 +18,7 @@ export interface FileReply {
   media: CDNMedia;
   fileName: string;
   plaintextLength: number;
+  contentType: string;
   caption?: string;
 }
 
@@ -28,10 +30,10 @@ export class WechatOutboundSender {
   }
 
   async sendFile(target: ReplyTarget, file: FileReply, idempotencyKey: string): Promise<Array<{ externalId?: string; sentAt: number }>> {
-    const receipts = [await this.sendOne(target, {
-      type: 4,
-      file_item: { media: file.media, file_name: file.fileName, len: String(file.plaintextLength) },
-    }, idempotencyKey)];
+    const item: WeixinMessageItem = file.contentType.startsWith("image/")
+      ? { type: 2, image_item: { media: file.media, mid_size: aesEcbPaddedSize(file.plaintextLength) } }
+      : { type: 4, file_item: { media: file.media, file_name: file.fileName, len: String(file.plaintextLength) } };
+    const receipts = [await this.sendOne(target, item, idempotencyKey)];
     // A single gateway message owns this compound send, so there is no
     // independently persisted second gateway idempotency key. Deriving the
     // companion wire key makes a retry stable without pretending caption is

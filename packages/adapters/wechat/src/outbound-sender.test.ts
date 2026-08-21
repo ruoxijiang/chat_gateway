@@ -17,10 +17,18 @@ describe("WechatOutboundSender", () => {
     const transport = { sendMessage: vi.fn().mockResolvedValue({ message_id: 1 }) } as unknown as IlinkTransport;
     const sender = new WechatOutboundSender({ transport, now: () => 7 });
     await sender.sendFile({ conversationExternalId: "wechat-thread", conversationType: "group", replyToUserExternalId: "bot-user", contextToken: "ctx" }, {
-      media: { encrypt_query_param: "encrypted", aes_key: "key", encrypt_type: 1 }, fileName: "x.txt", plaintextLength: 47, caption: "caption",
+      media: { encrypt_query_param: "encrypted", aes_key: "key", encrypt_type: 1 }, fileName: "x.txt", plaintextLength: 47, contentType: "text/plain", caption: "caption",
     }, "file-idem");
     expect(transport.sendMessage).toHaveBeenNthCalledWith(1, expect.objectContaining({ to_user_id: "bot-user", group_id: "wechat-thread", client_id: "file-idem", item_list: [expect.objectContaining({ type: 4 })] }));
     expect(transport.sendMessage).toHaveBeenNthCalledWith(2, expect.objectContaining({ group_id: "wechat-thread", client_id: "file-idem:caption", item_list: [{ type: 1, text_item: { text: "caption" } }] }));
+  });
+  it("uses WeChat's IMAGE item (not FILE) for an image attachment", async () => {
+    const transport = { sendMessage: vi.fn().mockResolvedValue({ message_id: 1 }) } as unknown as IlinkTransport;
+    const sender = new WechatOutboundSender({ transport });
+    await sender.sendFile({ conversationExternalId: "thread", conversationType: "direct", replyToUserExternalId: "user", contextToken: "ctx" }, {
+      media: { encrypt_query_param: "encrypted", aes_key: "key", encrypt_type: 1 }, fileName: "x.png", plaintextLength: 47, contentType: "image/png",
+    }, "image-idem");
+    expect(transport.sendMessage).toHaveBeenCalledWith(expect.objectContaining({ item_list: [{ type: 2, image_item: expect.objectContaining({ mid_size: 48 }) }] }));
   });
   it("does not place group_id on a direct reply", async () => {
     const transport = { sendMessage: vi.fn().mockResolvedValue({}) } as unknown as IlinkTransport;

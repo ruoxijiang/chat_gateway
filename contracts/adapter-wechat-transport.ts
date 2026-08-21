@@ -96,11 +96,10 @@ export interface WeixinMessageItem {
      *  invert). */
     len: string;
   };
-  // image_item / voice_item / video_item intentionally omitted from this
-  // annex's phase-1 scope — WeChat send/receive of these content types is
-  // not yet exercised by S0.2 or any phase-1 task; add when T5.x actually
-  // needs them, with their own S0.2-grade verification, not by extrapolating
-  // from file_item's shape.
+  /** T5.8 live-smoke correction: image attachments are not FILE items.
+   * WeChat renders an IMAGE only when this distinct shape carries the CDN
+   * reference and the AES-ECB ciphertext length (`mid_size`). */
+  image_item?: { media: CDNMedia; mid_size: number };
 }
 
 /**

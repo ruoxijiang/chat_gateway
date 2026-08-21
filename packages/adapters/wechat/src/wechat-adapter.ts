@@ -149,6 +149,7 @@ export class WechatAdapter implements PlatformAdapter {
       media: reference.media,
       fileName: reference.fileKey,
       plaintextLength: content.attachment.sizeBytes,
+      contentType: content.attachment.contentType,
       caption: content.caption,
     }, idempotencyKey);
     return receipts[0]!;
