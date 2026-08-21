@@ -9,16 +9,17 @@ import {
   type DeadLetterEnvelope,
 } from "@chat-gateway/contracts/wire";
 import {
-  disableFailedWebhookSubscriptions,
   deliverWebhookEvent,
   WebhookDeliveryError,
   type WebhookDeliveryEnv,
 } from "./webhook-delivery.js";
+import { disableFailedWebhookSubscriptionsAndSync } from "./webhook-subscriptions.js";
 
 const MAX_ATTEMPTS = 3;
 
 export interface ClientEventsQueueConsumerEnv extends WebhookDeliveryEnv {
   CLIENT_EVENTS_DLQ: Pick<Queue<string>, "send">;
+  CLIENT_SESSION: DurableObjectNamespace<import("./client-session-do.js").ClientSessionDO>;
   /** Absolute origin of the UI deployment, configured per environment. */
   UI_ORIGIN: string;
 }
@@ -106,7 +107,7 @@ async function consumeOne(message: Message<string>, env: ClientEventsQueueConsum
     message.ack();
   } catch (error) {
     if (message.attempts >= MAX_ATTEMPTS) {
-      if (error instanceof WebhookDeliveryError) await disableFailedWebhookSubscriptions(env, error.subscriptionIds);
+      if (error instanceof WebhookDeliveryError) await disableFailedWebhookSubscriptionsAndSync(env, error.subscriptionIds);
       await sendToDlq(env, message.body, decoded, message.attempts, firstAttemptAt, "webhook");
       message.ack();
       return;

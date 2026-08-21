@@ -29,7 +29,7 @@ function fakeDlq() {
 }
 
 function testEnv(dlq: ReturnType<typeof fakeDlq>, fetchImpl?: typeof fetch): InboundQueueConsumerEnv {
-  return { DB: env.DB, INBOUND_DLQ: dlq, fetchImpl };
+  return { DB: env.DB, INBOUND_DLQ: dlq, CLIENT_SESSION: env.CLIENT_SESSION, fetchImpl };
 }
 
 function makeEnvelope(index: number, conversationCount: number): InboundEventEnvelope {

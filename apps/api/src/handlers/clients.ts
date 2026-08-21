@@ -34,6 +34,7 @@ import {
 } from "../handler-helpers.js";
 import { decodeCursor, encodeCursor } from "../pagination.js";
 import { clientSessionStub, jsonError, registerHandler } from "../router.js";
+import { syncWebhookInterestForUser } from "../webhook-subscriptions.js";
 
 registerHandler("listClients", async (request, env) => {
   const auth = resolveDevAuth(request);
@@ -135,6 +136,9 @@ registerHandler("createClient", async (request, env, _params, body) => {
     updated_at: now,
   };
   await insertClient(env.DB, row);
+  // T6.2: a client created after its owner already attached a webhook must
+  // inherit that durable interest before pairing/connecting can arm idle.
+  await syncWebhookInterestForUser(env, auth.userId);
 
   const stub = clientSessionStub(env, id);
   const pairingResult = await stub.beginPairing({ clientId: id, initiatedByUserId: auth.userId });

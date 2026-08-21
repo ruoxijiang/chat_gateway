@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { SELF, runInDurableObject } from "cloudflare:test";
-import { insertClient, insertUser, listClientsForUser } from "@chat-gateway/core";
+import { insertClient, insertUser, insertWebhookSubscription, listClientsForUser } from "@chat-gateway/core";
 import { MockAdapter } from "@chat-gateway/adapter-mock";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { ClientSessionDO } from "@chat-gateway/core";
@@ -72,6 +72,11 @@ async function pollForStatus(headers: HeadersInit, id: string, wantStatus: strin
 }
 
 describe("createClient (POST /v1/clients)", () => {
+  it("inherits an existing webhook subscription's hot interest", async () => {
+    await insertWebhookSubscription(env.DB, { id: crypto.randomUUID(), user_id: userId, url: "https://hooks.example/interest", secret: "whsec", events: "[\"message.received\"]", active: 1, created_at: Date.now() });
+    const { body } = await createClientRequest(devAuthHeaders(userId));
+    expect(body.poll_tier).toBe("hot");
+  });
   it("401 unauthenticated with no credential", async () => {
     const response = await SELF.fetch("https://example.com/v1/clients", {
       method: "POST",

@@ -30,7 +30,7 @@ function fakeDlq() {
 }
 
 function testEnv(dlq: ReturnType<typeof fakeDlq>, fetchImpl?: typeof fetch, uiOrigin = "https://ui.gateway.example"): ClientEventsQueueConsumerEnv {
-  return { DB: env.DB, CLIENT_EVENTS_DLQ: dlq, UI_ORIGIN: uiOrigin, fetchImpl, now: () => 1_760_000_100_000 };
+  return { DB: env.DB, CLIENT_EVENTS_DLQ: dlq, CLIENT_SESSION: env.CLIENT_SESSION, UI_ORIGIN: uiOrigin, fetchImpl, now: () => 1_760_000_100_000 };
 }
 
 function envelope(): ClientNeedsReauthEventEnvelope {

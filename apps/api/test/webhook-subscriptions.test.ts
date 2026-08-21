@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { runDurableObjectAlarm } from "cloudflare:test";
 import { insertClient, insertUser } from "@chat-gateway/core";
 import { beforeEach, describe, expect, it } from "vitest";
-import { attachWebhookSubscription, detachWebhookSubscription } from "../src/webhook-subscriptions.js";
+import { attachWebhookSubscription, detachWebhookSubscription, disableFailedWebhookSubscriptionsAndSync } from "../src/webhook-subscriptions.js";
 
 let userId: string;
 let clientId: string;
@@ -59,5 +59,15 @@ describe("T6.2 webhook subscription interest wiring", () => {
     });
     await expect(stub.connectClient({ clientId, reason: "user_request" })).resolves.toMatchObject({ ok: true });
     expect(await stub.getHealth({ clientId })).toMatchObject({ ok: true, health: { pollTier: "hot" } });
+  });
+
+  it("cools clients when the final endpoint is automatically disabled", async () => {
+    const stub = await seedClient();
+    const subscriptionId = crypto.randomUUID();
+    await attachWebhookSubscription({ DB: env.DB, CLIENT_SESSION: env.CLIENT_SESSION }, {
+      id: subscriptionId, user_id: userId, url: "https://hooks.example/failing", secret: "whsec", events: "[\"message.received\"]", active: 1, created_at: Date.now(),
+    });
+    await disableFailedWebhookSubscriptionsAndSync({ DB: env.DB, CLIENT_SESSION: env.CLIENT_SESSION }, [subscriptionId]);
+    expect(await stub.getHealth({ clientId })).toMatchObject({ ok: true, health: { pollTier: "idle" } });
   });
 });

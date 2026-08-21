@@ -29,10 +29,10 @@ import {
   type WireError,
 } from "@chat-gateway/contracts/wire";
 import {
-  disableFailedWebhookSubscriptions,
   deliverWebhookEvent,
   WebhookDeliveryError,
 } from "./webhook-delivery.js";
+import { disableFailedWebhookSubscriptionsAndSync } from "./webhook-subscriptions.js";
 
 /** Matches wire.queue-sufficiency.test.ts's reference consumer — a
  * transient failure gets this many total attempts (including the first)
@@ -56,6 +56,7 @@ const MAX_ATTEMPTS = 3;
 export interface InboundQueueConsumerEnv {
   DB: D1Database;
   INBOUND_DLQ: Pick<Queue<string>, "send">;
+  CLIENT_SESSION: DurableObjectNamespace<import("./client-session-do.js").ClientSessionDO>;
   fetchImpl?: typeof fetch;
 }
 
@@ -289,7 +290,7 @@ async function consumeOne(message: Message<string>, env: InboundQueueConsumerEnv
   } catch (err) {
     const webhookFailure = err instanceof WebhookDeliveryError ? err : undefined;
     if (message.attempts >= MAX_ATTEMPTS) {
-      if (webhookFailure) await disableFailedWebhookSubscriptions({ DB: env.DB }, webhookFailure.subscriptionIds);
+      if (webhookFailure) await disableFailedWebhookSubscriptionsAndSync(env, webhookFailure.subscriptionIds);
       await sendToDlq(
         env,
         message.body,

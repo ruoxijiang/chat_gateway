@@ -73,3 +73,16 @@ export async function detachWebhookSubscription(
   await disableWebhookSubscription(env.DB, subscriptionId);
   await syncWebhookInterestForUser(env, subscription.user_id);
 }
+
+/** Queue consumers use this on their final failed attempt. Batch the owner
+ * sync so auto-disabling several endpoints cannot leave an interest cache
+ * stale or multiply unnecessary DO fan-out. */
+export async function disableFailedWebhookSubscriptionsAndSync(
+  env: WebhookSubscriptionLifecycleEnv,
+  subscriptionIds: readonly string[],
+): Promise<void> {
+  const subscriptions = await Promise.all([...new Set(subscriptionIds)].map((id) => getWebhookSubscription(env.DB, id)));
+  const owners = new Set(subscriptions.flatMap((subscription) => subscription ? [subscription.user_id] : []));
+  await Promise.all([...new Set(subscriptionIds)].map((id) => disableWebhookSubscription(env.DB, id)));
+  await Promise.all([...owners].map((userId) => syncWebhookInterestForUser(env, userId)));
+}
