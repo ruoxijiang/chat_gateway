@@ -240,7 +240,7 @@ export class MockAdapter implements PlatformAdapter {
     return attachment;
   }
 
-  setTyping(_conversationId: string, on: boolean): Promise<void> {
+  setTyping(_target: ReplyTarget, on: boolean): Promise<void> {
     if (!this.capabilities.typing) {
       // design-spec §6: "an adapter with typing: false may throw or no-op
       // if called" — MockAdapter throws, so the conformance suite has a

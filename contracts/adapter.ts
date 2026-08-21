@@ -314,7 +314,7 @@ export interface PlatformAdapter {
    * called, since C1.2/C1.4's 501 path is what actually prevents this from
    * happening in practice via the API surface.
    */
-  setTyping(conversationId: string, on: boolean): Promise<void>;
+  setTyping(target: ReplyTarget, on: boolean): Promise<void>;
 
   // Inbound events pushed to the owning Durable Object by the platform
   // connection (the alarm-driven poll loop, for long-poll platforms —

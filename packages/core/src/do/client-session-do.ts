@@ -171,6 +171,16 @@ interface RateLimitCounters {
   count: number;
 }
 
+interface PendingReauthEvent {
+  eventId: string;
+  occurredAt: number;
+  clientId: string;
+  userId: string;
+  platform: "wechat" | "whatsapp" | "telegram";
+  lastErrorCode: string | null;
+  reauthCooldownUntil: number;
+}
+
 function errResult<T>(code: WireErrorCode, retryable: boolean, detail?: string): RpcResult<T> {
   return {
     ok: false,
@@ -221,6 +231,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
   private health: HealthState = defaultHealth();
   private pairingSnapshot: PairingSnapshotState | undefined;
   private rateLimitCounters: RateLimitCounters | null = null;
+  private pendingReauthEvent: PendingReauthEvent | undefined;
   /** design-spec §4.1 rule 3 / §5's `get_updates_buf`: the opaque long-poll
    * cursor, advanced and persisted after every poll cycle by `alarm()`
    * (T3.3). */
@@ -299,6 +310,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
       this.health = (await ctx.storage.get<HealthState>("health")) ?? defaultHealth();
       this.pairingSnapshot = await ctx.storage.get<PairingSnapshotState>("pairingSnapshot");
       this.rateLimitCounters = (await ctx.storage.get<RateLimitCounters>("rateLimitCounters")) ?? null;
+      this.pendingReauthEvent = await ctx.storage.get<PendingReauthEvent>("pendingReauthEvent");
       this.pollCursor = (await ctx.storage.get<string>("pollCursor")) ?? null;
       this.interestExpiresAt = (await ctx.storage.get<number>("interestExpiresAt")) ?? null;
     });
@@ -405,6 +417,11 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
       this.health.lastErrorCode = event.errorCode ?? null;
     }
     await this.persistHealth(false);
+  }
+
+  async retryPendingClientEventsForTesting(): Promise<void> {
+    await this.ready;
+    await this.flushNeedsReauthEvent();
   }
 
   async getDebugStateForTesting(): Promise<{
@@ -643,7 +660,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     if (this.clientId) {
       await updateClientStatus(this.env.DB, this.clientId, state, Date.now());
     }
-    if (changed && state === "needs_reauth") await this.enqueueNeedsReauthEvent();
+    if (changed && state === "needs_reauth") await this.createAndFlushNeedsReauthEvent();
     await this.persistHealth(changed);
     // T3.3: the alarm loop only makes sense for a connected client — there
     // is no adapter session to poll otherwise (design-spec §4.1/§4.2).
@@ -682,29 +699,38 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     }
   }
 
-  private async enqueueNeedsReauthEvent(): Promise<void> {
-    if (!this.clientId || !this.health.reauthCooldownUntil) return;
+  private async createAndFlushNeedsReauthEvent(): Promise<void> {
+    if (!this.clientId || !this.health.reauthCooldownUntil || this.pendingReauthEvent) return;
     const userId = await this.resolveUserId();
     if (!userId) return;
+    const adapter = this.getOrCreateAdapter();
+    this.pendingReauthEvent = {
+      eventId: crypto.randomUUID(), clientId: this.clientId, userId,
+      platform: adapter.platform, occurredAt: Date.now(), lastErrorCode: this.health.lastErrorCode,
+      reauthCooldownUntil: this.health.reauthCooldownUntil,
+    };
+    await this.ctx.storage.put("pendingReauthEvent", this.pendingReauthEvent);
+    await this.flushNeedsReauthEvent();
+  }
+
+  private async flushNeedsReauthEvent(): Promise<void> {
+    const event = this.pendingReauthEvent;
+    if (!event) return;
     try {
-      const adapter = this.getOrCreateAdapter();
       const queue = this.clientEventsQueueOverride ?? this.env.CLIENT_EVENTS_QUEUE;
       await queue.send(JSON.stringify({
         v: WIRE_VERSION,
         kind: "client_needs_reauth",
-        eventId: crypto.randomUUID(),
-        clientId: this.clientId,
-        userId,
-        platform: adapter.platform,
-        occurredAt: Date.now(),
-        lastErrorCode: this.health.lastErrorCode,
-        reauthCooldownUntil: this.health.reauthCooldownUntil,
+        ...event,
       }), { contentType: "text" });
+      this.pendingReauthEvent = undefined;
+      await this.ctx.storage.delete("pendingReauthEvent");
     } catch (error) {
       // Status/cooldown are authoritative and must never roll back because
       // an asynchronous notification path is unavailable. T6.1 retries the
       // queue delivery; this log exposes an infrastructure failure meanwhile.
       SafeLogger.error("ClientSessionDO: failed to enqueue needs_reauth event", { detail: detailFromError(error) });
+      await this.ctx.storage.setAlarm(Date.now() + 60_000);
     }
   }
 
@@ -1146,7 +1172,12 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     if (!conversation) return errResult("malformed", false, "unknown conversationId");
 
     try {
-      await adapter.setTyping(conversation.external_id, args.on);
+      await adapter.setTyping({
+        conversationExternalId: conversation.external_id,
+        conversationType: conversation.type,
+        contextToken: conversation.context_token ?? undefined,
+        replyToUserExternalId: conversation.reply_to_user_id ?? undefined,
+      }, args.on);
     } catch (e) {
       return errResult("platform_rejected", true, detailFromError(e));
     }
@@ -1227,6 +1258,11 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
    */
   async alarm(): Promise<void> {
     await this.ready;
+    if (this.status === "needs_reauth") {
+      await this.flushNeedsReauthEvent();
+      if (this.pendingReauthEvent) await this.ctx.storage.setAlarm(Date.now() + 60_000);
+      return;
+    }
     if (this.status !== "connected") {
       // Nothing to poll — no adapter session, and setStatus() already
       // cancelled the alarm on the transition out of "connected". Defensive

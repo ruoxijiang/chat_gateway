@@ -110,7 +110,6 @@ export class WechatAdapter implements PlatformAdapter {
 
   async disconnect(): Promise<void> {
     await this.options.transport.notifyStop();
-    this.emitStatus({ state: "disconnected", updatedAt: (this.options.now ?? Date.now)() });
   }
 
   async beginPairing(_opts?: BeginPairingOptions): Promise<PairingSession> {
@@ -156,15 +155,17 @@ export class WechatAdapter implements PlatformAdapter {
     return this.mediaPreparer.prepare(target, attachment, bytes);
   }
 
-  async setTyping(conversationId: string, on: boolean): Promise<void> {
-    let ticket = this.typingTickets.get(conversationId);
+  async setTyping(target: ReplyTarget, on: boolean): Promise<void> {
+    const ilinkUserId = target.replyToUserExternalId;
+    if (!ilinkUserId) throw new Error("cannot type without an observed WeChat reply target");
+    let ticket = this.typingTickets.get(ilinkUserId);
     if (!ticket) {
-      const config = await this.options.transport.getConfig(conversationId);
+      const config = await this.options.transport.getConfig(ilinkUserId, target.contextToken);
       if (config.ret !== 0 || !config.typing_ticket) throw new Error("iLink getconfig did not return a typing ticket");
       ticket = config.typing_ticket;
-      this.typingTickets.set(conversationId, ticket);
+      this.typingTickets.set(ilinkUserId, ticket);
     }
-    await this.options.transport.sendTyping(conversationId, ticket, on ? 1 : 2);
+    await this.options.transport.sendTyping(ilinkUserId, ticket, on ? 1 : 2);
   }
 
   onInboundMessage(handler: (msg: InboundMessage) => void | Promise<void>): void {

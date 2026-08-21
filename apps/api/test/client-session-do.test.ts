@@ -786,6 +786,30 @@ describe("WeChat reauthentication health transition (T5.6)", () => {
     });
     expect(send).toMatchObject({ ok: false, error: { code: "client_needs_reauth", retryable: false } });
   });
+
+  it("keeps a stable pending lifecycle event and retries it after a queue failure", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    const adapter = new MockAdapter();
+    const delivered: string[] = [];
+    let attempts = 0;
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => {
+      instance.configureAdapterFactory(() => adapter);
+      instance.setClientEventsQueueForTesting({ send: async (body: string) => {
+        attempts += 1;
+        if (attempts === 1) throw new Error("temporary queue outage");
+        delivered.push(body);
+        return {} as QueueSendResponse;
+      } });
+    });
+    await stub.connectClient({ clientId, reason: "user_request" });
+    adapter.injectPollFailure(Object.assign(new Error("expired"), { errcode: -14 }));
+    await runDurableObjectAlarm(stub);
+    expect(delivered).toHaveLength(0);
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => instance.retryPendingClientEventsForTesting());
+    expect(delivered).toHaveLength(1);
+    expect(attempts).toBe(2);
+  });
 });
 
 describe("getHealth", () => {

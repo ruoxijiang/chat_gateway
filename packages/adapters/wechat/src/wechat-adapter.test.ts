@@ -35,14 +35,24 @@ describe("WechatAdapter", () => {
     const transport = makeTransport();
     const adapter = makeAdapter(transport);
     await expect(adapter.connect({ ciphertext: new Uint8Array(), keyId: "v1" })).resolves.toEqual({ state: "connected", updatedAt: 7 });
-    await adapter.setTyping("bot-user", true);
-    await adapter.setTyping("bot-user", false);
+    const target = { conversationExternalId: "group", conversationType: "group" as const, replyToUserExternalId: "bot-user", contextToken: "ctx" };
+    await adapter.setTyping(target, true);
+    await adapter.setTyping(target, false);
     await adapter.disconnect();
     expect(transport.notifyStart).toHaveBeenCalledTimes(1);
-    expect(transport.getConfig).toHaveBeenCalledTimes(1);
+    expect(transport.getConfig).toHaveBeenCalledWith("bot-user", "ctx");
     expect(transport.sendTyping).toHaveBeenNthCalledWith(1, "bot-user", "ticket", 1);
     expect(transport.sendTyping).toHaveBeenNthCalledWith(2, "bot-user", "ticket", 2);
     expect(transport.notifyStop).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not report a persistent disconnect for an idle/shutdown transport stop", async () => {
+    const adapter = makeAdapter();
+    const states: string[] = [];
+    adapter.onStatusChange((status) => { states.push(status.state); });
+    await adapter.connect({ ciphertext: new Uint8Array(), keyId: "v1" });
+    await adapter.disconnect();
+    expect(states).toEqual(["connected"]);
   });
 
   it("prepares recipient-bound media then sends its real CDN reference", async () => {

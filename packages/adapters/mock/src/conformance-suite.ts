@@ -98,12 +98,12 @@ export function runAdapterConformanceSuite(harness: AdapterConformanceHarness): 
     describe("setTyping present iff capabilities.typing", () => {
       it("resolves when capabilities.typing is true", async () => {
         const adapter = harness.createAdapter({ typing: true });
-        await expect(adapter.setTyping("conv-1", true)).resolves.toBeUndefined();
+        await expect(adapter.setTyping({ conversationExternalId: "conv-1", conversationType: "direct" }, true)).resolves.toBeUndefined();
       });
 
       it("rejects when capabilities.typing is false — never a silent no-op success", async () => {
         const adapter = harness.createAdapter({ typing: false });
-        await expect(adapter.setTyping("conv-1", true)).rejects.toThrow();
+        await expect(adapter.setTyping({ conversationExternalId: "conv-1", conversationType: "direct" }, true)).rejects.toThrow();
       });
     });
 
