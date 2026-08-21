@@ -33,5 +33,5 @@ export {
   md5Hex,
   type EncryptedWechatMedia,
 } from "./media-crypto.js";
-export { uploadWechatMedia, type UploadedWechatMedia } from "./media-uploader.js";
+export { uploadWechatMedia, type UploadedWechatMedia, type WechatMediaReference } from "./media-uploader.js";
 export { persistInboundWechatMedia } from "./inbound-media.js";

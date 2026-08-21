@@ -6,6 +6,15 @@ export interface UploadedWechatMedia {
   encrypted: EncryptedWechatMedia;
 }
 
+/** The encrypted-at-rest attachment payload persisted by the owning DO.
+ * Keeping fileKey, CDN reference, and AES material together lets an outbound
+ * retry resume after a CDN success without regenerating a key or uploading a
+ * duplicate object. */
+export interface WechatMediaReference {
+  fileKey: string;
+  media: CDNMedia;
+}
+
 function mediaTypeForMime(mime: string): 1 | 2 | 3 | 4 {
   if (mime.startsWith("image/")) return 1;
   if (mime.startsWith("video/")) return 2;
@@ -17,9 +26,19 @@ function mediaTypeForMime(mime: string): 1 | 2 | 3 | 4 {
  * stable for a retry of the same gateway attachment. */
 export async function uploadWechatMedia(
   transport: IlinkTransport,
-  args: { toUserId: string; plaintext: Uint8Array; mime: string; fileKey: string; aesKeyHex?: string },
+  args: { toUserId: string; plaintext: Uint8Array; mime: string; fileKey: string; aesKeyHex?: string; existing?: WechatMediaReference },
 ): Promise<UploadedWechatMedia> {
   if (!args.fileKey) throw new Error("a stable fileKey is required for WeChat media upload");
+  if (args.existing) {
+    if (args.existing.fileKey !== args.fileKey) throw new Error("stored WeChat media reference belongs to a different fileKey");
+    // Existing references have already completed the CDN side effect. The
+    // caller uses their media directly in the send envelope, so no second
+    // getuploadurl/CDN POST is permitted on a queue retry.
+    return {
+      media: args.existing.media,
+      encrypted: encryptWechatMedia(args.plaintext, Buffer.from(args.existing.media.aes_key, "base64").toString("utf8")),
+    };
+  }
   const encrypted = encryptWechatMedia(args.plaintext, args.aesKeyHex);
   const upload = await transport.getUploadUrl({
     filekey: args.fileKey,
