@@ -106,6 +106,7 @@ function createAdapter(capabilityOverrides?: Partial<AdapterCapabilities>, pairi
       onUnauthorizedDrop: () => undefined,
       persistCursor: async () => undefined,
     },
+    cache: { listConversations: async () => [], listContacts: async () => [] },
     pairing: {
       clientId: "conformance-client",
       store: {

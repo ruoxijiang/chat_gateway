@@ -279,6 +279,8 @@ paths:
           $ref: '#/components/responses/Unauthenticated'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '501':
+          $ref: '#/components/responses/CapabilityUnsupported'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':

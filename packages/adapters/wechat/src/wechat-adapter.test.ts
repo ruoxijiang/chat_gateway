@@ -26,6 +26,7 @@ function makeAdapter(transport = makeTransport()) {
     clientId: "client",
     transport,
     inbound: { getAllowFrom: () => new Set(["owner"]), onUnauthorizedDrop: () => undefined, persistCursor: async () => undefined },
+    cache: { listConversations: async () => [], listContacts: async () => [] },
     now: () => 7,
   });
 }
@@ -55,11 +56,18 @@ describe("WechatAdapter", () => {
     expect(states).toEqual(["connected"]);
   });
 
-  it("declares cache-only roster/history reads without touching the iLink transport", async () => {
+  it("uses the injected durable cache for roster reads without touching iLink", async () => {
     const transport = makeTransport();
-    const adapter = makeAdapter(transport);
-    await expect(adapter.listConversations()).resolves.toEqual([]);
-    await expect(adapter.listContacts("conversation")).resolves.toEqual([]);
+    const conversations = [{ externalId: "conversation", type: "direct" as const, participantExternalIds: ["owner"] }];
+    const contacts = [{ externalId: "owner", displayName: "Owner" }];
+    const adapter = new WechatAdapter({
+      clientId: "client",
+      transport,
+      inbound: { getAllowFrom: () => new Set(["owner"]), onUnauthorizedDrop: () => undefined, persistCursor: async () => undefined },
+      cache: { listConversations: async () => conversations, listContacts: async () => contacts },
+    });
+    await expect(adapter.listConversations()).resolves.toEqual(conversations);
+    await expect(adapter.listContacts("conversation")).resolves.toEqual(contacts);
     await expect(adapter.fetchHistory("conversation")).resolves.toEqual([]);
     expect(transport.getUpdates).not.toHaveBeenCalled();
     expect(transport.getConfig).not.toHaveBeenCalled();

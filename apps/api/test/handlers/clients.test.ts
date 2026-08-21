@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { SELF, runInDurableObject } from "cloudflare:test";
-import { insertClient, insertUser } from "@chat-gateway/core";
+import { insertClient, insertUser, listClientsForUser } from "@chat-gateway/core";
 import { MockAdapter } from "@chat-gateway/adapter-mock";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { ClientSessionDO } from "@chat-gateway/core";
@@ -101,6 +101,17 @@ describe("createClient (POST /v1/clients)", () => {
     });
     const body = (await response.json()) as ClientBody;
     expect(body.label).toBeNull();
+  });
+
+  it("rejects an unimplemented platform before creating an unusable client row", async () => {
+    const response = await SELF.fetch("https://example.com/v1/clients", {
+      method: "POST",
+      headers: { ...devAuthHeaders(userId), "content-type": "application/json" },
+      body: JSON.stringify({ platform: "telegram" }),
+    });
+    expect(response.status).toBe(501);
+    expect((await response.json()) as { error: { code: string } }).toMatchObject({ error: { code: "capability_unsupported" } });
+    await expect(listClientsForUser(env.DB, userId, { limit: 10 })).resolves.toEqual([]);
   });
 });
 

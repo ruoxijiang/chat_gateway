@@ -41,6 +41,7 @@ describe("WeChat inbound media persistence (L1)", () => {
       clientId,
       transport,
       inbound: { getAllowFrom: () => new Set(["owner"]), onUnauthorizedDrop: () => undefined, persistCursor: async () => undefined },
+      cache: { listConversations: async () => [], listContacts: async () => [] },
       inboundMedia: { bucket: env.MEDIA },
     });
     const seen: import("@chat-gateway/contracts/adapter").InboundMessage[] = [];

@@ -4,7 +4,12 @@
 // decrypt capability while making WeChat's full lifecycle reachable here.
 import { IlinkTransport, WechatAdapter } from "@chat-gateway/adapter-wechat";
 import { MockAdapter } from "@chat-gateway/adapter-mock";
-import { ClientSessionDO as CoreClientSessionDO } from "@chat-gateway/core";
+import {
+  ClientSessionDO as CoreClientSessionDO,
+  getConversationByExternalId,
+  listContactsByExternalIds,
+  listConversationsForClient,
+} from "@chat-gateway/core";
 
 export class ClientSessionDO extends CoreClientSessionDO {
   constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
@@ -36,6 +41,23 @@ export class ClientSessionDO extends CoreClientSessionDO {
           persistCursor: async (cursor) => this.saveAdapterState("pollCursor", cursor),
         },
         inboundMedia: { bucket: productionEnv.MEDIA },
+        cache: {
+          listConversations: async () => (await listConversationsForClient(productionEnv.DB, clientId, { limit: 1_000 })).map((row) => ({
+            id: row.id,
+            externalId: row.external_id,
+            type: row.type,
+            displayName: row.display_name ?? undefined,
+            participantExternalIds: JSON.parse(row.participants) as string[],
+            contextToken: row.context_token ?? undefined,
+          })),
+          listContacts: async (conversationExternalId) => {
+            const conversation = await getConversationByExternalId(productionEnv.DB, clientId, conversationExternalId);
+            if (!conversation) return [];
+            const participants = JSON.parse(conversation.participants) as string[];
+            return (await listContactsByExternalIds(productionEnv.DB, clientId, participants, { limit: 1_000 }))
+              .map((row) => ({ id: row.id, externalId: row.external_id, displayName: row.display_name ?? undefined }));
+          },
+        },
         pairing: {
           clientId,
           store: {

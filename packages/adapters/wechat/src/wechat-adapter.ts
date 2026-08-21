@@ -28,12 +28,22 @@ import { WechatPairingSession, type WechatPairingSessionOptions } from "./wechat
 
 type PairingOptions = Omit<WechatPairingSessionOptions, "transport">;
 
+/** Durable gateway-cache reads are injected by the composition root. The
+ * adapter never queries iLink for these capabilities: WeChat has no roster
+ * nor historical-backfill endpoint, while D1 is the cache populated by
+ * observed inbound messages. */
+export interface WechatCacheReader {
+  listConversations(): Promise<Conversation[]>;
+  listContacts(conversationExternalId: string): Promise<Contact[]>;
+}
+
 export interface WechatAdapterOptions {
   clientId: string;
   transport: IlinkTransport;
   inbound: Omit<WechatInboundChannelOptions, "transport" | "persistInboundAttachment">;
   pairing?: PairingOptions;
   inboundMedia?: { bucket: R2Bucket };
+  cache: WechatCacheReader;
   now?: () => number;
 }
 
@@ -128,8 +138,8 @@ export class WechatAdapter implements PlatformAdapter {
     });
   }
 
-  listConversations(): Promise<Conversation[]> { return Promise.resolve([]); }
-  listContacts(_conversationId: string): Promise<Contact[]> { return Promise.resolve([]); }
+  listConversations(): Promise<Conversation[]> { return this.options.cache.listConversations(); }
+  listContacts(conversationId: string): Promise<Contact[]> { return this.options.cache.listContacts(conversationId); }
   fetchHistory(_conversationId: string, _cursor?: string): Promise<InboundMessage[]> { return Promise.resolve([]); }
 
   async sendMessage(target: ReplyTarget, content: OutboundContent, idempotencyKey: string): Promise<MessageReceipt> {

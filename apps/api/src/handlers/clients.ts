@@ -16,6 +16,7 @@
 // signature, not by remembering to omit fields here.
 import {
   buildApiError,
+  buildCapabilityUnsupportedError,
   clearClientCredentials,
   insertClient,
   listClientsForUser,
@@ -104,6 +105,13 @@ registerHandler("createClient", async (request, env, _params, body) => {
   if (!auth) return unauthenticated();
 
   const req = body as components["schemas"]["CreateClientRequest"];
+  // The public schema names future platform values, but only WeChat has a
+  // concrete adapter in this deployment. Reject before D1 insertion so a
+  // valid-but-unimplemented choice cannot leave an unusable pairing row.
+  if (req.platform !== "wechat") {
+    const err = buildCapabilityUnsupportedError(`platform:${req.platform}`);
+    return jsonError(err.status, err.body);
+  }
   const id = crypto.randomUUID();
   const now = Date.now();
   const row: ClientRow = {

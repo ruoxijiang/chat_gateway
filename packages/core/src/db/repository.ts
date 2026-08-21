@@ -193,6 +193,18 @@ export async function getConversation(db: D1Database, id: string): Promise<Conve
   return db.prepare("SELECT * FROM conversations WHERE id = ?").bind(id).first<ConversationRow>();
 }
 
+/** Finds an already-observed platform conversation for an adapter cache read.
+ * `external_id` is only unique per client, so both fields are required. */
+export async function getConversationByExternalId(
+  db: D1Database,
+  clientId: string,
+  externalId: string,
+): Promise<ConversationRow | null> {
+  return db.prepare("SELECT * FROM conversations WHERE client_id = ? AND external_id = ?")
+    .bind(clientId, externalId)
+    .first<ConversationRow>();
+}
+
 /** T4.3's `GET /v1/clients/{id}/conversations` — same cursor shape and
  * `(created_at, id)` ordering as `listClientsForUser` (pagination.ts's
  * `Cursor` is shared across both). No `refresh`/live-roster concept here:
