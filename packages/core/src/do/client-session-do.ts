@@ -1452,12 +1452,72 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     return { v1: masterKey };
   }
 
-  private async resolveAttachmentPlatformRef(content: OutboundContent): Promise<OutboundContent> {
+  private async resolveAttachmentPlatformRef(
+    content: OutboundContent,
+    target?: Parameters<PlatformAdapter["sendMessage"]>[0],
+  ): Promise<OutboundContent> {
     if (content.type === "text" || !content.attachment.id) return content;
     const attachment = await getAttachment(this.env.DB, content.attachment.id);
     if (!attachment?.platform_ref_blob || !attachment.key_id) return content;
-    const platformRef = await decrypt(new Uint8Array(attachment.platform_ref_blob), attachment.key_id, this.mediaKeyRing());
+    const decrypted = await decrypt(new Uint8Array(attachment.platform_ref_blob), attachment.key_id, this.mediaKeyRing());
+    // `getuploadurl` binds the CDN reference to its `to_user_id`. The
+    // encrypted attachment record therefore holds a tiny per-recipient map,
+    // never one global reference that could be replayed into a different
+    // conversation. Older non-WeChat/global references remain usable when
+    // no reply target is supplied (the generic uploadMedia path).
+    const platformRef = target ? this.referenceForTarget(decrypted, target) : decrypted;
+    if (!platformRef) return content;
     return { ...content, attachment: { ...content.attachment, platformRef } };
+  }
+
+  private referenceForTarget(
+    serialized: string,
+    target: Parameters<PlatformAdapter["sendMessage"]>[0],
+  ): string | undefined {
+    try {
+      const parsed: unknown = JSON.parse(serialized);
+      if (!parsed || typeof parsed !== "object") return undefined;
+      const store = parsed as { v?: unknown; refs?: unknown };
+      if (store.v !== 1 || !store.refs || typeof store.refs !== "object") return undefined;
+      const reference = (store.refs as Record<string, unknown>)[target.replyToUserExternalId ?? ""];
+      return typeof reference === "string" ? reference : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private async persistReferenceForTarget(
+    stored: NonNullable<Awaited<ReturnType<typeof getAttachment>>>,
+    target: Parameters<PlatformAdapter["sendMessage"]>[0],
+    platformRef: string,
+  ): Promise<void> {
+    const replyToUserId = target.replyToUserExternalId;
+    if (!replyToUserId) throw new Error("cannot persist a media reference without a reply target");
+    let refs: Record<string, string> = {};
+    if (stored.platform_ref_blob && stored.key_id) {
+      const previous = await decrypt(new Uint8Array(stored.platform_ref_blob), stored.key_id, this.mediaKeyRing());
+      try {
+        const parsed: unknown = JSON.parse(previous);
+        if (parsed && typeof parsed === "object") {
+          const candidate = parsed as { v?: unknown; refs?: unknown };
+          if (candidate.v === 1 && candidate.refs && typeof candidate.refs === "object") {
+            refs = Object.fromEntries(Object.entries(candidate.refs).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+          }
+        }
+      } catch {
+        // An older/global reference cannot safely be assigned to a target.
+        // Replace it rather than risk replaying it to the wrong recipient.
+      }
+    }
+    refs[replyToUserId] = platformRef;
+    const encrypted = await encryptCredential(JSON.stringify({ v: 1, refs }), this.mediaKeyRing(), "v1");
+    await updateAttachmentPlatformRef(
+      this.env.DB,
+      stored.id,
+      stored.client_id,
+      Uint8Array.from(encrypted.blob).buffer,
+      encrypted.keyId,
+    );
   }
 
   /** Resolves the D1 attachment record rather than trusting a caller's R2
@@ -1482,7 +1542,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
         sizeBytes: stored.size_bytes,
         r2Key: stored.r2_key,
       },
-    });
+    }, target);
     // `resolveAttachmentPlatformRef` is intentionally generic because its
     // retry caller also handles text. This path began with an attachment;
     // retain that discriminant after the await for TypeScript and as a guard
@@ -1494,14 +1554,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     if (!prepared.platformRef || prepared.platformRef === resolved.attachment.platformRef) {
       return { ...resolved, attachment: prepared };
     }
-    const encrypted = await encryptCredential(prepared.platformRef, this.mediaKeyRing(), "v1");
-    await updateAttachmentPlatformRef(
-      this.env.DB,
-      stored.id,
-      stored.client_id,
-      Uint8Array.from(encrypted.blob).buffer,
-      encrypted.keyId,
-    );
+    await this.persistReferenceForTarget(stored, target, prepared.platformRef);
     return { ...resolved, attachment: prepared };
   }
 }

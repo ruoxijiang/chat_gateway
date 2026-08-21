@@ -690,11 +690,13 @@ describe("recipient-bound attachment preparation (T5.5)", () => {
     class MediaAdapter extends MockAdapter {
       prepareCalls = 0;
       sent: OutboundContent[] = [];
-      override async prepareAttachment(_target: ReplyTarget, attachment: AttachmentRef, body: ReadableStream): Promise<AttachmentRef> {
+      preparedFor: string[] = [];
+      override async prepareAttachment(target: ReplyTarget, attachment: AttachmentRef, body: ReadableStream): Promise<AttachmentRef> {
         this.prepareCalls += 1;
+        this.preparedFor.push(`${target.replyToUserExternalId}:${attachment.platformRef ?? "new"}`);
         if (attachment.platformRef) return attachment;
         expect(await new Response(body).text()).toBe("recipient-bound media");
-        return { ...attachment, platformRef: JSON.stringify({ fileKey: attachment.id, media: { encrypt_query_param: "cdn-query", aes_key: "YWJj", encrypt_type: 1 } }) };
+        return { ...attachment, platformRef: JSON.stringify({ fileKey: attachment.id, media: { encrypt_query_param: `cdn-query-${target.replyToUserExternalId}`, aes_key: "YWJj", encrypt_type: 1 } }) };
       }
       override async sendMessage(target: ReplyTarget, content: OutboundContent, idempotencyKey: string) {
         this.sent.push(content);
@@ -724,6 +726,32 @@ describe("recipient-bound attachment preparation (T5.5)", () => {
     expect(adapter.sent[1]?.type).toBe("file");
     if (adapter.sent[1]?.type !== "file") throw new Error("unreachable");
     expect(adapter.sent[1].attachment.platformRef).toContain("cdn-query");
+
+    const secondConversationId = crypto.randomUUID();
+    await insertConversation(env.DB, {
+      id: secondConversationId,
+      client_id: clientId,
+      type: "direct",
+      external_id: "wechat-user-2",
+      reply_to_user_id: "wechat-user-2",
+      context_token: "ctx-token-2",
+      display_name: null,
+      participants: "[]",
+      created_at: Date.now(),
+      updated_at: Date.now(),
+    });
+    const second = await stub.send({ clientId, conversationId: secondConversationId, content, idempotencyKey: "media-second-target" });
+    expect(second).toMatchObject({ ok: true, queued: false });
+    // The first retry reused user 1's reference, while this distinct target
+    // was given no reference and had to prepare its own CDN upload.
+    expect(adapter.preparedFor).toEqual([
+      "wechat-user-1:new",
+      expect.stringContaining("wechat-user-1:{\"fileKey\""),
+      "wechat-user-2:new",
+    ]);
+    expect(adapter.sent[2]?.type).toBe("file");
+    if (adapter.sent[2]?.type !== "file") throw new Error("unreachable");
+    expect(adapter.sent[2].attachment.platformRef).toContain("cdn-query-wechat-user-2");
   });
 });
 
