@@ -26,7 +26,9 @@ export class IlinkPollError extends Error {
 
 export async function pollInboundOnce(cursor: string | null, options: InboundPollerOptions): Promise<InboundPollResult> {
   const response = await options.transport.getUpdates(cursor ?? "");
-  if ((response.ret ?? 0) !== 0 || response.errcode !== undefined) throw new IlinkPollError(response.ret ?? 0, response.errcode);
+  if ((response.ret ?? 0) !== 0 || (response.errcode !== undefined && response.errcode !== 0)) {
+    throw new IlinkPollError(response.ret ?? 0, response.errcode);
+  }
   let delivered = 0;
   for (const raw of response.msgs ?? []) {
     if (raw.from_user_id && !options.allowFrom.has(raw.from_user_id)) {

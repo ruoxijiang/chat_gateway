@@ -1156,11 +1156,13 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     // Re-reading `this.interestExpiresAt` fresh for the rearm plan — the
     // same treatment `consecutiveFailures` already got — closes that.
     const firingPlan = nextPollPlan(this.schedulerState(), Date.now(), this.interestState());
+    let platformLongPollTimeoutMs: number | undefined;
 
     for (let cycle = 0; cycle < firingPlan.cyclesThisFiring; cycle++) {
       try {
         const result = await adapter.pollOnce(this.pollCursor);
         this.pollCursor = result.cursor;
+        if (result.longPollingTimeoutMs !== undefined) platformLongPollTimeoutMs = result.longPollingTimeoutMs;
         this.health.lastSuccessfulPollAt = Date.now();
         this.health.consecutiveFailures = 0;
         this.health.lastErrorCode = null;
@@ -1189,7 +1191,11 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     if (this.status !== "connected") return;
 
     const rearmPlan = nextPollPlan(this.schedulerState(), Date.now(), this.interestState());
-    const nextPollAt = Date.now() + rearmPlan.cadenceMs;
+    // A long-poll platform tells us how long the preceding call was allowed
+    // to block. Never schedule the next alarm faster than that upstream
+    // cadence: doing so only queues redundant DO work while the provider
+    // cannot produce an earlier answer (T5.3, design-spec §4.1).
+    const nextPollAt = Date.now() + Math.max(rearmPlan.cadenceMs, platformLongPollTimeoutMs ?? 0);
     this.health.nextPollAt = nextPollAt;
     // persistHealth() awaits (a storage.put, sometimes a D1 write too) —
     // another concurrent disconnect() can still complete during THIS await

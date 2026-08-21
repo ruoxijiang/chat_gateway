@@ -27,6 +27,10 @@ describe("pollInboundOnce", () => {
     const transport = { getUpdates: vi.fn().mockResolvedValue({ ret: -1, errcode: -14 }) } as unknown as IlinkTransport;
     await expect(pollInboundOnce(null, { transport, allowFrom: new Set(), onInboundMessage: () => undefined, onUnauthorizedDrop: () => undefined })).rejects.toEqual(new IlinkPollError(-1, -14));
   });
+  it("accepts an explicit errcode: 0 success response", async () => {
+    const transport = { getUpdates: vi.fn().mockResolvedValue({ ret: 0, errcode: 0, msgs: [] }) } as unknown as IlinkTransport;
+    await expect(pollInboundOnce(null, { transport, allowFrom: new Set(), onInboundMessage: () => undefined, onUnauthorizedDrop: () => undefined })).resolves.toMatchObject({ delivered: 0 });
+  });
   it("replays S0.2's live getupdates fixture, including its success response without ret", async () => {
     const fixture = loadFixture("11-getupdates-1786973765116.json");
     const body = fixture.response.body as { msgs: Array<{ from_user_id: string }>; get_updates_buf: string };
