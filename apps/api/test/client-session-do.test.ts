@@ -755,6 +755,39 @@ describe("recipient-bound attachment preparation (T5.5)", () => {
   });
 });
 
+describe("WeChat reauthentication health transition (T5.6)", () => {
+  it("turns an injected iLink errcode -14 into needs_reauth with a one-hour cooldown", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    const adapter = new MockAdapter();
+    const events: string[] = [];
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => {
+      instance.configureAdapterFactory(() => adapter);
+      instance.setClientEventsQueueForTesting({ send: async (body: string) => { events.push(body); return {} as QueueSendResponse; } });
+    });
+    await stub.connectClient({ clientId, reason: "user_request" });
+    adapter.injectPollFailure(Object.assign(new Error("iLink getupdates failed: errcode -14"), { errcode: -14 }));
+    await runDurableObjectAlarm(stub);
+
+    const health = await stub.getHealth({ clientId });
+    expect(health).toMatchObject({ ok: true, health: { status: "needs_reauth", lastErrorCode: "-14" } });
+    if (!health.ok) throw new Error("unreachable");
+    expect(health.health.reauthCooldownUntil).toBeGreaterThan(Date.now() + 59 * 60_000);
+    expect(events).toHaveLength(1);
+    expect(JSON.parse(events[0]!)).toMatchObject({ kind: "client_needs_reauth", clientId, lastErrorCode: "-14" });
+    await runDurableObjectAlarm(stub);
+    expect(events).toHaveLength(1);
+
+    const send = await stub.send({
+      clientId,
+      conversationId,
+      content: { type: "text", text: "blocked during reauth" },
+      idempotencyKey: crypto.randomUUID(),
+    });
+    expect(send).toMatchObject({ ok: false, error: { code: "client_needs_reauth", retryable: false } });
+  });
+});
+
 describe("getHealth", () => {
   it("returns the §13 triple (status, last-poll/failure telemetry, incarnation)", async () => {
     await seedClient();

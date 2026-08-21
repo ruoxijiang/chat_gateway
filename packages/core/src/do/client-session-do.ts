@@ -119,6 +119,9 @@ declare global {
        *  caller immediately. Same `contentType: "text"` reasoning as
        *  `INBOUND_QUEUE` above. */
       OUTBOUND_QUEUE: Queue<string>;
+      /** T5.6 producer for client lifecycle transitions; T6.1 consumes it
+       * into subscription-specific signed webhooks. */
+      CLIENT_EVENTS_QUEUE: Queue<string>;
       /** The owning DO reads a persisted attachment only when a platform
        * requires recipient-bound media preparation immediately before send.
        * The API worker still owns the initial upload/R2 write. */
@@ -135,6 +138,7 @@ const PAIRING_TTL_MS = 5 * 60_000;
  * (§4.2) exists to drive it. Deliberately conservative (infrequent): D1
  * writes are the expensive side of this throttle, not DO storage. */
 const HEALTH_WRITE_THROUGH_INTERVAL_MS = 5 * 60_000;
+const REAUTH_COOLDOWN_MS = 60 * 60_000;
 
 interface HealthState {
   lastSuccessfulPollAt: number | null;
@@ -277,6 +281,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
    * there are exactly two queues this DO ever produces to and a map would
    * only add an unchecked string key for no benefit. */
   private outboundQueueOverride: Pick<Queue<string>, "send"> | undefined;
+  private clientEventsQueueOverride: Pick<Queue<string>, "send"> | undefined;
   /** Test seam for encrypted attachment-reference assertions. Production uses
    * the Worker secret exclusively; tests must not need to mutate `env`. */
   private mediaKeyRingOverride: KeyRing | undefined;
@@ -336,6 +341,10 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
    * `outboundQueueOverride`'s header. */
   setOutboundQueueForTesting(queue: Pick<Queue<string>, "send">): void {
     this.outboundQueueOverride = queue;
+  }
+
+  setClientEventsQueueForTesting(queue: Pick<Queue<string>, "send">): void {
+    this.clientEventsQueueOverride = queue;
   }
 
   setMediaKeyRingForTesting(keyRing: KeyRing): void {
@@ -453,6 +462,14 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
       // that stream for as long as this incarnation holds the adapter.
       this.adapter.onInboundMessage(async (message) => {
         await this.enqueueInboundEvent(message);
+      });
+      this.adapter.onStatusChange((status) => {
+        // Adapter lifecycle notifications (e.g. WeChat notifystop) arrive
+        // outside an RPC. Persisting through the same transition path keeps
+        // D1 health/status coherent with explicit connect/disconnect calls.
+        void this.setStatus(status.state).catch((error: unknown) => {
+          SafeLogger.error("ClientSessionDO: failed to persist adapter status", { detail: detailFromError(error) });
+        });
       });
     }
     return this.adapter;
@@ -621,10 +638,12 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     const changed = state !== this.status;
     const wasConnected = this.status === "connected";
     this.status = state;
+    if (state === "connected") this.health.reauthCooldownUntil = null;
     await this.ctx.storage.put("status", state);
     if (this.clientId) {
       await updateClientStatus(this.env.DB, this.clientId, state, Date.now());
     }
+    if (changed && state === "needs_reauth") await this.enqueueNeedsReauthEvent();
     await this.persistHealth(changed);
     // T3.3: the alarm loop only makes sense for a connected client — there
     // is no adapter session to poll otherwise (design-spec §4.1/§4.2).
@@ -660,6 +679,32 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
       await this.ctx.storage.deleteAlarm();
       this.health.nextPollAt = null;
       await this.persistHealth(false);
+    }
+  }
+
+  private async enqueueNeedsReauthEvent(): Promise<void> {
+    if (!this.clientId || !this.health.reauthCooldownUntil) return;
+    const userId = await this.resolveUserId();
+    if (!userId) return;
+    try {
+      const adapter = this.getOrCreateAdapter();
+      const queue = this.clientEventsQueueOverride ?? this.env.CLIENT_EVENTS_QUEUE;
+      await queue.send(JSON.stringify({
+        v: WIRE_VERSION,
+        kind: "client_needs_reauth",
+        eventId: crypto.randomUUID(),
+        clientId: this.clientId,
+        userId,
+        platform: adapter.platform,
+        occurredAt: Date.now(),
+        lastErrorCode: this.health.lastErrorCode,
+        reauthCooldownUntil: this.health.reauthCooldownUntil,
+      }), { contentType: "text" });
+    } catch (error) {
+      // Status/cooldown are authoritative and must never roll back because
+      // an asynchronous notification path is unavailable. T6.1 retries the
+      // queue delivery; this log exposes an infrastructure failure meanwhile.
+      SafeLogger.error("ClientSessionDO: failed to enqueue needs_reauth event", { detail: detailFromError(error) });
     }
   }
 
@@ -1218,7 +1263,15 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
         this.health.lastErrorCode = null;
       } catch (e) {
         this.health.consecutiveFailures += 1;
-        this.health.lastErrorCode = detailFromError(e);
+        const reauth = this.isReauthError(e);
+        this.health.lastErrorCode = reauth ? "-14" : detailFromError(e);
+        if (reauth) {
+          // Edge-triggered: a transition only occurs once, so T6.1's later
+          // webhook publisher has exactly one state transition to publish
+          // no matter how many failing poll cycles follow it.
+          this.health.reauthCooldownUntil = Date.now() + REAUTH_COOLDOWN_MS;
+          await this.setStatus("needs_reauth");
+        }
         // Rule 3: persist immediately, every cycle — not batched, not
         // deferred to this method's return. Cursor AND the health fields
         // that just changed (review round 1, T3.3: an eviction between
@@ -1259,6 +1312,13 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     await this.persistHealth(false);
     if (this.status !== "connected") return;
     await this.ctx.storage.setAlarm(nextPollAt);
+  }
+
+  /** Deliberately structural: core cannot import the WeChat adapter without
+   * creating a package cycle, but IlinkPollError exposes this stable protocol
+   * field and no other adapter error is treated as a credential expiry. */
+  private isReauthError(error: unknown): boolean {
+    return typeof error === "object" && error !== null && (error as { errcode?: unknown }).errcode === -14;
   }
 
   async beginPairing(args: BeginPairingArgs): Promise<RpcResult<BeginPairingOk>> {

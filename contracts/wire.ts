@@ -881,6 +881,7 @@ export const QUEUE_NAMES = {
   inboundDlq: "chat-gateway-inbound-events-dlq",
   outbound: "chat-gateway-outbound-sends",
   outboundDlq: "chat-gateway-outbound-sends-dlq",
+  clientEvents: "chat-gateway-client-events",
 } as const;
 
 export type QueueName = (typeof QUEUE_NAMES)[keyof typeof QUEUE_NAMES];
@@ -1248,6 +1249,20 @@ export const DEDUP_CONSTRAINTS = {
 // ============================================================================
 
 export type WebhookEventName = "message.received" | "client.needs_reauth";
+
+/** Internal producer envelope for T5.6. T6.1 expands this single client
+ * transition into subscription-specific signed WebhookPayload deliveries. */
+export interface ClientNeedsReauthEventEnvelope {
+  v: WireVersion;
+  kind: "client_needs_reauth";
+  eventId: string;
+  clientId: string;
+  userId: string;
+  platform: Platform;
+  occurredAt: number;
+  lastErrorCode: string | null;
+  reauthCooldownUntil: number;
+}
 
 /**
  * `message.received` — metadata only, deliberately.

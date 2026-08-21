@@ -48,7 +48,8 @@
           { "binding": "INBOUND_QUEUE", "queue": "chat-gateway-inbound-dev" },
           { "binding": "INBOUND_DLQ", "queue": "chat-gateway-inbound-dlq-dev" },
           { "binding": "OUTBOUND_QUEUE", "queue": "chat-gateway-outbound-dev" },
-          { "binding": "OUTBOUND_DLQ", "queue": "chat-gateway-outbound-dlq-dev" }
+          { "binding": "OUTBOUND_DLQ", "queue": "chat-gateway-outbound-dlq-dev" },
+          { "binding": "CLIENT_EVENTS_QUEUE", "queue": "chat-gateway-client-events-dev" }
         ],
         // T3.4: our own consumer builds a rich DeadLetterEnvelope (wire.ts)
         // and routes it to INBOUND_DLQ explicitly for every failure mode it
@@ -108,7 +109,8 @@
           { "binding": "INBOUND_QUEUE", "queue": "chat-gateway-inbound-staging" },
           { "binding": "INBOUND_DLQ", "queue": "chat-gateway-inbound-dlq-staging" },
           { "binding": "OUTBOUND_QUEUE", "queue": "chat-gateway-outbound-staging" },
-          { "binding": "OUTBOUND_DLQ", "queue": "chat-gateway-outbound-dlq-staging" }
+          { "binding": "OUTBOUND_DLQ", "queue": "chat-gateway-outbound-dlq-staging" },
+          { "binding": "CLIENT_EVENTS_QUEUE", "queue": "chat-gateway-client-events-staging" }
         ],
         "consumers": [
           {
@@ -151,7 +153,8 @@
           { "binding": "INBOUND_QUEUE", "queue": "chat-gateway-inbound-prod" },
           { "binding": "INBOUND_DLQ", "queue": "chat-gateway-inbound-dlq-prod" },
           { "binding": "OUTBOUND_QUEUE", "queue": "chat-gateway-outbound-prod" },
-          { "binding": "OUTBOUND_DLQ", "queue": "chat-gateway-outbound-dlq-prod" }
+          { "binding": "OUTBOUND_DLQ", "queue": "chat-gateway-outbound-dlq-prod" },
+          { "binding": "CLIENT_EVENTS_QUEUE", "queue": "chat-gateway-client-events-prod" }
         ],
         "consumers": [
           {
