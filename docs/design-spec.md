@@ -689,9 +689,14 @@ than silently holding for the cooldown period.
   — a scope model that only distinguishes "this user's clients" vs.
   "all clients" leaves every third-party integration over-privileged
   by default.
-- Rate-limit `sendMessage` per client (via a DO or the Rate Limiting
-  binding, §10) to stay under platform-imposed thresholds and reduce
-  ban risk — see the WeChat-specific risk assessment below.
+- Rate-limit `sendMessage` per client in the owning DO (§10) to stay under
+  platform-imposed thresholds and reduce ban risk — currently a conservative
+  fixed 20 attempts/minute, including queued retry attempts. An operator may
+  lower or raise an individual client's nullable `send_rate_limit_per_minute`
+  D1 override; a rejected REST send is 429 with `Retry-After`, while a queued
+  retry remains queued rather than being silently dropped. The Workers Rate
+  Limiting binding is deliberately not used: it is approximate across
+  locations, whereas this counter must be atomic per client.
 - Any third-party SDK pulled in for a platform adapter goes through
   the standing review process: download to a scratch dir, hash it,
   diff against nothing (first install) or the previously-locked copy

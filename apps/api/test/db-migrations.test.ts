@@ -40,6 +40,7 @@ describe("migrations smoke", () => {
       { name: "0005_users_disabled.sql" },
       { name: "0006_users_single_admin_index.sql" },
       { name: "0007_conversation_reply_target.sql" },
+      { name: "0008_clients_send_rate_limit.sql" },
     ]);
   });
 });

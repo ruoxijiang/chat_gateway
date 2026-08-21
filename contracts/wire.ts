@@ -119,7 +119,9 @@ export type WireErrorCode =
   | "unsupported_version"
   /** Persisting to D1/R2 failed for a reason that is not a constraint
    *  violation. Retryable. */
-  | "persistence_failed";
+  | "persistence_failed"
+  /** T6.3: the owning client's durable outbound-send ceiling was reached. */
+  | "rate_limited";
 
 /**
  * C1.2's machine-readable API error enum, imported from the generated types
@@ -163,6 +165,7 @@ export const WIRE_TO_API_ERROR_CODE: Record<WireErrorCode, ApiErrorCode> = {
   malformed: "invalid_request",
   unsupported_version: "internal_error",
   persistence_failed: "internal_error",
+  rate_limited: "rate_limited",
 };
 
 export interface WireError {
@@ -174,6 +177,10 @@ export interface WireError {
    * credential material, never a raw platform response body.
    */
   detail?: string;
+  /** T6.3: exact wait until the owning DO's next available send permit.
+   * Rendered as `Retry-After` at the REST edge; queue consumers retain the
+   * message for retry rather than treating rate limiting as a poison error. */
+  retryAfterMs?: number;
   /**
    * Whether the caller/queue should retry. Advisory but authoritative for
    * the queue consumer: `retryable: false` means `retry()` is wrong and the

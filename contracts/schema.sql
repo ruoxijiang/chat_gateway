@@ -105,6 +105,11 @@ CREATE TABLE clients (
   -- accept. Nullable: existing/unlabelled clients have none.
   label                     TEXT,
 
+  -- T6.3: NULL uses the gateway's conservative default. This is an
+  -- operational per-client override, not a public API setting; see
+  -- migrations/0008_clients_send_rate_limit.sql.
+  send_rate_limit_per_minute INTEGER CHECK (send_rate_limit_per_minute IS NULL OR send_rate_limit_per_minute > 0),
+
   -- Encrypted credential blob + rotation support (design-spec §12: "add a
   -- key_id column so keys can be rotated without a data migration").
   credential_blob           BLOB,

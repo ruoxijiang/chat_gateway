@@ -285,6 +285,40 @@ describe("sendMessage (POST /v1/conversations/{id}/messages)", () => {
     expect(["sent", "queued"]).toContain(body.status);
   });
 
+  it("returns 429 and Retry-After after the client-specific send ceiling without persisting the excess", async () => {
+    const conversationId = await seedConversation();
+    await env.DB.prepare("UPDATE clients SET send_rate_limit_per_minute = 1 WHERE id = ?").bind(clientId).run();
+    await connectClient();
+    const headers = { ...devAuthHeaders(userId, [clientId]), "content-type": "application/json" };
+    const first = await SELF.fetch(`https://example.com/v1/conversations/${conversationId}/messages`, {
+      method: "POST", headers: { ...headers, "Idempotency-Key": crypto.randomUUID() },
+      body: JSON.stringify({ content: { type: "text", text: "first" } }),
+    });
+    expect(first.status).toBe(202);
+    const second = await SELF.fetch(`https://example.com/v1/conversations/${conversationId}/messages`, {
+      method: "POST", headers: { ...headers, "Idempotency-Key": crypto.randomUUID() },
+      body: JSON.stringify({ content: { type: "text", text: "excess" } }),
+    });
+    expect(second.status).toBe(429);
+    expect(Number(second.headers.get("Retry-After"))).toBeGreaterThan(0);
+    expect((await second.json()) as unknown).toMatchObject({ error: { code: "rate_limited", details: { retry_after_ms: expect.any(Number) } } });
+    const messages = await env.DB.prepare("SELECT COUNT(*) AS count FROM messages WHERE client_id = ?").bind(clientId).first<{ count: number }>();
+    expect(messages?.count).toBe(1);
+  });
+
+  it("atomically admits only one concurrent send when a client override is one per minute", async () => {
+    const conversationId = await seedConversation();
+    await env.DB.prepare("UPDATE clients SET send_rate_limit_per_minute = 1 WHERE id = ?").bind(clientId).run();
+    await connectClient();
+    const common = { method: "POST", headers: { ...devAuthHeaders(userId, [clientId]), "content-type": "application/json" } } as const;
+    const responses = await Promise.all(["one", "two"].map((text) => SELF.fetch(`https://example.com/v1/conversations/${conversationId}/messages`, {
+      ...common,
+      headers: { ...common.headers, "Idempotency-Key": crypto.randomUUID() },
+      body: JSON.stringify({ content: { type: "text", text } }),
+    })));
+    expect(responses.map((response) => response.status).sort()).toEqual([202, 429]);
+  });
+
   it("a repeated Idempotency-Key with the same body returns the original receipt and calls the adapter exactly once", async () => {
     const conversationId = await seedConversation();
     const stub = await connectClient();

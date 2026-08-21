@@ -58,6 +58,7 @@ import type {
   SubmitVerifyCodeOk,
   SubscribePairingArgs,
   SubscribePairingOk,
+  WireError,
   UploadMediaArgs,
   UploadMediaOk,
   WireErrorCode,
@@ -88,6 +89,11 @@ import { SafeLogger } from "../redact/safe-logger.js";
 import { shouldWriteThroughHealth } from "./health-throttle.js";
 import { InMemoryPairingRegistry } from "./pairing-registry.js";
 import { nextPollPlan, type InterestState, type PollSchedulerState } from "./poll-scheduler.js";
+import {
+  DEFAULT_SEND_RATE_LIMIT,
+  takeSendPermit,
+  type SendRateLimitCounters,
+} from "./send-rate-limiter.js";
 
 // DurableObject<Env = Cloudflare.Env> defaults its env generic to the
 // ambient, globally-mergeable Cloudflare.Env — the same interface
@@ -174,10 +180,7 @@ interface PairingSnapshotState {
   initiatedByUserId: string;
 }
 
-interface RateLimitCounters {
-  windowStart: number;
-  count: number;
-}
+type RateLimitCounters = SendRateLimitCounters;
 
 interface PendingReauthEvent {
   eventId: string;
@@ -281,6 +284,10 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
    * `retryOutboundSend` only after `send()`'s own attempt already
    * completed and inserted the `queued` row). */
   private readonly inFlightRetries = new Map<string, Promise<RpcResult<RetryOutboundSendOk>>>();
+  /** Serializes the read/modify/write permit transaction. DO methods can
+   * interleave at awaits, so storage's read-your-writes guarantee alone is
+   * insufficient for two different idempotency keys arriving together. */
+  private rateLimitUpdateChain: Promise<void> = Promise.resolve();
   private adapterFactory: (platform: Platform) => PlatformAdapter = () => {
     throw new Error(
       "ClientSessionDO: no PlatformAdapterFactory registered. A production subclass must call " +
@@ -490,6 +497,38 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     // to the largest safe future timestamp rather than inventing a second
     // ladder implementation or a lease that can quietly expire.
     return { expiresAt: this.webhookInterest ? Number.MAX_SAFE_INTEGER : this.interestExpiresAt };
+  }
+
+  /** Atomically takes a platform-send permit. The override lives on the
+   * client row so an operator can lower a problematic account without a
+   * deploy; absence deliberately means the conservative global default. */
+  private async takeOutboundSendPermit(): Promise<WireError | undefined> {
+    let error: WireError | undefined;
+    const transaction = this.rateLimitUpdateChain.then(async () => {
+      if (!this.clientId) throw new Error("send rate-limit requested before a client id was established");
+      const client = await getClient(this.env.DB, this.clientId);
+      if (!client) throw new Error("send rate-limit requested for a client that does not exist");
+      const decision = takeSendPermit(this.rateLimitCounters, {
+        ...DEFAULT_SEND_RATE_LIMIT,
+        maxSends: client.send_rate_limit_per_minute ?? DEFAULT_SEND_RATE_LIMIT.maxSends,
+      }, Date.now());
+      // Persist both a permitted and rejected decision: the latter may have
+      // crossed a window boundary, and recovery/eviction must calculate the
+      // same Retry-After from the current window state.
+      this.rateLimitCounters = decision.counters;
+      await this.ctx.storage.put("rateLimitCounters", decision.counters);
+      if (!decision.allowed) {
+        error = {
+          code: "rate_limited",
+          retryable: true,
+          retryAfterMs: decision.retryAfterMs,
+          detail: "per-client outbound send limit reached",
+        };
+      }
+    });
+    this.rateLimitUpdateChain = transaction.catch(() => undefined);
+    await transaction;
+    return error;
   }
 
   /**
@@ -998,6 +1037,9 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
       return errResult("malformed", false, "conversation has no observed reply context");
     }
 
+    const rateLimitError = await this.takeOutboundSendPermit();
+    if (rateLimitError) return { ok: false, error: rateLimitError };
+
     const adapter = await this.getOrCreateAdapter();
     const messageId = crypto.randomUUID();
     try {
@@ -1203,6 +1245,9 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     if (!conversation.context_token || !conversation.reply_to_user_id) {
       return errResult("malformed", false, "conversation has no observed reply context");
     }
+
+    const rateLimitError = await this.takeOutboundSendPermit();
+    if (rateLimitError) return { ok: false, error: rateLimitError };
 
     const adapter = await this.getOrCreateAdapter();
     try {

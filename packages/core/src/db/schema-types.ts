@@ -23,6 +23,8 @@ export interface ClientRow {
   /** Correction (T4.2, 2026-08-19): schema.sql's own correction note —
    *  CreateClientRequest.label had nowhere to persist to. */
   label: string | null;
+  /** T6.3 operational override. NULL/undefined uses the gateway default. */
+  send_rate_limit_per_minute?: number | null;
   credential_blob: ArrayBuffer | null;
   key_id: string | null;
   ilink_bot_id: string | null;

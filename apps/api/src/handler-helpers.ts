@@ -38,8 +38,15 @@ export function badRequest(message: string): Response {
  * never a bespoke per-handler mapping. */
 export function wireErrorResponse(error: WireError): Response {
   const code = WIRE_TO_API_ERROR_CODE[error.code];
-  const err = buildApiError(code, error.detail !== undefined ? { message: error.detail } : {});
-  return jsonError(err.status, err.body);
+  const options = {
+    ...(error.detail !== undefined ? { message: error.detail } : {}),
+    ...(error.retryAfterMs !== undefined ? { details: { retry_after_ms: error.retryAfterMs } } : {}),
+  };
+  const err = buildApiError(code, options);
+  const headers = error.retryAfterMs === undefined
+    ? undefined
+    : { "Retry-After": String(Math.max(1, Math.ceil(error.retryAfterMs / 1_000))) };
+  return jsonError(err.status, err.body, headers);
 }
 
 export function jsonOk(status: number, body: unknown, headers?: Record<string, string>): Response {

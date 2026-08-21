@@ -117,8 +117,8 @@ export function clearHandlersForTesting(): void {
 
 /** Exported so route handlers (T4.2+) can render a `buildApiError()` result
  * without re-implementing the same two-line `Response` wrapper. */
-export function jsonError(status: number, body: unknown): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+export function jsonError(status: number, body: unknown, headers?: Record<string, string>): Response {
+  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
 }
 
 export async function handleRequest(request: Request, env: Env): Promise<Response> {

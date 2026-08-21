@@ -33,11 +33,11 @@ export async function insertClient(db: D1Database, row: ClientRow): Promise<void
   await db
     .prepare(
       `INSERT INTO clients (
-        id, user_id, platform, status, label, credential_blob, key_id,
+        id, user_id, platform, status, label, send_rate_limit_per_minute, credential_blob, key_id,
         ilink_bot_id, ilink_user_id, base_url, get_updates_buf, allow_from,
         last_successful_poll_at, consecutive_failures, last_error_code, health_updated_at,
         created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
       row.id,
@@ -45,6 +45,7 @@ export async function insertClient(db: D1Database, row: ClientRow): Promise<void
       row.platform,
       row.status,
       row.label,
+      row.send_rate_limit_per_minute ?? null,
       row.credential_blob,
       row.key_id,
       row.ilink_bot_id,

@@ -148,6 +148,17 @@ async function seedQueuedSend(): Promise<{ adapter: MockAdapter; envelope: strin
 }
 
 describe("handleOutboundQueueBatch", () => {
+  it("keeps a rate-limited queued send retryable instead of acknowledging or dropping it", async () => {
+    await env.DB.prepare("UPDATE clients SET send_rate_limit_per_minute = 1 WHERE id = ?").bind(clientId).run();
+    const { envelope, idempotencyKey } = await seedQueuedSend();
+    const delivery = await runBatch([{ body: envelope, attempts: 1 }], fakeDlq());
+    expect(delivery.retryMessages).toHaveLength(1);
+    expect(delivery.explicitAcks).toHaveLength(0);
+    const row = await env.DB.prepare("SELECT status FROM messages WHERE client_id = ? AND idempotency_key = ?")
+      .bind(clientId, idempotencyKey).first<{ status: string }>();
+    expect(row?.status).toBe("queued");
+  });
+
   it("an adapter failing its first two (queue-level) attempts yields exactly one delivered message and a final 'sent' status, reusing the idempotency_key throughout", async () => {
     const { adapter, envelope, idempotencyKey } = await seedQueuedSend();
     const dlq = fakeDlq();
