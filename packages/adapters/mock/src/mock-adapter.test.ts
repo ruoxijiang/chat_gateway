@@ -171,6 +171,16 @@ describe("MockAdapter — adapter-specific behavior beyond the shared conformanc
     await expect(adapter.pollOnce("5")).resolves.toEqual({ cursor: "5", delivered: 0 });
   });
 
+  it("rejects without returning an advanced cursor when an async inbound handoff fails", async () => {
+    const adapter = new MockAdapter();
+    const message = { conversationExternalId: "c", conversationType: "direct" as const, fromContactExternalId: "u", content: { type: "text" as const, text: "x" }, receivedAt: 0 };
+    adapter.scriptPollCycles([[message]]);
+    const failure = new Error("queue persistence failed");
+    adapter.onInboundMessage(async () => Promise.reject(failure));
+
+    await expect(adapter.pollOnce(null)).rejects.toBe(failure);
+  });
+
   it("pollOnce treats a cursor it did not itself mint as an unknown-but-not-malformed quiet cycle", async () => {
     const adapter = new MockAdapter();
     adapter.scriptPollCycles([[{ conversationExternalId: "c", conversationType: "direct", fromContactExternalId: "u", content: { type: "text", text: "x" }, receivedAt: 0 }]]);

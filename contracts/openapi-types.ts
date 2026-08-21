@@ -127,7 +127,7 @@ export interface paths {
         put?: never;
         /**
          * Send a message into an already-observed conversation
-         * @description Replies within `{id}`, which the gateway must already have observed (§2/§8 — there is no way to originate a conversation). Maps to the adapter's `sendMessage(conversationId, content, idempotencyKey)`; the conversation's `context_token` is threaded by the Durable Object from the last inbound message, never supplied by the caller.
+         * @description Replies within `{id}`, which the gateway must already have observed (§2/§8 — there is no way to originate a conversation). Maps to the adapter's `sendMessage(replyTarget, content, idempotencyKey)`. The Durable Object builds that authoritative reply target from the observed conversation's current context and platform identifiers; neither is supplied by the caller.
          *
          *     Accepted sends are enqueued (§10), so the success status is `202` and the returned `Message.status` is `queued`. `Idempotency-Key` is **required**, not optional: the outbound queue retries, and retries reuse the key (§5/§6/§10). Replaying the same key with the same body returns the same `Message` and does not send twice; replaying it with a *different* body is `409 idempotency_key_conflict`.
          *

@@ -289,7 +289,11 @@ export class MockAdapter implements PlatformAdapter {
     for (const message of messages) {
       this.upsertFromInbound(message);
       for (const handler of this.inboundHandlers) {
-        handler(message);
+        // Pull adapters may advance their durable upstream cursor only after
+        // every inbound handoff has persisted. In particular, the DO's queue
+        // producer can reject; returning the next cursor here would then
+        // permanently skip this platform message on the next poll.
+        await handler(message);
       }
     }
     return { cursor: String(index + 1), delivered: messages.length };
