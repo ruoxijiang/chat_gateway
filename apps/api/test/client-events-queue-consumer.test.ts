@@ -49,7 +49,7 @@ function envelope(): ClientNeedsReauthEventEnvelope {
 
 async function run(body: string, dlq: ReturnType<typeof fakeDlq>, attempts = 1, fetchImpl?: typeof fetch) {
   const batch = createMessageBatch<string>("chat-gateway-client-events-dev", [
-    { id: "client-event-queue-message", timestamp: new Date(), attempts, body },
+    { id: "client-event-queue-message", timestamp: new Date(1_760_000_000_123), attempts, body },
   ]);
   const ctx = createExecutionContext();
   await handleClientEventsQueueBatch(batch, testEnv(dlq, fetchImpl));
@@ -108,6 +108,7 @@ describe("T6.1 client-events queue consumer", () => {
         since: 1_760_000_000_000,
         lastErrorCode: "-14",
         reauthCooldownUntil: 1_760_003_600_000,
+        reauthUrl: "/clients/client-1/repair",
         notificationPolicy: "webhook-only-no-gateway-email",
       },
     });
@@ -126,7 +127,13 @@ describe("T6.1 client-events queue consumer", () => {
     const final = await run(JSON.stringify(envelope()), dlq, 3, failingFetch);
     expect(final.explicitAcks).toHaveLength(1);
     expect(dlq.sent).toHaveLength(1);
-    expect(dlq.sent[0]).toMatchObject({ stage: "webhook", sourceQueue: "chat-gateway-client-events", dlqQueue: "chat-gateway-client-events-dlq", attempts: 3 });
+    expect(dlq.sent[0]).toMatchObject({
+      stage: "webhook",
+      sourceQueue: "chat-gateway-client-events",
+      dlqQueue: "chat-gateway-client-events-dlq",
+      attempts: 3,
+      firstAttemptAt: 1_760_000_000_123,
+    });
     const subscription = await env.DB.prepare("SELECT active FROM webhook_subscriptions WHERE id = ?").bind(subscriptionId).first<{ active: number }>();
     expect(subscription?.active).toBe(0);
   });

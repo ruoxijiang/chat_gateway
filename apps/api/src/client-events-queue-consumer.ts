@@ -36,7 +36,7 @@ function isClientNeedsReauthEvent(value: unknown): value is ClientNeedsReauthEve
     typeof event.occurredAt === "number" && typeof event.reauthCooldownUntil === "number";
 }
 
-async function sendToDlq(env: ClientEventsQueueConsumerEnv, raw: string, decoded: ClientNeedsReauthEventEnvelope | undefined, attempts: number, stage: "decode" | "validate" | "webhook"): Promise<void> {
+async function sendToDlq(env: ClientEventsQueueConsumerEnv, raw: string, decoded: ClientNeedsReauthEventEnvelope | undefined, attempts: number, firstAttemptAt: number, stage: "decode" | "validate" | "webhook"): Promise<void> {
   const envelope: DeadLetterEnvelope<ClientNeedsReauthEventEnvelope> = {
     v: WIRE_VERSION,
     kind: "dead_letter",
@@ -45,7 +45,7 @@ async function sendToDlq(env: ClientEventsQueueConsumerEnv, raw: string, decoded
     dlqQueue: QUEUE_NAMES.clientEventsDlq,
     deadLetteredAt: Date.now(),
     attempts,
-    firstAttemptAt: Date.now(),
+    firstAttemptAt,
     lastAttemptAt: Date.now(),
     stage,
     failure: stage === "webhook"
@@ -57,14 +57,15 @@ async function sendToDlq(env: ClientEventsQueueConsumerEnv, raw: string, decoded
 }
 
 async function consumeOne(message: Message<string>, env: ClientEventsQueueConsumerEnv): Promise<void> {
+  const firstAttemptAt = message.timestamp.getTime();
   let decoded: unknown;
   try { decoded = JSON.parse(message.body); } catch {
-    await sendToDlq(env, message.body, undefined, message.attempts, "decode");
+    await sendToDlq(env, message.body, undefined, message.attempts, firstAttemptAt, "decode");
     message.ack();
     return;
   }
   if (!isClientNeedsReauthEvent(decoded)) {
-    await sendToDlq(env, message.body, undefined, message.attempts, "validate");
+    await sendToDlq(env, message.body, undefined, message.attempts, firstAttemptAt, "validate");
     message.ack();
     return;
   }
@@ -81,9 +82,10 @@ async function consumeOne(message: Message<string>, env: ClientEventsQueueConsum
         since: decoded.occurredAt,
         lastErrorCode: decoded.lastErrorCode,
         reauthCooldownUntil: decoded.reauthCooldownUntil,
-        // UI deployment origin is environment-owned; this same-origin path
-        // remains a safe deep-link target when the UI is mounted there.
-        reauthUrl: `/v1/clients/${encodeURIComponent(decoded.clientId)}/pairing/events`,
+        // This is a UI SPA route, not the API's read-only pairing-event
+        // stream. T10.3 owns the screen behind it; the stable route lets a
+        // subscriber hand the user directly to that re-pair flow meanwhile.
+        reauthUrl: `/clients/${encodeURIComponent(decoded.clientId)}/repair`,
         notificationPolicy: "webhook-only-no-gateway-email",
       },
     }, env, message.attempts);
@@ -91,7 +93,7 @@ async function consumeOne(message: Message<string>, env: ClientEventsQueueConsum
   } catch (error) {
     if (message.attempts >= MAX_ATTEMPTS) {
       if (error instanceof WebhookDeliveryError) await disableFailedWebhookSubscriptions(env, error.subscriptionIds);
-      await sendToDlq(env, message.body, decoded, message.attempts, "webhook");
+      await sendToDlq(env, message.body, decoded, message.attempts, firstAttemptAt, "webhook");
       message.ack();
       return;
     }
