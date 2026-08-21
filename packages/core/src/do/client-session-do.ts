@@ -288,6 +288,10 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
    * interleave at awaits, so storage's read-your-writes guarantee alone is
    * insufficient for two different idempotency keys arriving together. */
   private rateLimitUpdateChain: Promise<void> = Promise.resolve();
+  /** Status transitions can await adapter/user/outbox work. Serialize the
+   * whole transition—not just a storage write—so a stale poll result cannot
+   * overwrite a concurrent disconnect or reconnect once it resumes. */
+  private statusTransitionChain: Promise<void> = Promise.resolve();
   /** Test seam for the fallible D1 half of a status transition. The durable
    * outbox must be recorded before this writer runs (T6.4). */
   private clientStatusWriter: typeof updateClientStatus = updateClientStatus;
@@ -787,6 +791,15 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
   private async setStatus(
     state: ClientStatusState,
     options: { emitReauthEvent?: boolean } = {},
+  ): Promise<void> {
+    const transition = this.statusTransitionChain.then(() => this.applyStatusTransition(state, options));
+    this.statusTransitionChain = transition.catch(() => undefined);
+    await transition;
+  }
+
+  private async applyStatusTransition(
+    state: ClientStatusState,
+    options: { emitReauthEvent?: boolean },
   ): Promise<void> {
     const changed = state !== this.status;
     const wasConnected = this.status === "connected";
