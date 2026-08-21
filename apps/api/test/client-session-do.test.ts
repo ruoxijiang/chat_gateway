@@ -825,6 +825,27 @@ describe("WeChat reauthentication health transition (T5.6)", () => {
     expect(send).toMatchObject({ ok: false, error: { code: "client_needs_reauth", retryable: false } });
   });
 
+  it("publishes the durable reauth event even when the denormalised D1 status write fails", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    const adapter = new MockAdapter();
+    const events: string[] = [];
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => {
+      instance.configureAdapterFactory(() => adapter);
+      instance.setClientEventsQueueForTesting({ send: async (body: string) => { events.push(body); return {} as QueueSendResponse; } });
+    });
+    await stub.connectClient({ clientId, reason: "user_request" });
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => {
+      instance.setClientStatusWriterForTesting(async () => { throw new Error("simulated D1 status outage"); });
+    });
+    adapter.injectPollFailure(Object.assign(new Error("expired"), { errcode: -14 }));
+    await expect(runDurableObjectAlarm(stub)).rejects.toThrow("simulated D1 status outage");
+    expect(events).toHaveLength(1);
+    expect(JSON.parse(events[0]!)).toMatchObject({ kind: "client_needs_reauth", clientId });
+    await expect(runDurableObjectAlarm(stub)).resolves.toBe(false);
+    expect(events).toHaveLength(1);
+  });
+
   it("keeps a stable pending lifecycle event and retries it after a queue failure", async () => {
     await seedClient();
     const stub = stubFor(clientId);

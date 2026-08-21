@@ -288,6 +288,9 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
    * interleave at awaits, so storage's read-your-writes guarantee alone is
    * insufficient for two different idempotency keys arriving together. */
   private rateLimitUpdateChain: Promise<void> = Promise.resolve();
+  /** Test seam for the fallible D1 half of a status transition. The durable
+   * outbox must be recorded before this writer runs (T6.4). */
+  private clientStatusWriter: typeof updateClientStatus = updateClientStatus;
   private adapterFactory: (platform: Platform) => PlatformAdapter = () => {
     throw new Error(
       "ClientSessionDO: no PlatformAdapterFactory registered. A production subclass must call " +
@@ -384,6 +387,10 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
 
   setClientEventsQueueForTesting(queue: Pick<Queue<string>, "send">): void {
     this.clientEventsQueueOverride = queue;
+  }
+
+  setClientStatusWriterForTesting(writer: typeof updateClientStatus): void {
+    this.clientStatusWriter = writer;
   }
 
   setMediaKeyRingForTesting(keyRing: KeyRing): void {
@@ -780,10 +787,13 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     this.status = state;
     if (state === "connected") this.health.reauthCooldownUntil = null;
     await this.ctx.storage.put("status", state);
-    if (this.clientId) {
-      await updateClientStatus(this.env.DB, this.clientId, state, Date.now());
-    }
+    // The event is an independently durable outbox item. Persist it before
+    // D1's denormalised status write: a D1 outage must not turn an already
+    // committed needs_reauth transition into a permanently silent one.
     if (changed && state === "needs_reauth") await this.createAndFlushNeedsReauthEvent();
+    if (this.clientId) {
+      await this.clientStatusWriter(this.env.DB, this.clientId, state, Date.now());
+    }
     await this.persistHealth(changed);
     // T3.3: the alarm loop only makes sense for a connected client — there
     // is no adapter session to poll otherwise (design-spec §4.1/§4.2).
