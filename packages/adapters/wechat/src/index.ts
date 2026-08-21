@@ -23,4 +23,4 @@ export {
 export { parseInboundMessage, type InboundParseResult } from "./inbound-parser.js";
 export { IlinkPollError, pollInboundOnce, type InboundPollerOptions, type InboundPollResult } from "./inbound-poller.js";
 export { WechatInboundChannel, type WechatInboundChannelOptions } from "./wechat-inbound-channel.js";
-export { UnobservedConversationError, WechatOutboundSender, type FileReply, type ReplyContext, type WechatOutboundSenderOptions } from "./outbound-sender.js";
+export { UnobservedConversationError, WechatOutboundSender, type FileReply, type WechatOutboundSenderOptions } from "./outbound-sender.js";
