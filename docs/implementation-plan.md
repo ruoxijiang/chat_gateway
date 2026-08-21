@@ -555,7 +555,7 @@ plan §4. ~1 week; independently reviewable, so parallelisable across people.
     (rehydrating a paired client after eviction). `PairingEvent` is
     platform-agnostic; its WeChat-shaped concrete union lives in C1.5b.
     **DEVIATION**: amend spec §6's interface accordingly, per `CLAUDE.md` §4.
-  - **`setTyping(conversationId, on: boolean): Promise<void>`**, gated by
+  - **`setTyping(replyTarget, on: boolean): Promise<void>`**, gated by
     `capabilities.typing`. v1 declared the capability with no method to satisfy
     it anywhere in the stack, while T5.3d asserted it was satisfied. Either this
     method plus C1.2's endpoint exists, or `capabilities.typing` and that

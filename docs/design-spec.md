@@ -335,7 +335,7 @@ practice always, an `AsyncIterable` over `contracts/pairing-events.ts`'s
 and demotes `connect()` to
 restoring an already-paired client from stored credentials after a DO
 eviction (plan §4.1), not the pairing flow itself. It also adds
-`setTyping(conversationId, on): Promise<void>`, satisfying the
+`setTyping(replyTarget, on): Promise<void>`, satisfying the
 capability flag that previously had no matching method. Evidence: the
 v0.1 spec review and the v2→v2.1 plan revision both independently flagged
 `connect()`'s original signature as unimplementable for the same reason
@@ -538,7 +538,7 @@ earlier text of this section listed neither, while §6 declared
 `capabilities.typing: true` for WeChat and §11 required pairing progress
 over SSE, so the surface this section claimed to be "representative" of had
 no way to reach either. What changed: C1.3 resolved the typing asymmetry by
-adding `setTyping(conversationId, on)` to the adapter interface rather than
+adding `setTyping(replyTarget, on)` to the adapter interface rather than
 deleting the capability (the contract review's explicit choice between the
 two, recorded there), which leaves this endpoint as the only way to reach
 that method from outside the client DO; and §11's pairing state machine —

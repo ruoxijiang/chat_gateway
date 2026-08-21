@@ -567,7 +567,7 @@ paths:
         **DEVIATION from design-spec §8 (added by C1.2, spec amended in the
         same change).** §8 listed no typing endpoint even though §6 declares
         `capabilities.typing: true` for WeChat; C1.3 resolved that asymmetry
-        by adding `setTyping(conversationId, on)` to the adapter rather than
+        by adding `setTyping(replyTarget, on)` to the adapter rather than
         deleting the capability, which leaves this endpoint as the only way
         to reach it from outside the DO.
 
@@ -2268,7 +2268,7 @@ components:
       properties:
         on:
           type: boolean
-          description: Maps to `setTyping(conversationId, on)` (C1.3).
+          description: Maps to `setTyping(replyTarget, on)` (C1.3).
 
     MediaUploadRequest:
       type: object

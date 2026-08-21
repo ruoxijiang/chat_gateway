@@ -154,7 +154,7 @@ export interface paths {
         put?: never;
         /**
          * Set the typing indicator on or off
-         * @description **DEVIATION from design-spec §8 (added by C1.2, spec amended in the same change).** §8 listed no typing endpoint even though §6 declares `capabilities.typing: true` for WeChat; C1.3 resolved that asymmetry by adding `setTyping(conversationId, on)` to the adapter rather than deleting the capability, which leaves this endpoint as the only way to reach it from outside the DO.
+         * @description **DEVIATION from design-spec §8 (added by C1.2, spec amended in the same change).** §8 listed no typing endpoint even though §6 declares `capabilities.typing: true` for WeChat; C1.3 resolved that asymmetry by adding `setTyping(replyTarget, on)` to the adapter rather than deleting the capability, which leaves this endpoint as the only way to reach it from outside the DO.
          *
          *     Maps 1:1 to the adapter's `setTyping`. Returns `501 capability_unsupported` when the client's adapter reports `capabilities.typing: false` — this route is the reason that 501 exists as a first-class error (§6).
          *
@@ -788,7 +788,7 @@ export interface components {
             content: components["schemas"]["TextContentInput"] | components["schemas"]["AttachmentContentInput"];
         };
         TypingRequest: {
-            /** @description Maps to `setTyping(conversationId, on)` (C1.3). */
+            /** @description Maps to `setTyping(replyTarget, on)` (C1.3). */
             on: boolean;
         };
         MediaUploadRequest: {
