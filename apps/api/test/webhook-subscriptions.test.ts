@@ -70,4 +70,12 @@ describe("T6.2 webhook subscription interest wiring", () => {
     await disableFailedWebhookSubscriptionsAndSync({ DB: env.DB, CLIENT_SESSION: env.CLIENT_SESSION }, [subscriptionId]);
     expect(await stub.getHealth({ clientId })).toMatchObject({ ok: true, health: { pollTier: "idle" } });
   });
+
+  it("reconciles stale attached interest after a lifecycle fan-out failure", async () => {
+    const stub = await seedClient();
+    // This is the durable state left behind if D1 commits an automatic
+    // disable but its subsequent setWebhookInterest(false) RPC is lost.
+    await expect(stub.setWebhookInterest({ clientId, attached: true })).resolves.toMatchObject({ ok: true });
+    expect(await stub.getHealth({ clientId })).toMatchObject({ ok: true, health: { pollTier: "idle" } });
+  });
 });

@@ -71,6 +71,7 @@ import {
   getClient,
   getAttachment,
   getConversation,
+  listActiveWebhookSubscriptions,
   getMessageByIdempotencyKey,
   insertMessage,
   markOutboundFailedIfQueued,
@@ -491,6 +492,28 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     return { expiresAt: this.webhookInterest ? Number.MAX_SAFE_INTEGER : this.interestExpiresAt };
   }
 
+  /**
+   * Webhook lifecycle fan-out is deliberately eager so a subscription change
+   * takes effect immediately. D1 nevertheless remains the source of truth:
+   * a worker can commit the subscription mutation and then lose its RPC to
+   * this DO. Reconcile at the durable boundaries below so that partial
+   * fan-out failure converges instead of leaving a client hot (or idle)
+   * indefinitely.
+   */
+  private async reconcileWebhookInterestFromD1(): Promise<void> {
+    const userId = await this.resolveUserId();
+    if (!userId) return;
+    const attached = (await listActiveWebhookSubscriptions(this.env.DB, userId)).length > 0;
+    if (attached === this.webhookInterest) return;
+
+    this.webhookInterest = attached;
+    await this.ctx.storage.put("webhookInterest", attached);
+    SafeLogger.info("ClientSessionDO: reconciled webhook subscription interest", {
+      clientId: this.clientId,
+      attached,
+    });
+  }
+
   /** Select from the client row's persisted platform, never from a route
    * parameter or a default. This is the composition boundary that prevents a
    * future platform row from silently speaking WeChat's protocol. */
@@ -719,6 +742,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     // failed nondeterministically until this was changed from `Date.now()`
     // to a computed delay).
     if (state === "connected" && !wasConnected) {
+      await this.reconcileWebhookInterestFromD1();
       const plan = nextPollPlan(this.schedulerState(), Date.now(), this.interestState());
       const nextPollAt = Date.now() + plan.cadenceMs;
       this.health.nextPollAt = nextPollAt;
@@ -1236,6 +1260,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     await this.ready;
     const mismatch = this.clientIdMismatch<GetHealthOk>(args.clientId);
     if (mismatch) return mismatch;
+    await this.reconcileWebhookInterestFromD1();
 
     const health: ClientHealth = {
       clientId: args.clientId,
@@ -1348,6 +1373,8 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
       // status change should not itself try to poll.
       return;
     }
+
+    await this.reconcileWebhookInterestFromD1();
 
     const adapter = await this.getOrCreateAdapter();
     // Deliberately NOT captured once and reused for both the firing plan
