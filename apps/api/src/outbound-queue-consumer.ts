@@ -235,7 +235,12 @@ async function consumeOne(message: Message<string>, env: OutboundQueueConsumerEn
       return;
     }
 
-    if (!result.error.retryable || message.attempts >= MAX_ATTEMPTS) {
+    // A rate limit is capacity waiting, not a failed delivery attempt: its
+    // precise reset time can outlast this queue's generic platform-failure
+    // budget. Preserve the envelope and ask Queues to redeliver after the
+    // DO's authoritative permit time rather than DLQing it at attempt 3.
+    const rateLimited = result.error.code === "rate_limited";
+    if (!result.error.retryable || (!rateLimited && message.attempts >= MAX_ATTEMPTS)) {
       await giveUp(env, message, envelope, result.error, firstAttemptAt);
       return;
     }
@@ -243,6 +248,10 @@ async function consumeOne(message: Message<string>, env: OutboundQueueConsumerEn
     SafeLogger.warn("outbound-queue-consumer: send failed, retrying", {
       detail: result.error.detail,
     });
+    if (rateLimited && result.error.retryAfterMs !== undefined) {
+      message.retry({ delaySeconds: Math.max(1, Math.ceil(result.error.retryAfterMs / 1_000)) });
+      return;
+    }
     message.retry();
   } catch (e) {
     SafeLogger.warn("outbound-queue-consumer: RPC threw, retrying", {
