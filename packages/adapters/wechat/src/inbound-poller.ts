@@ -1,0 +1,39 @@
+/** T5.3 one-cycle inbound bridge. The ClientSessionDO schedules it through
+ * PlatformAdapter.pollOnce; no background loop lives in the adapter. */
+import type { InboundMessage } from "@chat-gateway/contracts/adapter";
+import type { IlinkTransport } from "@chat-gateway/contracts/adapter-wechat-transport";
+import { parseInboundMessage } from "./inbound-parser.js";
+
+export interface InboundPollerOptions {
+  transport: IlinkTransport;
+  allowFrom: ReadonlySet<string>;
+  onInboundMessage(message: InboundMessage): void;
+  onUnauthorizedDrop(fromUserId: string): void;
+  now?: () => number;
+}
+
+export interface InboundPollResult {
+  cursor: string | null;
+  delivered: number;
+  longPollingTimeoutMs?: number;
+}
+
+export async function pollInboundOnce(cursor: string | null, options: InboundPollerOptions): Promise<InboundPollResult> {
+  const response = await options.transport.getUpdates(cursor ?? "");
+  let delivered = 0;
+  for (const raw of response.msgs ?? []) {
+    if (raw.from_user_id && !options.allowFrom.has(raw.from_user_id)) {
+      options.onUnauthorizedDrop(raw.from_user_id);
+      continue;
+    }
+    const parsed = parseInboundMessage(raw, (options.now ?? Date.now)());
+    if (parsed.kind !== "message") continue;
+    options.onInboundMessage(parsed.message);
+    delivered += 1;
+  }
+  return {
+    cursor: response.get_updates_buf ?? cursor,
+    delivered,
+    longPollingTimeoutMs: response.longpolling_timeout_ms,
+  };
+}

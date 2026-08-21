@@ -148,6 +148,9 @@ export interface WeixinInboundMessage {
   to_user_id?: string;
   group_id?: string;
   message_type?: number;
+  /** NEW=0, GENERATING=1, FINISH=2 in the observed protocol. A generating
+   * item is not yet a stable inbound message and T5.3 deliberately defers it. */
+  message_state?: number;
   context_token?: string;
   item_list?: WeixinMessageItem[];
 }

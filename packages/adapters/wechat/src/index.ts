@@ -20,3 +20,6 @@ export {
   type PairingDriverStore,
   type WechatPairingSessionOptions,
 } from "./wechat-pairing-session.js";
+export { parseInboundMessage, type InboundParseResult } from "./inbound-parser.js";
+export { pollInboundOnce, type InboundPollerOptions, type InboundPollResult } from "./inbound-poller.js";
+export { WechatInboundChannel, type WechatInboundChannelOptions } from "./wechat-inbound-channel.js";
