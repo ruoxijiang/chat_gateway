@@ -125,7 +125,6 @@ export class WechatPairingSession implements PairingSession {
       }
     }
     if (result.sseEvent) {
-      this.queue.push(result.sseEvent);
       if (result.state.phase === "terminal") {
         try {
           await this.options.store.clear();
@@ -133,7 +132,10 @@ export class WechatPairingSession implements PairingSession {
           await this.failStorage();
           return;
         }
+        this.queue.push(result.sseEvent);
         this.queue.close();
+      } else {
+        this.queue.push(result.sseEvent);
       }
     }
     for (const effect of result.effects) {
