@@ -403,7 +403,10 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
    * not any RPC this task builds. */
   async setStatusForTesting(status: ClientStatusState): Promise<void> {
     await this.ready;
-    await this.setStatus(status);
+    // Existing tests use this to place a client in a state without
+    // synthesising the real upstream transition prerequisites (notably the
+    // reauth cooldown). Production calls retain the required outbox event.
+    await this.setStatus(status, { emitReauthEvent: false });
   }
 
   async setRateLimitCountersForTesting(counters: RateLimitCounters): Promise<void> {
@@ -781,16 +784,31 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     }
   }
 
-  private async setStatus(state: ClientStatusState): Promise<void> {
+  private async setStatus(
+    state: ClientStatusState,
+    options: { emitReauthEvent?: boolean } = {},
+  ): Promise<void> {
     const changed = state !== this.status;
     const wasConnected = this.status === "connected";
+    const reauthEvent = options.emitReauthEvent !== false && changed && state === "needs_reauth"
+      ? await this.prepareNeedsReauthEvent()
+      : undefined;
+    const nextPendingEvents = reauthEvent
+      ? [...this.pendingReauthEvents, reauthEvent]
+      : this.pendingReauthEvents;
+    // Status + outbox are one durable fact. Never commit `needs_reauth`
+    // without its matching notification event: an eviction in the gap would
+    // otherwise leave future alarms no way to discover the missing event.
+    await this.ctx.storage.transaction(async (txn) => {
+      await txn.put("status", state);
+      if (reauthEvent) await txn.put("pendingReauthEvents", nextPendingEvents);
+    });
     this.status = state;
+    this.pendingReauthEvents = nextPendingEvents;
     if (state === "connected") this.health.reauthCooldownUntil = null;
-    await this.ctx.storage.put("status", state);
-    // The event is an independently durable outbox item. Persist it before
-    // D1's denormalised status write: a D1 outage must not turn an already
-    // committed needs_reauth transition into a permanently silent one.
-    if (changed && state === "needs_reauth") await this.createAndFlushNeedsReauthEvent();
+    // The event is now durable before D1's denormalised status write: a D1
+    // outage must not turn an already committed transition into silence.
+    if (reauthEvent) await this.flushNeedsReauthEvent();
     if (this.clientId) {
       await this.clientStatusWriter(this.env.DB, this.clientId, state, Date.now());
     }
@@ -837,18 +855,18 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     if (this.pendingReauthEvents.length > 0) await this.ctx.storage.setAlarm(Date.now() + 60_000);
   }
 
-  private async createAndFlushNeedsReauthEvent(): Promise<void> {
-    if (!this.clientId || !this.health.reauthCooldownUntil) return;
+  private async prepareNeedsReauthEvent(): Promise<PendingReauthEvent> {
+    if (!this.clientId || !this.health.reauthCooldownUntil) {
+      throw new Error("cannot enter needs_reauth without an established client and cooldown");
+    }
     const userId = await this.resolveUserId();
-    if (!userId) return;
+    if (!userId) throw new Error("cannot enter needs_reauth without a resolved user");
     const adapter = await this.getOrCreateAdapter();
-    this.pendingReauthEvents.push({
+    return {
       eventId: crypto.randomUUID(), clientId: this.clientId, userId,
       platform: adapter.platform, occurredAt: Date.now(), lastErrorCode: this.health.lastErrorCode,
       reauthCooldownUntil: this.health.reauthCooldownUntil,
-    });
-    await this.ctx.storage.put("pendingReauthEvents", this.pendingReauthEvents);
-    await this.flushNeedsReauthEvent();
+    };
   }
 
   private async flushNeedsReauthEvent(): Promise<void> {
