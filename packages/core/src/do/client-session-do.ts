@@ -73,6 +73,7 @@ import {
   markOutboundSentIfQueued,
   updateClientHealth,
   updateClientStatus,
+  updateAttachmentPlatformRef,
 } from "../db/repository.js";
 import { decrypt } from "../crypto/decrypt.js";
 import { encryptCredential } from "../crypto/encrypt.js";
@@ -117,6 +118,10 @@ declare global {
        *  caller immediately. Same `contentType: "text"` reasoning as
        *  `INBOUND_QUEUE` above. */
       OUTBOUND_QUEUE: Queue<string>;
+      /** The owning DO reads a persisted attachment only when a platform
+       * requires recipient-bound media preparation immediately before send.
+       * The API worker still owns the initial upload/R2 write. */
+      MEDIA: R2Bucket;
     }
   }
 }
@@ -271,6 +276,9 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
    * there are exactly two queues this DO ever produces to and a map would
    * only add an unchecked string key for no benefit. */
   private outboundQueueOverride: Pick<Queue<string>, "send"> | undefined;
+  /** Test seam for encrypted attachment-reference assertions. Production uses
+   * the Worker secret exclusively; tests must not need to mutate `env`. */
+  private mediaKeyRingOverride: KeyRing | undefined;
 
   constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
     super(ctx, env);
@@ -327,6 +335,10 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
    * `outboundQueueOverride`'s header. */
   setOutboundQueueForTesting(queue: Pick<Queue<string>, "send">): void {
     this.outboundQueueOverride = queue;
+  }
+
+  setMediaKeyRingForTesting(keyRing: KeyRing): void {
+    this.mediaKeyRingOverride = keyRing;
   }
 
   /** Forces a status transition without going through connectClient()'s
@@ -816,12 +828,13 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     const adapter = this.getOrCreateAdapter();
     const messageId = crypto.randomUUID();
     try {
-      const receipt = await adapter.sendMessage({
+      const target = {
         conversationExternalId: conversation.external_id,
         conversationType: conversation.type,
         contextToken: conversation.context_token,
         replyToUserExternalId: conversation.reply_to_user_id,
-      }, await this.resolveAttachmentPlatformRef(args.content), args.idempotencyKey);
+      } as const;
+      const receipt = await adapter.sendMessage(target, await this.prepareOutboundAttachment(adapter, target, args.content), args.idempotencyKey);
       await insertMessage(this.env.DB, {
         id: messageId,
         conversation_id: args.conversationId,
@@ -1020,12 +1033,13 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
 
     const adapter = this.getOrCreateAdapter();
     try {
-      const receipt = await adapter.sendMessage({
+      const target = {
         conversationExternalId: conversation.external_id,
         conversationType: conversation.type,
         contextToken: conversation.context_token,
         replyToUserExternalId: conversation.reply_to_user_id,
-      }, await this.resolveAttachmentPlatformRef(args.content), args.idempotencyKey);
+      } as const;
+      const receipt = await adapter.sendMessage(target, await this.prepareOutboundAttachment(adapter, target, args.content), args.idempotencyKey);
       const delivered = await markOutboundSentIfQueued(
         this.env.DB,
         args.clientId,
@@ -1432,6 +1446,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
   }
 
   private mediaKeyRing(): KeyRing {
+    if (this.mediaKeyRingOverride) return this.mediaKeyRingOverride;
     const masterKey = (this.env as unknown as { MASTER_KEY?: string }).MASTER_KEY;
     if (!masterKey) throw new Error("MASTER_KEY is required to encrypt WeChat media references");
     return { v1: masterKey };
@@ -1443,5 +1458,50 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     if (!attachment?.platform_ref_blob || !attachment.key_id) return content;
     const platformRef = await decrypt(new Uint8Array(attachment.platform_ref_blob), attachment.key_id, this.mediaKeyRing());
     return { ...content, attachment: { ...content.attachment, platformRef } };
+  }
+
+  /** Resolves the D1 attachment record rather than trusting a caller's R2
+   * metadata, lets the adapter perform a recipient-bound CDN upload, then
+   * commits the encrypted reference before the actual platform send. This
+   * ordering is what makes an outbound Queue retry reuse the same CDN object.
+   */
+  private async prepareOutboundAttachment(
+    adapter: PlatformAdapter,
+    target: Parameters<PlatformAdapter["sendMessage"]>[0],
+    content: OutboundContent,
+  ): Promise<OutboundContent> {
+    if (content.type === "text" || !content.attachment.id) return content;
+    const stored = await getAttachment(this.env.DB, content.attachment.id);
+    if (!stored || stored.client_id !== this.clientId) throw new Error("unknown attachment for this client");
+
+    const resolved = await this.resolveAttachmentPlatformRef({
+      ...content,
+      attachment: {
+        id: stored.id,
+        contentType: stored.content_type,
+        sizeBytes: stored.size_bytes,
+        r2Key: stored.r2_key,
+      },
+    });
+    // `resolveAttachmentPlatformRef` is intentionally generic because its
+    // retry caller also handles text. This path began with an attachment;
+    // retain that discriminant after the await for TypeScript and as a guard
+    // against a future resolver regression.
+    if (resolved.type === "text") throw new Error("attachment resolution returned text content");
+    const object = await this.env.MEDIA.get(stored.r2_key);
+    if (!object) throw new Error("attachment bytes are missing from R2");
+    const prepared = await adapter.prepareAttachment(target, resolved.attachment, object.body);
+    if (!prepared.platformRef || prepared.platformRef === resolved.attachment.platformRef) {
+      return { ...resolved, attachment: prepared };
+    }
+    const encrypted = await encryptCredential(prepared.platformRef, this.mediaKeyRing(), "v1");
+    await updateAttachmentPlatformRef(
+      this.env.DB,
+      stored.id,
+      stored.client_id,
+      Uint8Array.from(encrypted.blob).buffer,
+      encrypted.keyId,
+    );
+    return { ...resolved, attachment: prepared };
   }
 }

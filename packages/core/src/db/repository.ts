@@ -425,6 +425,21 @@ export async function getAttachment(db: D1Database, id: string): Promise<Attachm
   return db.prepare("SELECT * FROM attachments WHERE id = ?").bind(id).first<AttachmentRow>();
 }
 
+/** Stores a platform-private attachment reference only after the owning DO
+ * completed the external CDN side effect. The blob is encrypted before this
+ * repository layer receives it; API code must never call this helper. */
+export async function updateAttachmentPlatformRef(
+  db: D1Database,
+  id: string,
+  clientId: string,
+  platformRefBlob: ArrayBuffer,
+  keyId: string,
+): Promise<void> {
+  await db.prepare(
+    "UPDATE attachments SET platform_ref_blob = ?, key_id = ? WHERE id = ? AND client_id = ?",
+  ).bind(platformRefBlob, keyId, id, clientId).run();
+}
+
 export async function insertMessage(db: D1Database, row: MessageRow): Promise<void> {
   await db
     .prepare(

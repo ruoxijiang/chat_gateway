@@ -282,6 +282,21 @@ export interface PlatformAdapter {
   uploadMedia(bytes: ReadableStream, mime: string, attachmentId?: string): Promise<AttachmentRef>;
 
   /**
+   * Performs recipient-bound preparation immediately before an attachment is
+   * sent. Some platforms (WeChat) cannot obtain a CDN upload URL until the
+   * authoritative reply target is known. The owning DO supplies the already
+   * persisted R2 bytes and stores any returned `platformRef` before calling
+   * `sendMessage`, so a later queue retry cannot duplicate the CDN upload.
+   * Adapters without recipient-bound media preparation return the attachment
+   * unchanged.
+   */
+  prepareAttachment(
+    target: ReplyTarget,
+    attachment: AttachmentRef,
+    bytes: ReadableStream,
+  ): Promise<AttachmentRef>;
+
+  /**
    * Typing indicator on/off. Only ever called when `capabilities.typing`
    * is true — an adapter with `typing: false` may throw or no-op if
    * called, since C1.2/C1.4's 501 path is what actually prevents this from

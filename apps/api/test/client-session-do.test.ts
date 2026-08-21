@@ -1,10 +1,10 @@
 import { env } from "cloudflare:workers";
 import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
-import { insertClient, insertConversation, insertUser } from "@chat-gateway/core";
+import { generateMasterKeyMaterial, getAttachment, insertAttachment, insertClient, insertConversation, insertUser } from "@chat-gateway/core";
 import { MockAdapter } from "@chat-gateway/adapter-mock";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { ClientSessionDO } from "@chat-gateway/core";
-import type { InboundMessage } from "@chat-gateway/contracts/adapter";
+import type { AttachmentRef, InboundMessage, OutboundContent, ReplyTarget } from "@chat-gateway/contracts/adapter";
 import type { InboundEventEnvelope, OutboundSendEnvelope } from "@chat-gateway/contracts/wire";
 
 type DebugState = Awaited<ReturnType<ClientSessionDO["getDebugStateForTesting"]>>;
@@ -666,6 +666,64 @@ describe("uploadMedia (T4.3 — see wire.ts's UploadMediaArgs doc comment)", () 
     const bytes = new TextEncoder().encode("x").buffer as ArrayBuffer;
     const result = await stub.uploadMedia({ clientId, attachmentId: crypto.randomUUID(), bytes, mime: "text/plain" });
     expect(result.ok).toBe(true);
+  });
+});
+
+describe("recipient-bound attachment preparation (T5.5)", () => {
+  it("persists an encrypted CDN reference before a failed send is retried", async () => {
+    await seedClient();
+    const attachmentId = crypto.randomUUID();
+    const r2Key = `${clientId}/${attachmentId}`;
+    const bytes = new TextEncoder().encode("recipient-bound media");
+    await env.MEDIA.put(r2Key, bytes, { httpMetadata: { contentType: "text/plain" } });
+    await insertAttachment(env.DB, {
+      id: attachmentId,
+      client_id: clientId,
+      r2_key: r2Key,
+      content_type: "text/plain",
+      size_bytes: bytes.byteLength,
+      platform_ref_blob: null,
+      key_id: null,
+      created_at: Date.now(),
+    });
+
+    class MediaAdapter extends MockAdapter {
+      prepareCalls = 0;
+      sent: OutboundContent[] = [];
+      override async prepareAttachment(_target: ReplyTarget, attachment: AttachmentRef, body: ReadableStream): Promise<AttachmentRef> {
+        this.prepareCalls += 1;
+        if (attachment.platformRef) return attachment;
+        expect(await new Response(body).text()).toBe("recipient-bound media");
+        return { ...attachment, platformRef: JSON.stringify({ fileKey: attachment.id, media: { encrypt_query_param: "cdn-query", aes_key: "YWJj", encrypt_type: 1 } }) };
+      }
+      override async sendMessage(target: ReplyTarget, content: OutboundContent, idempotencyKey: string) {
+        this.sent.push(content);
+        return super.sendMessage(target, content, idempotencyKey);
+      }
+    }
+
+    const adapter = new MediaAdapter();
+    adapter.injectSendFailure(new Error("send after CDN upload failed"));
+    const stub = stubFor(clientId);
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => {
+      instance.configureAdapterFactory(() => adapter);
+      instance.setMediaKeyRingForTesting({ v1: generateMasterKeyMaterial() });
+    });
+    await stub.connectClient({ clientId, reason: "user_request" });
+
+    const content = { type: "file" as const, attachment: { id: attachmentId, contentType: "ignored/by/do", sizeBytes: 0 } };
+    const first = await stub.send({ clientId, conversationId, content, idempotencyKey: "media-retry-key" });
+    expect(first).toMatchObject({ ok: true, queued: true });
+    const stored = await getAttachment(env.DB, attachmentId);
+    expect(stored?.platform_ref_blob).not.toBeNull();
+    expect(stored?.key_id).toBe("v1");
+
+    const retry = await stub.retryOutboundSend({ clientId, conversationId, content, idempotencyKey: "media-retry-key" });
+    expect(retry).toMatchObject({ ok: true, delivered: true });
+    expect(adapter.prepareCalls).toBe(2);
+    expect(adapter.sent[1]?.type).toBe("file");
+    if (adapter.sent[1]?.type !== "file") throw new Error("unreachable");
+    expect(adapter.sent[1].attachment.platformRef).toContain("cdn-query");
   });
 });
 

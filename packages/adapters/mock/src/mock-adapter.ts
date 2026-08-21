@@ -236,6 +236,10 @@ export class MockAdapter implements PlatformAdapter {
     return { contentType: mime, sizeBytes };
   }
 
+  async prepareAttachment(_target: ReplyTarget, attachment: AttachmentRef, _bytes: ReadableStream): Promise<AttachmentRef> {
+    return attachment;
+  }
+
   setTyping(_conversationId: string, on: boolean): Promise<void> {
     if (!this.capabilities.typing) {
       // design-spec §6: "an adapter with typing: false may throw or no-op
