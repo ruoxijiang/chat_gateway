@@ -477,6 +477,18 @@ export interface RegisterInterestArgs {
 
 export type RegisterInterestOk = Record<never, never>;
 
+/** T6.2's durable interest source for a user's active webhook
+ * subscriptions. Unlike a short-lived REST/MCP lease, an attached webhook
+ * remains interested until its final subscription is removed. This internal
+ * fan-out RPC is called by the subscription lifecycle service for each of
+ * the user's clients; callers never choose a platform or a cadence. */
+export interface SetWebhookInterestArgs {
+  clientId: string;
+  attached: boolean;
+}
+
+export type SetWebhookInterestOk = Record<never, never>;
+
 /**
  * §13's per-client health, as one RPC. Field-for-field the `clients` health
  * columns from C1.1 (`last_successful_poll_at`, `consecutive_failures`,
@@ -518,6 +530,10 @@ export interface ClientHealth {
    *  which, combined with `status`, is how an operator tells "idle by
    *  design" (§4.2 ladder) from "stuck". */
   nextPollAt: number | null;
+  /** The currently effective §4.2 demand tier. Unlike `nextPollAt`, this
+   * describes the policy decision itself, so operators can distinguish a
+   * deliberate idle cadence from an unexpectedly quiet client. */
+  pollTier: "hot" | "warm" | "idle";
   incarnation: number;
   /** When `status === 'needs_reauth'`: the end of the reference client's
    *  one-hour all-calls pause (§11). Null otherwise. Present here because
@@ -695,6 +711,11 @@ export interface ClientSessionRpc {
   registerInterest(
     args: RegisterInterestArgs,
   ): Promise<RpcResult<RegisterInterestOk>>;
+
+  /** T6.2's subscription lifecycle fan-out; see `SetWebhookInterestArgs`. */
+  setWebhookInterest(
+    args: SetWebhookInterestArgs,
+  ): Promise<RpcResult<SetWebhookInterestOk>>;
 }
 
 // ----------------------------------------------------------------------------

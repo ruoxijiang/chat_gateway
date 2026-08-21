@@ -545,6 +545,11 @@ export interface components {
          * @enum {string}
          */
         ClientState: "pairing" | "connected" | "disconnected" | "needs_reauth";
+        /**
+         * @description The currently effective §4.2 polling cadence selected by the owning Durable Object. `hot` means an attached webhook subscription or a live short-term interest lease; `warm` is its grace period; `idle` is the cost-saving default when nobody is listening.
+         * @enum {string}
+         */
+        PollTier: "hot" | "warm" | "idle";
         /** @description The adapter's §6 `capabilities` record, surfaced so a caller can tell "this platform can't" from "this call failed" *before* making it. Not a D1 column — read from the adapter at request time. WeChat: `{ roster: false, history: false, typing: true }`. */
         ClientCapabilities: {
             /** @description Can list conversations/contacts live, vs. cache-only. */
@@ -603,6 +608,7 @@ export interface components {
              * @description Epoch ms. Written on status transition and on a throttled interval — never per poll cycle (§4.1/§4.2), so a stale value is expected and is not itself a fault signal.
              */
             health_updated_at?: number | null;
+            poll_tier: components["schemas"]["PollTier"];
             capabilities: components["schemas"]["ClientCapabilities"];
             /** @description Correction (T4.2, 2026-08-19): the live handle `submitVerifyCode` requires (`wire.ts`'s `SubmitVerifyCodeArgs`) — not a D1 column, read from the DO's own in-progress pairing attempt (`ClientHealth.pairingSessionId`). Null whenever there is no live attempt, including immediately after `confirmed`/`failed`. */
             pairing_session_id: string | null;
@@ -1190,6 +1196,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
+            501: components["responses"]["CapabilityUnsupported"];
         };
     };
     getClient: {

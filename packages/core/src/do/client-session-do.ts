@@ -52,6 +52,8 @@ import type {
   SendOk,
   SetTypingArgs,
   SetTypingOk,
+  SetWebhookInterestArgs,
+  SetWebhookInterestOk,
   SubmitVerifyCodeArgs,
   SubmitVerifyCodeOk,
   SubscribePairingArgs,
@@ -246,6 +248,10 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
   /** T3.3: design-spec §4.2's interest TTL — `registerInterest()`'s only
    * effect. `null` = no active registration (idle/warm tier applies). */
   private interestExpiresAt: number | null = null;
+  /** T6.2: a durable subscription is an interest source with no TTL. It is
+   * maintained only by the API subscription lifecycle service, separately
+   * from transient REST/MCP `registerInterest()` leases. */
+  private webhookInterest = false;
 
   // Heap-only state (design-spec/wire.ts: cannot survive eviction, and this
   // is deliberate, not a gap — see pairing-registry.ts's header).
@@ -324,6 +330,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
       this.pendingReauthEvents = (await ctx.storage.get<PendingReauthEvent[]>("pendingReauthEvents")) ?? [];
       this.pollCursor = (await ctx.storage.get<string>("pollCursor")) ?? null;
       this.interestExpiresAt = (await ctx.storage.get<number>("interestExpiresAt")) ?? null;
+      this.webhookInterest = (await ctx.storage.get<boolean>("webhookInterest")) ?? false;
     });
   }
 
@@ -477,7 +484,11 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
   }
 
   private interestState(): InterestState {
-    return { expiresAt: this.interestExpiresAt };
+    // `nextPollPlan` intentionally understands only an expiry timestamp.
+    // A webhook attachment is durable until explicitly detached, so map it
+    // to the largest safe future timestamp rather than inventing a second
+    // ladder implementation or a lease that can quietly expire.
+    return { expiresAt: this.webhookInterest ? Number.MAX_SAFE_INTEGER : this.interestExpiresAt };
   }
 
   /** Select from the client row's persisted platform, never from a route
@@ -1234,6 +1245,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
       lastErrorCode: this.health.lastErrorCode,
       healthUpdatedAt: this.health.healthUpdatedAt,
       nextPollAt: this.health.nextPollAt,
+      pollTier: nextPollPlan(this.schedulerState(), Date.now(), this.interestState()).tier,
       incarnation: this.incarnation,
       reauthCooldownUntil: this.health.reauthCooldownUntil,
       // Correction (T4.2, wire.ts): read live off the adapter, never
@@ -1267,6 +1279,30 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     if (this.status === "connected") {
       await this.ctx.storage.setAlarm(Date.now());
     }
+    return { ok: true };
+  }
+
+  async setWebhookInterest(args: SetWebhookInterestArgs): Promise<RpcResult<SetWebhookInterestOk>> {
+    await this.ready;
+    // A subscription can be attached before a particular client has ever
+    // been awakened/connected, so this internal lifecycle RPC is a valid
+    // first contact for the DO (like connectClient/beginPairing). The caller
+    // got the id from the owner's D1 rows; once bound, never accept another.
+    const mismatch = this.clientIdConflict<SetWebhookInterestOk>(args.clientId);
+    if (mismatch) return mismatch;
+    await this.establishClientId(args.clientId);
+
+    if (this.webhookInterest === args.attached) return { ok: true };
+    this.webhookInterest = args.attached;
+    await this.ctx.storage.put("webhookInterest", args.attached);
+    SafeLogger.info("ClientSessionDO: webhook subscription interest changed", {
+      clientId: args.clientId,
+      attached: args.attached,
+      pollTier: nextPollPlan(this.schedulerState(), Date.now(), this.interestState()).tier,
+    });
+    // Re-plan immediately; it turns a five-minute idle schedule hot (and
+    // vice versa) without waiting for the previously armed interval.
+    if (this.status === "connected") await this.ctx.storage.setAlarm(Date.now());
     return { ok: true };
   }
 

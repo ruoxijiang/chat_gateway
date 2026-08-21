@@ -671,6 +671,16 @@ export async function listActiveWebhookSubscriptions(
   return result.results;
 }
 
+/** Reads a subscription before its lifecycle changes so the API layer can
+ * fan that change to every client owned by the same user. Includes inactive
+ * rows deliberately: disabling is idempotent and still needs the owner. */
+export async function getWebhookSubscription(
+  db: D1Database,
+  id: string,
+): Promise<WebhookSubscriptionRow | null> {
+  return db.prepare("SELECT * FROM webhook_subscriptions WHERE id = ?").bind(id).first<WebhookSubscriptionRow>();
+}
+
 /** Disabling is monotonic: a retrying delivery must never re-enable a
  * subscription another worker has already disabled. */
 export async function disableWebhookSubscription(db: D1Database, id: string): Promise<void> {

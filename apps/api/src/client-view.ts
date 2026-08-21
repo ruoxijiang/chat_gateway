@@ -31,6 +31,7 @@ export function buildClientWire(row: ClientRow, health: ClientHealth): ClientWir
     consecutive_failures: row.consecutive_failures,
     last_error_code: row.last_error_code,
     health_updated_at: row.health_updated_at,
+    poll_tier: health.pollTier,
     capabilities: health.capabilities,
     pairing_session_id: health.pairingSessionId,
     created_at: row.created_at,

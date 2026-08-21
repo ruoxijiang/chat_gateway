@@ -1724,6 +1724,15 @@ components:
         it is part of the shared enum, not a WeChat-only special case.
       enum: [pairing, connected, disconnected, needs_reauth]
 
+    PollTier:
+      type: string
+      description: >-
+        The currently effective §4.2 polling cadence selected by the owning
+        Durable Object. `hot` means an attached webhook subscription or a
+        live short-term interest lease; `warm` is its grace period; `idle`
+        is the cost-saving default when nobody is listening.
+      enum: [hot, warm, idle]
+
     ClientCapabilities:
       type: object
       additionalProperties: false
@@ -1784,6 +1793,7 @@ components:
         - status
         - allow_from
         - consecutive_failures
+        - poll_tier
         - capabilities
         - pairing_session_id
         - created_at
@@ -1837,6 +1847,8 @@ components:
             Epoch ms. Written on status transition and on a throttled
             interval — never per poll cycle (§4.1/§4.2), so a stale value is
             expected and is not itself a fault signal.
+        poll_tier:
+          $ref: '#/components/schemas/PollTier'
         capabilities:
           $ref: '#/components/schemas/ClientCapabilities'
         pairing_session_id:
