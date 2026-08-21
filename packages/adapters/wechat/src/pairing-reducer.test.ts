@@ -42,9 +42,9 @@ describe("pairingReducer", () => {
     expect(result.effects).toContainEqual({ type: "poll_qrcode", qrcode: QR.qrcode });
   });
 
-  it("refreshes twice then terminates on the third consecutive expiry", () => {
+  it("refreshes three times then terminates on the fourth consecutive expiry", () => {
     let state = issued();
-    for (const attempt of [1, 2] as const) {
+    for (const attempt of [1, 2, 3] as const) {
       const expired = status(state, "expired");
       expect(expired.effects).toEqual([{ type: "issue_qrcode" }]);
       const refreshed = pairingReducer(expired.state, { type: "qrcode_issued", now: NOW + attempt, qrcode: `q${attempt}`, qrcodeUrl: `https://q/${attempt}` });
@@ -66,5 +66,10 @@ describe("pairingReducer", () => {
 
   it("ends independently at the five-minute TTL", () => {
     expect(pairingReducer(issued(), { type: "ttl_expired", now: NOW + PAIRING_TTL_MS }).sseEvent).toEqual({ type: "failed", reason: "timeout" });
+  });
+
+  it("fails instead of treating a non-zero protocol response as a healthy wait", () => {
+    expect(pairingReducer(issued(), { type: "qrcode_status", now: NOW + 1, response: { ret: -1, status: "wait" } }).sseEvent)
+      .toEqual({ type: "failed", reason: "network_error" });
   });
 });

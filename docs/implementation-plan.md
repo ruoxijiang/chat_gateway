@@ -1117,8 +1117,8 @@ sharing one ID broke both, on the largest and costliest-to-under-review task).
   - **L0** — `pairingReducer(state, event) → {state, effects, sseEvent}` driven
     through **every** §11/§14 transition from the S0.2 fixtures: `wait`,
     `scaned`, `need_verifycode` (blocking on user input), `verify_code_blocked`,
-    `scaned_but_redirect` (silent host switch), `expired` (auto-retry, with the
-    **third** consecutive expiry terminating rather than looping),
+    `scaned_but_redirect` (silent host switch), `expired` (three refreshes,
+    with the **fourth** consecutive expiry terminating rather than looping),
     `binded_redirect` (success, no token overwrite), `confirmed`, and the
     5-minute TTL. Every emitted event is asserted to be in the C1.5b union.
   - **Driver seam (L0)** — injected DO-storage callbacks observe persistence
@@ -1157,6 +1157,10 @@ driver behind injected DO storage/credential seams; T5.7, once the complete
 adapter passes conformance, owns the composition-root dispatch from
 `apps/api/src/client-session-do.ts`. This changes task sequencing and tests,
 not the C1.3/C1.5 runtime contract or the §11 pairing behavior.
+
+**Correction (T5.2 review, 2026-08-21):** the earlier T5.2 wording said the
+third expiry terminated. That contradicted design-spec §11/§14 and C1.5b,
+which permit three `qr_refreshing` attempts; the fourth expiry terminates.
 
 ### T5.3 [BUILD] Inbound messaging (`getupdates`)
 - **Tests first** (L0 against fixtures, L1 for persistence): `WeixinMessage`

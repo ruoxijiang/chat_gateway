@@ -80,8 +80,7 @@ export class WechatPairingSession implements PairingSession {
   async abort(): Promise<void> {
     if (this.aborted) return;
     this.aborted = true;
-    await this.options.store.clear();
-    await this.options.store.clearAlarm();
+    await this.cleanupStore();
     this.queue.close();
   }
 
@@ -100,9 +99,14 @@ export class WechatPairingSession implements PairingSession {
       result = pairingReducer(this.state, { type: "transport_failed", now: this.now() });
     }
     this.state = result.state;
-    await this.options.store.save(result.state);
-    if (result.state.phase === "terminal") await this.options.store.clearAlarm();
-    else await this.options.store.setAlarm(result.state.expiresAt);
+    try {
+      await this.options.store.save(result.state);
+      if (result.state.phase === "terminal") await this.options.store.clearAlarm();
+      else await this.options.store.setAlarm(result.state.expiresAt);
+    } catch {
+      await this.failStorage();
+      return;
+    }
     // Credential persistence and production-detection logs must complete
     // before an SSE terminal event is observable. Network follow-ups run
     // afterwards, so the current state event is never overtaken by the
@@ -123,7 +127,12 @@ export class WechatPairingSession implements PairingSession {
     if (result.sseEvent) {
       this.queue.push(result.sseEvent);
       if (result.state.phase === "terminal") {
-        await this.options.store.clear();
+        try {
+          await this.options.store.clear();
+        } catch {
+          await this.failStorage();
+          return;
+        }
         this.queue.close();
       }
     }
@@ -137,6 +146,22 @@ export class WechatPairingSession implements PairingSession {
         }
       }
     }
+  }
+
+  private async cleanupStore(): Promise<void> {
+    try { await this.options.store.clear(); } catch { /* best effort */ }
+    try { await this.options.store.clearAlarm(); } catch { /* best effort */ }
+  }
+
+  /** Storage failure makes this session unrecoverable in this incarnation.
+   * Close it deterministically and attempt to remove any previous alarm; a
+   * later DO incarnation can start a fresh pairing attempt. */
+  private async failStorage(): Promise<void> {
+    if (this.aborted) return;
+    this.aborted = true;
+    await this.cleanupStore();
+    this.queue.push({ type: "failed", reason: "network_error" });
+    this.queue.close();
   }
 
   private async execute(effect: PairingEffect): Promise<void> {

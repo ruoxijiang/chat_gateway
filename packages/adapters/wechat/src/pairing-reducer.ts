@@ -7,9 +7,7 @@ import type { GetQrcodeStatusResponse } from "@chat-gateway/contracts/adapter-we
 import type { PairingEvent } from "@chat-gateway/contracts/pairing-events";
 
 export const PAIRING_TTL_MS = 5 * 60_000;
-// The first expiry has already consumed one QR. T5.2 caps the attempt at
-// three consecutive expiries, so only the first two can issue a replacement.
-const MAX_QR_REFRESHES = 2;
+const MAX_QR_REFRESHES = 3;
 
 export type PairingReducerState =
   | { phase: "issuing"; startedAt: number; expiresAt: number; refreshes: number }
@@ -97,6 +95,7 @@ export function pairingReducer(state: PairingReducerState | undefined, event: Pa
   }
 
   const response = event.response;
+  if (response.ret !== 0) return terminal(state, { type: "failed", reason: "network_error" });
   switch (response.status) {
     case "wait":
       return { state, effects: [{ type: "poll_qrcode", qrcode: state.qrcode }], sseEvent: { type: "waiting" } };
