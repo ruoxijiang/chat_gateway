@@ -24,6 +24,13 @@ export default defineConfig({
             // without reading a real secret.
             ADMIN_BOOTSTRAP_SECRET: "test-only-bootstrap-secret-do-not-use-in-prod",
           },
+          // Local tests do not boot a second API Worker. This binding is a
+          // harmless placeholder for the deployed UI→API service binding;
+          // proxyPairingEvents() unit-tests its exact forwarded request with
+          // an explicit fake service.
+          serviceBindings: {
+            API: async () => new Response("test API service binding", { status: 501 }),
+          },
         },
       };
     }),

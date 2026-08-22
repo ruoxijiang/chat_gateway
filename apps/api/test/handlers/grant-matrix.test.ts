@@ -1,0 +1,172 @@
+import { env } from "cloudflare:workers";
+import { runInDurableObject, SELF } from "cloudflare:test";
+import { insertClient, insertConversation, insertUser } from "@chat-gateway/core";
+import { ROUTE_SCOPE_TABLE } from "@chat-gateway/contracts/auth";
+import { MockAdapter } from "@chat-gateway/adapter-mock";
+import { beforeEach, describe, expect, it } from "vitest";
+import type { ClientSessionDO } from "@chat-gateway/core";
+import { devAuthHeaders } from "../helpers/dev-auth.js";
+
+// T7.4's live counterpart to core/auth/authorization.test.ts: every current
+// client-addressed OAuth operation is driven through the real Worker with a
+// client listed at consent and an otherwise identical client omitted from the
+// grant. The route table supplies the completeness check; the individual
+// request factories retain the endpoint-specific body/form requirements.
+
+let userId: string;
+let grantedClientId: string;
+let omittedClientId: string;
+let grantedConversationId: string;
+let omittedConversationId: string;
+
+async function seedClient(id: string) {
+  const now = Date.now();
+  await insertClient(env.DB, {
+    id,
+    user_id: userId,
+    platform: "wechat",
+    status: "pairing",
+    label: null,
+    credential_blob: new TextEncoder().encode("matrix credential").buffer as ArrayBuffer,
+    key_id: "v1",
+    ilink_bot_id: null,
+    ilink_user_id: null,
+    base_url: null,
+    get_updates_buf: null,
+    allow_from: "[]",
+    last_successful_poll_at: null,
+    consecutive_failures: 0,
+    last_error_code: null,
+    health_updated_at: null,
+    created_at: now,
+    updated_at: now,
+  });
+  const stub = env.CLIENT_SESSION.getByName(id);
+  await runInDurableObject<ClientSessionDO, void>(stub, (instance) => {
+    instance.configureAdapterFactory(() => new MockAdapter());
+  });
+  const connected = await stub.connectClient({ clientId: id, reason: "user_request" });
+  if (!connected.ok) throw new Error(`matrix seed connect failed: ${connected.error.code}`);
+}
+
+async function seedConversation(clientId: string): Promise<string> {
+  const id = crypto.randomUUID();
+  const now = Date.now();
+  await insertConversation(env.DB, {
+    id,
+    client_id: clientId,
+    type: "direct",
+    external_id: `matrix-${id}`,
+    reply_to_user_id: `matrix-${id}`,
+    context_token: "matrix-context",
+    display_name: null,
+    participants: "[]",
+    created_at: now,
+    updated_at: now,
+  });
+  return id;
+}
+
+beforeEach(async () => {
+  userId = crypto.randomUUID();
+  grantedClientId = crypto.randomUUID();
+  omittedClientId = crypto.randomUUID();
+  await insertUser(env.DB, { id: userId, email: `${userId}@example.test`, is_admin: 0, created_at: Date.now(), updated_at: Date.now() });
+  await seedClient(grantedClientId);
+  await seedClient(omittedClientId);
+  grantedConversationId = await seedConversation(grantedClientId);
+  omittedConversationId = await seedConversation(omittedClientId);
+});
+
+function multipart(clientId: string): FormData {
+  const form = new FormData();
+  form.set("client_id", clientId);
+  form.set("file", new File(["matrix"], "matrix.txt", { type: "text/plain" }));
+  return form;
+}
+
+interface ClientGrantCase {
+  operationId: string;
+  inGrant: () => Request;
+  outGrant: () => Request;
+  /** listClients filters an omitted client instead of returning 403 (§7). */
+  outStatus?: number;
+}
+
+function request(url: string, init: RequestInit = {}): Request {
+  return new Request(`https://example.com${url}`, init);
+}
+
+const matrix: ClientGrantCase[] = [
+  {
+    operationId: "listClients",
+    inGrant: () => request("/v1/clients", { headers: devAuthHeaders(userId, [grantedClientId]) }),
+    outGrant: () => request("/v1/clients", { headers: devAuthHeaders(userId, []) }),
+    outStatus: 200,
+  },
+  ...(["getClient", "deleteClient"] as const).map((operationId) => ({
+    operationId,
+    inGrant: () => request(`/v1/clients/${grantedClientId}`, { method: operationId === "deleteClient" ? "DELETE" : "GET", headers: devAuthHeaders(userId, [grantedClientId]) }),
+    outGrant: () => request(`/v1/clients/${omittedClientId}`, { method: operationId === "deleteClient" ? "DELETE" : "GET", headers: devAuthHeaders(userId, []) }),
+  })),
+  {
+    operationId: "submitVerifyCode",
+    inGrant: () => request(`/v1/clients/${grantedClientId}/verify-code`, { method: "POST", headers: { ...devAuthHeaders(userId, [grantedClientId]), "content-type": "application/json" }, body: JSON.stringify({ pairing_session_id: crypto.randomUUID(), code: "123456" }) }),
+    outGrant: () => request(`/v1/clients/${omittedClientId}/verify-code`, { method: "POST", headers: { ...devAuthHeaders(userId, []), "content-type": "application/json" }, body: JSON.stringify({ pairing_session_id: crypto.randomUUID(), code: "123456" }) }),
+  },
+  {
+    operationId: "listConversations",
+    inGrant: () => request(`/v1/clients/${grantedClientId}/conversations`, { headers: devAuthHeaders(userId, [grantedClientId]) }),
+    outGrant: () => request(`/v1/clients/${omittedClientId}/conversations`, { headers: devAuthHeaders(userId, []) }),
+  },
+  ...(["listMessages", "sendMessage", "setTyping", "listContacts"] as const).map((operationId) => {
+    const suffix = operationId === "listMessages" || operationId === "sendMessage" ? "/messages" : operationId === "setTyping" ? "/typing" : "/contacts";
+    const method = operationId === "sendMessage" || operationId === "setTyping" ? "POST" : "GET";
+    const init = (conversationId: string, clientIds: readonly string[]): RequestInit => ({
+      method,
+      headers: {
+        ...devAuthHeaders(userId, clientIds),
+        ...(method === "POST" ? { "content-type": "application/json" } : {}),
+        ...(operationId === "sendMessage" ? { "idempotency-key": crypto.randomUUID() } : {}),
+      },
+      ...(operationId === "sendMessage" ? { body: JSON.stringify({ content: { type: "text", text: "matrix" } }) } : {}),
+      ...(operationId === "setTyping" ? { body: JSON.stringify({ on: true }) } : {}),
+    });
+    return {
+      operationId,
+      inGrant: () => request(`/v1/conversations/${grantedConversationId}${suffix}`, init(grantedConversationId, [grantedClientId])),
+      outGrant: () => request(`/v1/conversations/${omittedConversationId}${suffix}`, init(omittedConversationId, [])),
+    };
+  }),
+  {
+    operationId: "uploadMedia",
+    inGrant: () => request("/v1/media", { method: "POST", headers: devAuthHeaders(userId, [grantedClientId]), body: multipart(grantedClientId) }),
+    outGrant: () => request("/v1/media", { method: "POST", headers: devAuthHeaders(userId, []), body: multipart(omittedClientId) }),
+  },
+  {
+    operationId: "streamPairingEvents",
+    inGrant: () => request(`/v1/clients/${grantedClientId}/pairing/events`, { headers: devAuthHeaders(userId, [grantedClientId], ["clients:read"]) }),
+    outGrant: () => request(`/v1/clients/${omittedClientId}/pairing/events`, { headers: devAuthHeaders(userId, [], ["clients:read"]) }),
+  },
+];
+
+describe("T7.4 generated endpoint × enumerated-client matrix", () => {
+  it("covers every client-addressed OAuth route exactly once", () => {
+    const expected = ROUTE_SCOPE_TABLE
+      .filter((entry) => entry.auth === "oauth2" || entry.auth === "oauth2-or-session")
+      .filter((entry) => !entry.operationId.startsWith("admin") && entry.operationId !== "createClient")
+      .map((entry) => entry.operationId)
+      .sort();
+    expect(matrix.map((entry) => entry.operationId).sort()).toEqual(expected);
+  });
+
+  it.each(matrix)("$operationId dispatches for an in-grant client and rejects an omitted client", async (entry) => {
+    const inGrant = await SELF.fetch(entry.inGrant());
+    expect(inGrant.status).not.toBe(403);
+    const outGrant = await SELF.fetch(entry.outGrant());
+    expect(outGrant.status).toBe(entry.outStatus ?? 403);
+    if ((entry.outStatus ?? 403) === 403) {
+      expect(await outGrant.json()).toMatchObject({ error: { code: "client_not_in_grant" } });
+    }
+  });
+});

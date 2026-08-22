@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { SELF } from "cloudflare:test";
 import { ALL_SCOPES, ROUTE_SCOPE_TABLE } from "@chat-gateway/contracts/auth";
+import { insertClient } from "@chat-gateway/core";
 import { hashPassword, KvSessionProvider } from "@chat-gateway/core/auth";
 import { afterEach, describe, expect, it } from "vitest";
 import { clearHandlersForTesting, clientSessionId, clientSessionStub, handleRequest, matchRoute, registerHandler } from "../src/router.js";
@@ -19,14 +20,39 @@ function concretePath(template: string): string {
   return template.replace(/\{[^}]+\}/g, FAKE_ID);
 }
 
-async function createSessionCookie(): Promise<string> {
+async function createSessionCookie(): Promise<{ cookie: string; userId: string }> {
   const userId = crypto.randomUUID();
   const password = "router scope session password";
   await env.DB.prepare(
     "INSERT INTO users (id, email, is_admin, password_hash, created_at, updated_at) VALUES (?, ?, 0, ?, ?, ?)",
   ).bind(userId, `${userId}@example.test`, await hashPassword(password), Date.now(), Date.now()).run();
   const session = await new KvSessionProvider(env.SESSIONS, env.DB).authenticate({ email: `${userId}@example.test`, password });
-  return `cg_session=${encodeURIComponent(session.sessionId)}`;
+  return { cookie: `cg_session=${encodeURIComponent(session.sessionId)}`, userId };
+}
+
+async function seedClientForUser(userId: string, id = crypto.randomUUID()): Promise<string> {
+  const now = Date.now();
+  await insertClient(env.DB, {
+    id,
+    user_id: userId,
+    platform: "wechat",
+    status: "pairing",
+    label: null,
+    credential_blob: null,
+    key_id: null,
+    ilink_bot_id: null,
+    ilink_user_id: null,
+    base_url: null,
+    get_updates_buf: null,
+    allow_from: "[]",
+    last_successful_poll_at: null,
+    consecutive_failures: 0,
+    last_error_code: null,
+    health_updated_at: null,
+    created_at: now,
+    updated_at: now,
+  });
+  return id;
 }
 
 afterEach(() => {
@@ -213,12 +239,32 @@ describe("T7.4 production scope boundary", () => {
   });
 
   it("accepts a valid UI session for the OAuth-or-session pairing stream", async () => {
-    const response = await SELF.fetch(`https://example.com/v1/clients/${FAKE_ID}/pairing/events`, {
-      headers: { cookie: await createSessionCookie() },
+    const session = await createSessionCookie();
+    const clientId = await seedClientForUser(session.userId);
+    const response = await SELF.fetch(`https://example.com/v1/clients/${clientId}/pairing/events`, {
+      headers: { cookie: session.cookie },
     });
     // T10 owns the streaming handler. Its current per-route placeholder is
     // proof this reached dispatch only after the session was validated.
     expect(response.status).toBe(501);
+  });
+
+  it("does not let a valid UI session stream another user's client", async () => {
+    const owner = await createSessionCookie();
+    const clientId = await seedClientForUser(owner.userId);
+    const other = await createSessionCookie();
+    const response = await SELF.fetch(`https://example.com/v1/clients/${clientId}/pairing/events`, {
+      headers: { cookie: other.cookie },
+    });
+    expect(response.status).toBe(404);
+  });
+
+  it("does not let an OAuth grant stream a client added after consent", async () => {
+    const response = await SELF.fetch(`https://example.com/v1/clients/${FAKE_ID}/pairing/events`, {
+      headers: devAuthHeaders("router-test-user", ["client-present-at-consent"], ["clients:read"]),
+    });
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ error: { code: "client_not_in_grant" } });
   });
 });
 

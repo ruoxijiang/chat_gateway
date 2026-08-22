@@ -20,7 +20,8 @@
 // Request-body validation (also part of this task's "Implementation" line)
 // lives in request-validation.ts; this file wires it in before dispatch.
 import { buildApiError } from "@chat-gateway/core/errors";
-import { authorizeOperation, KvSessionProvider } from "@chat-gateway/core/auth";
+import { getClient } from "@chat-gateway/core";
+import { authorizeOperation, grantIncludesClient, KvSessionProvider } from "@chat-gateway/core/auth";
 import { ROUTE_SCOPE_TABLE, type OperationId, type RouteScopeEntry } from "@chat-gateway/contracts/auth";
 import { resolveDevAuth } from "./dev-auth.js";
 import { REQUEST_SCHEMAS, validateRequestBody } from "./request-validation.js";
@@ -171,14 +172,23 @@ export async function handleAuthorizedRequest(request: Request, env: Env): Promi
         const err = buildApiError(authorization.code, { details: { missing_scopes: authorization.missing } });
         return jsonError(err.status, err.body);
       }
+      if (match.operationId === "streamPairingEvents" && !grantIncludesClient(grant, match.params.id!)) {
+        const err = buildApiError("client_not_in_grant", {});
+        return jsonError(err.status, err.body);
+      }
     } else if (match.auth === "oauth2") {
       const err = buildApiError("unauthenticated", {});
       return jsonError(err.status, err.body);
     } else {
-      const session = await hasValidSession(request, env);
+      const session = await resolveSessionOwner(request, env);
       if (session instanceof Response) return session;
       if (!session) {
         const err = buildApiError("unauthenticated", {});
+        return jsonError(err.status, err.body);
+      }
+      const client = await getClient(env.DB, match.params.id!);
+      if (!client || client.user_id !== session.userId) {
+        const err = buildApiError("not_found", {});
         return jsonError(err.status, err.body);
       }
     }
@@ -190,9 +200,9 @@ export async function handleAuthorizedRequest(request: Request, env: Env): Promi
  * defense as the UI Worker. The session alternative is valid only for the
  * one C1.2 `oauth2-or-session` route; all ordinary public routes still need
  * a scoped bearer grant. */
-async function hasValidSession(request: Request, env: Env): Promise<boolean | Response> {
+async function resolveSessionOwner(request: Request, env: Env): Promise<{ userId: string } | null | Response> {
   const cookieHeader = request.headers.get("cookie");
-  if (!cookieHeader) return false;
+  if (!cookieHeader) return null;
   let sessionId: string | undefined;
   for (const part of cookieHeader.split(";")) {
     const separator = part.indexOf("=");
@@ -200,13 +210,14 @@ async function hasValidSession(request: Request, env: Env): Promise<boolean | Re
     try {
       sessionId = decodeURIComponent(part.slice(separator + 1).trim());
     } catch {
-      return false;
+      return null;
     }
     break;
   }
-  if (!sessionId) return false;
+  if (!sessionId) return null;
   try {
-    return (await new KvSessionProvider(env.SESSIONS, env.DB).validate(sessionId)) !== null;
+    const session = await new KvSessionProvider(env.SESSIONS, env.DB).validate(sessionId);
+    return session ? { userId: session.userId } : null;
   } catch {
     // Backend unavailability must fail closed without claiming an otherwise
     // valid credential was bad. It also must not reach an SSE handler.

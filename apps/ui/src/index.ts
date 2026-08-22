@@ -2,9 +2,9 @@
 // /login and /logout are hosted here per openapi.yaml's `servers:` override
 // on both operations, not the API Worker. T7.2 adds /admin/bootstrap and
 // /account/password, same hosting rule, same file (design-spec §7's "Admin
-// credential" correction note has the full design). The real pairing SSE
-// handler (§11) lands with T5.2/T7.x — /api/pairing-events stays a
-// placeholder.
+// credential" correction note has the full design). Pairing SSE is produced
+// by the API/DO in T10, but this Worker owns the browser-facing route so its
+// host-only session cookie never needs to cross an external Worker origin.
 import type { Session } from "@chat-gateway/contracts/auth";
 import { buildApiError } from "@chat-gateway/core/errors";
 import { KvSessionProvider, bootstrapAdmin } from "@chat-gateway/core/auth";
@@ -54,6 +54,27 @@ function setCookie(name: string, value: string, opts: { httpOnly: boolean; maxAg
 
 function expireCookie(name: string): string {
   return `${name}=; Path=/; Secure; SameSite=Lax; Max-Age=0`;
+}
+
+/** Browser-facing bridge for C1.2's OAuth-or-session pairing stream. UI and
+ * API have distinct Worker hostnames, so a host-only `cg_session` cookie set
+ * here would never reach API directly. The service binding preserves the
+ * cookie server-side; API validates it against the shared session KV before
+ * it lets the request reach the eventual T10 SSE handler. */
+export async function proxyPairingEvents(request: Request, env: Pick<Env, "API">): Promise<Response> {
+  const clientId = new URL(request.url).searchParams.get("client_id");
+  if (!clientId) {
+    return jsonError(400, buildApiError("invalid_request", { message: "client_id is required" }).body);
+  }
+  const headers = new Headers();
+  for (const name of ["cookie", "last-event-id"]) {
+    const value = request.headers.get(name);
+    if (value) headers.set(name, value);
+  }
+  return env.API.fetch(new Request(`https://chat-gateway-api.internal/v1/clients/${encodeURIComponent(clientId)}/pairing/events`, {
+    method: "GET",
+    headers,
+  }));
 }
 
 /** Shared by /login and /admin/bootstrap (T7.2) — both end the same way:
@@ -243,7 +264,7 @@ export default {
       return handleChangePassword(request, env);
     }
     if (url.pathname === "/api/pairing-events") {
-      return new Response("chat-gateway-ui pairing-events not yet implemented", { status: 501 });
+      return proxyPairingEvents(request, env);
     }
     return new Response("not found", { status: 404 });
   },

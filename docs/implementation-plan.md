@@ -1490,19 +1490,21 @@ needs a dedicated owner and grows by ~2 weeks (S0.5).
 - **Implements**: §7, §12.
 - **Depends on**: **T4.1** (the router is the matrix's route source) **and T7.3**.
 - **Status (2026-08-22): done.** `ROUTE_SCOPE_TABLE` is now the single
-  executable policy input: the generated core matrix proves every OAuth route
+  executable policy input: the generated core matrix proves every scoped route
   accepts its declared scopes and rejects each required scope when absent, and
   the existing compile-time table-exhaustiveness guard rejects a C1.2 operation
-  added without an entry. The API Worker's production boundary resolves a grant
-  and applies that policy before any scoped route handler runs, returning the
-  standard `unauthenticated` or `insufficient_scope` envelope. The pairing
-  stream's `oauth2-or-session` alternative validates its UI session instead;
-  its OAuth leg still requires `clients:read`. T8.1 replaces
-  only the temporary dev-grant resolver with provider-token introspection. The
-  same grant object enforces explicit client enumeration in handlers, so a
-  later-added client remains outside the grant and requires re-consent; the
-  runtime suite also locks in that `messages:read` cannot send and
-  `admin:metadata` cannot read message bodies.
+  added without an entry. A second live matrix drives every client-addressed
+  OAuth route with an in-grant and omitted client (including form, nested
+  conversation, and stream routes). The API Worker's production boundary
+  resolves a grant and applies that policy before any scoped route handler runs,
+  returning the standard `unauthenticated` or `insufficient_scope` envelope.
+  The pairing stream's `oauth2-or-session` alternative validates its UI session
+  and client ownership instead; its OAuth leg still requires `clients:read` and
+  an enumerated client. The UI Worker proxies the browser-facing stream through
+  its API service binding, so its host-only session cookie is never expected to
+  cross Worker origins. T8.1 replaces only the temporary dev-grant resolver with
+  provider-token introspection. The runtime suite also locks in that
+  `messages:read` cannot send and `admin:metadata` cannot read message bodies.
 
 ### T7.5 [BUILD] Consent screen at client-ID granularity
 - **Tests first**: the rendered page never offers an "all my clients, including
