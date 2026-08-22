@@ -1,5 +1,6 @@
 import { SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
+import { devAuthHeaders } from "./helpers/dev-auth.js";
 
 // Proves the L1 (workerd/Miniflare) pool is wired end-to-end through the real
 // `fetch()` entry point (T2.1), now via T4.1's router — router.test.ts covers
@@ -14,7 +15,9 @@ describe("chat-gateway-api skeleton", () => {
   it("a real C1.2 route reaches the router and 501s (no handler registered anywhere yet — T8.2's job)", async () => {
     // T4.2/T4.3 registered every public non-admin route for real, so this
     // now has to use a Phase 8 admin route neither has built yet instead.
-    const response = await SELF.fetch("https://example.com/v1/admin/users");
+    const response = await SELF.fetch("https://example.com/v1/admin/users", {
+      headers: devAuthHeaders("smoke-admin", [], ["admin:metadata"]),
+    });
     expect(response.status).toBe(501);
   });
 });

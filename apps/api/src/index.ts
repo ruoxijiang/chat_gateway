@@ -2,7 +2,7 @@ import { handleInboundQueueBatch } from "./inbound-queue-consumer.js";
 import { handleOutboundQueueBatch, isOutboundQueueBatch } from "./outbound-queue-consumer.js";
 import { handleClientEventsQueueBatch, isClientEventsQueueBatch } from "./client-events-queue-consumer.js";
 import { dispatchOAuthProtocolRequest, isOAuthProtocolRequest } from "./oauth-provider.js";
-import { handleRequest } from "./router.js";
+import { handleAuthorizedRequest } from "./router.js";
 // T4.2: side-effect import — this is what actually calls registerHandler()
 // for listClients/createClient/getClient/deleteClient/submitVerifyCode.
 // router.ts stays handler-agnostic (T4.1: "real handlers land … via
@@ -63,7 +63,7 @@ export default {
       if (serializedExchange) return serializedExchange;
       return dispatchOAuthProtocolRequest(request, env, ctx);
     }
-    return handleRequest(request, env);
+    return handleAuthorizedRequest(request, env);
   },
   // T3.4/T4.4: one `queue()` handler serves both chat-gateway-inbound-{env}
   // and chat-gateway-outbound-{env} (wrangler.jsonc's `queues.consumers`

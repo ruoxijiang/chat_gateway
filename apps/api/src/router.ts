@@ -20,7 +20,9 @@
 // Request-body validation (also part of this task's "Implementation" line)
 // lives in request-validation.ts; this file wires it in before dispatch.
 import { buildApiError } from "@chat-gateway/core/errors";
+import { authorizeOperation } from "@chat-gateway/core/auth";
 import { ROUTE_SCOPE_TABLE, type OperationId, type RouteScopeEntry } from "@chat-gateway/contracts/auth";
+import { resolveDevAuth } from "./dev-auth.js";
 import { REQUEST_SCHEMAS, validateRequestBody } from "./request-validation.js";
 
 // ============================================================================
@@ -150,6 +152,29 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
     return new Response(`${match.operationId} not yet implemented`, { status: 501 });
   }
   return handler(request, env, match.params, body);
+}
+
+/** Production HTTP boundary for the public C1.2 registry.  Keep this separate
+ * from `handleRequest`: the latter is deliberately the pure match/validate/
+ * dispatch seam exercised by router unit tests, while every request entering
+ * the Worker must pass this authentication and scope gate before a handler can
+ * run. T8.1 replaces only `resolveDevAuth` with provider token introspection;
+ * the route-table policy and this ordering remain unchanged. */
+export async function handleAuthorizedRequest(request: Request, env: Env): Promise<Response> {
+  const match = matchRoute(request.method, new URL(request.url).pathname);
+  if (match?.registry === "public") {
+    const grant = resolveDevAuth(request);
+    if (!grant) {
+      const err = buildApiError("unauthenticated", {});
+      return jsonError(err.status, err.body);
+    }
+    const authorization = authorizeOperation(grant, match.operationId);
+    if (!authorization.ok) {
+      const err = buildApiError(authorization.code, { details: { missing_scopes: authorization.missing } });
+      return jsonError(err.status, err.body);
+    }
+  }
+  return handleRequest(request, env);
 }
 
 // ============================================================================

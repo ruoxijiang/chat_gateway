@@ -13,15 +13,13 @@
 //      documented behavior (openapi.yaml: "never returns a client the
 //      grant does not name — not even one the same user owns").
 //
-// Deliberately NOT modelled: per-token `Scope`s. Every dev grant implicitly
-// has every scope — `insufficient_scope` enforcement requires a real token
-// with a real scope list, which does not exist until T7.3, and is T7.4's
-// named deliverable ("Scope + enumerated-grant enforcement", depends on
-// T7.3) to build uniformly across all 23 routes. Building a fake scope
-// model here would not exercise anything T7.4 actually needs proven, and
-// risks being mistaken for that task's real work.
+// T7.4 adds an explicit optional scope suffix solely so the temporary shim
+// can exercise the same route-table policy as a real OAuth grant. Omitting
+// it preserves Phase 4 fixtures' all-scopes behavior; supplying it models a
+// deliberately restricted grant. T8.1 replaces this entire file with
+// provider-unwrapped token props.
 //
-// Token shape: `Authorization: Bearer dev:<userId>:<clientId1>,<clientId2>,...`
+// Token shape: `Authorization: Bearer dev:<userId>:<clientId1>,<clientId2>,...|<scope1>,<scope2>`
 // (clientIds may be empty). Never construct one by hand outside a test —
 // `apps/api/test/helpers/dev-auth.ts`'s `devAuthHeaders()` is the fixture
 // T8.1's diff-check will scope its allowed modification to, so every T4.2/
@@ -49,10 +47,13 @@ export function resolveDevAuth(request: Request): DevAuthGrant | null {
   const separatorIndex = rest.indexOf(":");
   const userId = separatorIndex === -1 ? rest : rest.slice(0, separatorIndex);
   if (!userId) return null;
-  const clientIdsCsv = separatorIndex === -1 ? "" : rest.slice(separatorIndex + 1);
+  const grantPart = separatorIndex === -1 ? "" : rest.slice(separatorIndex + 1);
+  const [clientIdsCsv = "", scopesCsv] = grantPart.split("|", 2);
   const clientIds = clientIdsCsv.length > 0 ? clientIdsCsv.split(",").filter((s) => s.length > 0) : [];
-  // The Phase-4 shim deliberately has every scope; T7.4's policy consumes
-  // real scope arrays independently of this temporary identity seam, and
-  // T8.1 replaces this fabricated grant with a provider-unwrapped one.
-  return { userId, clientIds, scopes: ALL_SCOPES as readonly Scope[] };
+  // Omitted scope suffix preserves legacy Phase-4 all-scopes fixtures. A
+  // supplied suffix is intentionally exact, including an empty scope list.
+  const scopes = scopesCsv === undefined
+    ? ALL_SCOPES as readonly Scope[]
+    : scopesCsv.split(",").filter((scope): scope is Scope => (ALL_SCOPES as readonly string[]).includes(scope));
+  return { userId, clientIds, scopes };
 }

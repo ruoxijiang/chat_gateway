@@ -1489,6 +1489,18 @@ needs a dedicated owner and grows by ~2 weeks (S0.5).
   generator — the drift guard.
 - **Implements**: §7, §12.
 - **Depends on**: **T4.1** (the router is the matrix's route source) **and T7.3**.
+- **Status (2026-08-22): done.** `ROUTE_SCOPE_TABLE` is now the single
+  executable policy input: the generated core matrix proves every OAuth route
+  accepts its declared scopes and rejects each required scope when absent, and
+  the existing compile-time table-exhaustiveness guard rejects a C1.2 operation
+  added without an entry. The API Worker's production boundary resolves a grant
+  and applies that policy before any public route handler runs, returning the
+  standard `unauthenticated` or `insufficient_scope` envelope. T8.1 replaces
+  only the temporary dev-grant resolver with provider-token introspection. The
+  same grant object enforces explicit client enumeration in handlers, so a
+  later-added client remains outside the grant and requires re-consent; the
+  runtime suite also locks in that `messages:read` cannot send and
+  `admin:metadata` cannot read message bodies.
 
 ### T7.5 [BUILD] Consent screen at client-ID granularity
 - **Tests first**: the rendered page never offers an "all my clients, including

@@ -10,7 +10,7 @@ import {
   type OAuthProviderOptions,
 } from "@cloudflare/workers-oauth-provider";
 import { ALL_SCOPES } from "@chat-gateway/contracts/auth";
-import { handleRequest } from "./router.js";
+import { handleAuthorizedRequest, handleRequest } from "./router.js";
 
 /**
  * T7.5 replaces this hand-off with a session-aware consent flow. It is
@@ -51,7 +51,7 @@ async function defaultHandler(request: Request, env: Env, _ctx: ExecutionContext
   // T8.1 moves /v1 behind OAuthProvider's apiHandler. Keep Phase 4's narrow
   // test-only bearer seam intact until then; mixing the two would make its
   // authorization matrix impossible to attribute to one authentication layer.
-  return handleRequest(request, env);
+  return handleAuthorizedRequest(request, env);
 }
 
 /** Provider configuration is exported so the consent UI (T7.5) and T8.1's

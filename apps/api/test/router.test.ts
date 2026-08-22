@@ -3,6 +3,7 @@ import { SELF } from "cloudflare:test";
 import { ROUTE_SCOPE_TABLE } from "@chat-gateway/contracts/auth";
 import { afterEach, describe, expect, it } from "vitest";
 import { clearHandlersForTesting, clientSessionId, clientSessionStub, handleRequest, matchRoute, registerHandler } from "../src/router.js";
+import { devAuthHeaders } from "./helpers/dev-auth.js";
 
 // T4.1's own "Tests first" line: a router-drift test (every C1.2 path is
 // routed, no route exists outside C1.2's combined registry) and an
@@ -154,8 +155,36 @@ describe("handleRequest — dispatch", () => {
     // what apps/api's own handler modules wire in; the 501 here is proof
     // requests reach handleRequest() through the real fetch() entry point,
     // not a claim that this specific operation is unimplemented.
-    const response = await SELF.fetch("https://example.com/v1/clients/does-not-matter/conversations");
+    const response = await SELF.fetch("https://example.com/v1/clients/does-not-matter/conversations", {
+      headers: devAuthHeaders("router-test-user", ["does-not-matter"]),
+    });
     expect(response.status).toBe(501);
+  });
+});
+
+describe("T7.4 production scope boundary", () => {
+  it("rejects a public API request with no bearer grant", async () => {
+    const response = await SELF.fetch("https://example.com/v1/clients");
+    expect(response.status).toBe(401);
+    expect(await response.json()).toMatchObject({ error: { code: "unauthenticated" } });
+  });
+
+  it("does not let messages:read send a message", async () => {
+    const response = await SELF.fetch(`https://example.com/v1/conversations/${FAKE_ID}/messages`, {
+      method: "POST",
+      headers: { ...devAuthHeaders("router-test-user", [FAKE_ID], ["messages:read"]), "content-type": "application/json" },
+      body: JSON.stringify({ content: { type: "text", text: "must not send" } }),
+    });
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ error: { code: "insufficient_scope", details: { missing_scopes: ["messages:send"] } } });
+  });
+
+  it("does not let admin:metadata read message bodies", async () => {
+    const response = await SELF.fetch(`https://example.com/v1/admin/users/${FAKE_ID}/clients/${FAKE_ID}/conversations/${FAKE_ID}/messages`, {
+      headers: devAuthHeaders("router-test-admin", [], ["admin:metadata"]),
+    });
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ error: { code: "insufficient_scope", details: { missing_scopes: ["admin:content"] } } });
   });
 });
 
