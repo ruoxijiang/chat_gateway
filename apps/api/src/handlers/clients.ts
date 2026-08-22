@@ -2,8 +2,8 @@
 // /v1/clients/{id}/verify-code (design-spec §8, §11, §13, §12).
 //
 // Auth: dev-auth.ts's shim resolves WHO is calling and WHICH clients their
-// (fake) grant enumerates — see that file's header for what it deliberately
-// does not model (real per-token scopes, T7.4's job). Every handler below
+// (fake) grant enumerates. T7.4 applies scopes once at the production router
+// boundary; every handler below then applies the resource-specific checks in
 // applies the same three checks in the same order: 401 unauthenticated (no
 // credential) -> 404 not_found (no such client, or it belongs to a
 // different user — indistinguishable on the wire, openapi.yaml's own
@@ -23,6 +23,7 @@ import {
   type ClientRow,
 } from "@chat-gateway/core";
 import type { components } from "@chat-gateway/contracts/openapi-types";
+import { grantIncludesClient } from "@chat-gateway/core/auth";
 import { buildClientWire, type ClientWire } from "../client-view.js";
 import { resolveDevAuth } from "../dev-auth.js";
 import {
@@ -76,7 +77,7 @@ registerHandler("listClients", async (request, env) => {
   // unfiltered page so resuming from `rawPage`'s last row stays correct even
   // when this filter hides some of it (a visible page can be shorter than
   // `limit` as a result — an accepted rough edge at this phase's scale).
-  const visible = rawPage.filter((row) => auth.clientIds.includes(row.id));
+  const visible = rawPage.filter((row) => grantIncludesClient(auth, row.id));
 
   const healthResults = await Promise.all(
     visible.map((row) => clientSessionStub(env, row.id).getHealth({ clientId: row.id })),
