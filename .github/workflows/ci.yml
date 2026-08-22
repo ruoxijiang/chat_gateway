@@ -60,11 +60,10 @@ jobs:
       - name: Coverage thresholds
         run: pnpm run coverage:check
 
-      # T8.3's router↔OpenAPI check doesn't exist yet (no router before
-      # Phase 4) — this currently covers C1.3's type-level tests (via
-      # contracts' own typecheck, already run above) and T2.4's D1
-      # schema-drift check; add T8.3's check here once it exists, not a
-      # separate stage.
+      # Includes C1.3 type-level tests, T2.4's D1 schema-drift check, and
+      # T8.3's router↔OpenAPI↔published-reference test plus a byte-for-byte
+      # freshness check for the generated Markdown. Keeping them together
+      # makes the OpenAPI contract the single source for all three surfaces.
       - name: Contract drift
         run: pnpm run contract-drift
 
