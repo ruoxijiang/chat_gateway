@@ -8,7 +8,8 @@
     "@chat-gateway/adapter-mock": "workspace:*",
     "@chat-gateway/adapter-wechat": "workspace:*",
     "@chat-gateway/contracts": "workspace:*",
-    "@chat-gateway/core": "workspace:*"
+    "@chat-gateway/core": "workspace:*",
+    "@cloudflare/workers-oauth-provider": "0.10.3"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
