@@ -41,7 +41,8 @@
       "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "chat-gateway-media-dev" }],
       "kv_namespaces": [
         // Provisioned by scripts/provision-cloudflare-resources.mjs (T2.3).
-        { "binding": "SESSIONS", "id": "86b355c43a6f41c48a521f14877e13d8" }
+        { "binding": "SESSIONS", "id": "86b355c43a6f41c48a521f14877e13d8" },
+        { "binding": "OAUTH_KV", "id": "86b355c43a6f41c48a521f14877e13d8" }
       ],
       "queues": {
         "producers": [
@@ -109,7 +110,8 @@
       "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "chat-gateway-media-staging" }],
       "kv_namespaces": [
         // Provisioned by scripts/provision-cloudflare-resources.mjs (T2.3).
-        { "binding": "SESSIONS", "id": "7235dd6a885344829ce150f403e11c91" }
+        { "binding": "SESSIONS", "id": "7235dd6a885344829ce150f403e11c91" },
+        { "binding": "OAUTH_KV", "id": "7235dd6a885344829ce150f403e11c91" }
       ],
       "queues": {
         "producers": [
@@ -160,7 +162,8 @@
       "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "chat-gateway-media-prod" }],
       "kv_namespaces": [
         // Provisioned by scripts/provision-cloudflare-resources.mjs (T2.3).
-        { "binding": "SESSIONS", "id": "d28fbf7231f648488a571e7d2f212d6d" }
+        { "binding": "SESSIONS", "id": "d28fbf7231f648488a571e7d2f212d6d" },
+        { "binding": "OAUTH_KV", "id": "d28fbf7231f648488a571e7d2f212d6d" }
       ],
       "queues": {
         "producers": [

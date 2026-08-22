@@ -1461,6 +1461,19 @@ needs a dedicated owner and grows by ~2 weeks (S0.5).
   TTL, tokens introspectable by the API Worker.
 - **Implements**: §7.2, §10.
 - **Depends on**: S0.5 (branch), C1.4, T7.1.
+- **Status (2026-08-22): done.** The pinned, reviewed Branch-A provider
+  (`@cloudflare/workers-oauth-provider` 0.10.3) now serves `/authorize`,
+  `/token`, `/register`, and OAuth discovery from the API Worker. `OAUTH_KV`
+  is an alias of the existing per-environment session KV namespace; the two
+  stores use disjoint prefixes (`session:` vs provider-owned `client:`,
+  `grant:`, and `token:`), so they share quota without sharing records.
+  `/authorize` validates the full request before redirecting only to the
+  trusted UI login origin; it never auto-approves a grant. T7.5 supplies the
+  session-aware consent completion, while T8.1 moves `/v1` behind the
+  provider's protected-resource handler. The L1 conformance test exercises
+  dynamic registration, S256-only PKCE, implicit-flow rejection, exact
+  redirect URI matching, one-time authorization-code exchange, API-local
+  encrypted-props introspection, and immediate effective revocation.
 
 ### T7.4 [BUILD] Scope + enumerated-grant enforcement
 - **Implements contract**: **C1.4** (the route→scope table is the generator input).

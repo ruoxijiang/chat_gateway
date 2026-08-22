@@ -22,7 +22,9 @@ introspection flow, reliably, without invasive modification?
 - Full source read of `cloudflare/workers-oauth-provider` at commit
   `d83b2e79e2b351beddea8b0d97f48d6e22744a4e` (`package.json` version `0.10.3`,
   cloned 2026-08-17 to a scratch dir, **not** installed into this project —
-  per `CLAUDE.md` §7 that step requires separate user approval).
+  per `CLAUDE.md` §7 that step requires separate user approval). **That
+  approval was received and the exact reviewed release was installed as
+  `@cloudflare/workers-oauth-provider@0.10.3` on 2026-08-22 (T7.3).**
   `src/oauth-provider.ts` (5,967 lines — the entire AS + resource-server
   implementation), `README.md`, and the shipped `conformance/` test suite
   (authorization-server, protected-resource, token-lifecycle,

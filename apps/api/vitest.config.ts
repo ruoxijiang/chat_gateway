@@ -21,7 +21,14 @@ export default defineConfig({
         // No top-level bindings (every environment is named and explicit —
         // see wrangler.jsonc's header comment); tests run against dev.
         wrangler: { configPath: "./wrangler.jsonc", environment: "dev" },
-        miniflare: { bindings: { TEST_MIGRATIONS: migrations } },
+        miniflare: {
+          bindings: {
+            TEST_MIGRATIONS: migrations,
+            // Same operator-provided value as production's UI_ORIGIN binding.
+            // Needed by T6.1 lifecycle links and T7.3's login hand-off.
+            UI_ORIGIN: "https://chat-gateway-ui.example.test",
+          },
+        },
       };
     }),
   ],
