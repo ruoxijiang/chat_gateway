@@ -131,7 +131,12 @@ describe("T7.3 OAuth 2.1 authorization server", () => {
     expect(replay.status).toBe(400);
     await expect(replay.json()).resolves.toMatchObject({ error: "invalid_grant" });
 
-    await oauthApi(env).revokeGrant(introspected!.grantId, USER_ID);
+    const revocation = await SELF.fetch(`${ORIGIN}/token`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ client_id: client.clientId, token: token.access_token }),
+    });
+    expect(revocation.status).toBe(200);
     await expect(oauthApi(env).unwrapToken(token.access_token)).resolves.toBeNull();
   });
 });
