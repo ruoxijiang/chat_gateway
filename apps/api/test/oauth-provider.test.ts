@@ -93,16 +93,227 @@ describe("T7.3 OAuth 2.1 authorization server", () => {
     const consentId = new URL(redirect.headers.get("location")!).searchParams.get("consent_id")!;
     const headers = { cookie: `cg_session=${session.sessionId}`, "content-type": "application/json" };
     const preview = await SELF.fetch(`${ORIGIN}/_internal/consent?consent_id=${consentId}`, { headers });
-    expect(preview.status).toBe(200);
-    const previewBody = await preview.json() as { consent_id: string; selectable_clients: Array<{ id: string }> };
+    expect(preview.status, await preview.clone().text()).toBe(200);
+    const previewBody = await preview.json() as {
+      consent_id: string;
+      oauth_client: { id: string; name: string; redirect_uris: string[]; created_at: number };
+      selectable_clients: Array<Record<string, unknown> & { id: string }>;
+      preselected_client_ids: string[];
+    };
     expect(previewBody.consent_id).toBe(consentId);
     expect(previewBody.selectable_clients.map((entry) => entry.id)).toEqual(expect.arrayContaining([selectedId, laterId]));
+    expect(previewBody.preselected_client_ids).toEqual([]);
+    expect(previewBody.oauth_client).toEqual(expect.objectContaining({
+      id: client.clientId,
+      name: "T7.3 conformance client",
+      redirect_uris: [REDIRECT_URI],
+      created_at: expect.any(Number),
+    }));
+    const selectable = previewBody.selectable_clients.find((entry) => entry.id === selectedId)!;
+    expect(selectable).toEqual(expect.objectContaining({
+      id: selectedId,
+      platform: "wechat",
+      status: "pairing",
+    }));
+    expect(selectable).not.toHaveProperty("credential_blob");
+    expect(selectable).not.toHaveProperty("key_id");
     const decision = await SELF.fetch(`${ORIGIN}/_internal/consent`, { method: "POST", headers, body: JSON.stringify({ consent_id: consentId, approved: true, client_ids: [selectedId] }) });
     expect(decision.status).toBe(200);
-    const result = await decision.json() as { redirect_to: string; grant: { id: string } };
+    const result = await decision.json() as {
+      redirect_to: string;
+      grant: { id: string; oauth_client_id: string; user_id: string; scopes: string[]; client_ids: string[]; created_at: number; revoked_at: null };
+    };
     expect(new URL(result.redirect_to).searchParams.get("code")).toBeTruthy();
+    expect(result.grant).toEqual(expect.objectContaining({
+      oauth_client_id: client.clientId,
+      user_id: userId,
+      scopes: ["clients:read", "messages:read"],
+      client_ids: [selectedId],
+      created_at: expect.any(Number),
+      revoked_at: null,
+    }));
     const rows = await env.DB.prepare("SELECT client_id FROM oauth_grant_clients WHERE grant_id = ? ORDER BY client_id").bind(result.grant.id).all<{ client_id: string }>();
     expect(rows.results).toEqual([{ client_id: selectedId }]);
+  });
+
+  it("T7.5 rejects an administrator-only scope approved by a normal user", async () => {
+    const userId = crypto.randomUUID();
+    const now = Date.now();
+    const password = "normal consent password";
+    const email = `${userId}@example.test`;
+    await env.DB.prepare("INSERT INTO users (id, email, is_admin, password_hash, created_at, updated_at) VALUES (?, ?, 0, ?, ?, ?)")
+      .bind(userId, email, await hashPassword(password), now, now).run();
+    const selectedId = crypto.randomUUID();
+    await insertClient(env.DB, { id: selectedId, user_id: userId, platform: "wechat", status: "pairing", label: null, credential_blob: null, key_id: null, ilink_bot_id: null, ilink_user_id: null, base_url: null, get_updates_buf: null, allow_from: "[]", last_successful_poll_at: null, consecutive_failures: 0, last_error_code: null, health_updated_at: null, created_at: now, updated_at: now });
+    const session = await new KvSessionProvider(env.SESSIONS, env.DB).authenticate({ email, password });
+    const client = await createPublicClient();
+    const redirect = await SELF.fetch(authorizeRequest(client.clientId, "admin-scope-verifier", {
+      scope: "admin:metadata",
+      code_challenge: await s256("admin-scope-verifier"),
+    }), { redirect: "manual" });
+    const consentId = new URL(redirect.headers.get("location")!).searchParams.get("consent_id")!;
+    const rejected = await SELF.fetch(`${ORIGIN}/_internal/consent`, {
+      method: "POST",
+      headers: { cookie: `cg_session=${session.sessionId}`, "content-type": "application/json" },
+      body: JSON.stringify({ consent_id: consentId, approved: true, client_ids: [selectedId] }),
+    });
+    expect(rejected.status).toBe(403);
+    await expect(rejected.json()).resolves.toMatchObject({ error: { code: "insufficient_scope" } });
+    const grants = await env.DB.prepare("SELECT id FROM oauth_grants WHERE oauth_client_id = ? AND user_id = ?").bind(client.clientId, userId).all();
+    expect(grants.results).toEqual([]);
+  });
+
+  it("T7.5 consumes one consent decision exactly once under concurrent approval", async () => {
+    const userId = crypto.randomUUID();
+    const now = Date.now();
+    const password = "concurrent consent password";
+    const email = `${userId}@example.test`;
+    await env.DB.prepare("INSERT INTO users (id, email, is_admin, password_hash, created_at, updated_at) VALUES (?, ?, 0, ?, ?, ?)")
+      .bind(userId, email, await hashPassword(password), now, now).run();
+    const selectedId = crypto.randomUUID();
+    await insertClient(env.DB, { id: selectedId, user_id: userId, platform: "wechat", status: "pairing", label: null, credential_blob: null, key_id: null, ilink_bot_id: null, ilink_user_id: null, base_url: null, get_updates_buf: null, allow_from: "[]", last_successful_poll_at: null, consecutive_failures: 0, last_error_code: null, health_updated_at: null, created_at: now, updated_at: now });
+    const session = await new KvSessionProvider(env.SESSIONS, env.DB).authenticate({ email, password });
+    const client = await createPublicClient();
+    const redirect = await SELF.fetch(authorizeRequest(client.clientId, "concurrent-consent-verifier", { code_challenge: await s256("concurrent-consent-verifier") }), { redirect: "manual" });
+    const consentId = new URL(redirect.headers.get("location")!).searchParams.get("consent_id")!;
+    const makeDecision = () => SELF.fetch(`${ORIGIN}/_internal/consent`, {
+      method: "POST",
+      headers: { cookie: `cg_session=${session.sessionId}`, "content-type": "application/json" },
+      body: JSON.stringify({ consent_id: consentId, approved: true, client_ids: [selectedId] }),
+    });
+    const decisions = await Promise.all([makeDecision(), makeDecision()]);
+    expect(decisions.filter((response) => response.status === 200)).toHaveLength(1);
+    // The second click may lose either after the per-consent terminal claim
+    // (404) or before it, to the user/client replacement coordinator (429).
+    // Both outcomes mint exactly one grant for this one opaque consent id.
+    expect(decisions.filter((response) => [404, 429].includes(response.status))).toHaveLength(1);
+    const grants = await env.DB.prepare("SELECT id FROM oauth_grants WHERE oauth_client_id = ? AND user_id = ?").bind(client.clientId, userId).all();
+    expect(grants.results).toHaveLength(1);
+  });
+
+  it("T7.5's consent claim remains terminal rather than expiring like a token-exchange lease", async () => {
+    const stub = env.OAUTH_CODE_EXCHANGE.get(env.OAUTH_CODE_EXCHANGE.idFromName(`pending-consent-test:${crypto.randomUUID()}`));
+    expect(await stub.claimConsent()).toBe(true);
+    expect(await stub.claimConsent()).toBe(false);
+  });
+
+  it("T7.5 serializes concurrent distinct consents so their selections cannot widen a grant", async () => {
+    const userId = crypto.randomUUID();
+    const now = Date.now();
+    const password = "cross-tab consent password";
+    const email = `${userId}@example.test`;
+    await env.DB.prepare("INSERT INTO users (id, email, is_admin, password_hash, created_at, updated_at) VALUES (?, ?, 0, ?, ?, ?)")
+      .bind(userId, email, await hashPassword(password), now, now).run();
+    const firstId = crypto.randomUUID();
+    const secondId = crypto.randomUUID();
+    for (const id of [firstId, secondId]) {
+      await insertClient(env.DB, { id, user_id: userId, platform: "wechat", status: "pairing", label: null, credential_blob: null, key_id: null, ilink_bot_id: null, ilink_user_id: null, base_url: null, get_updates_buf: null, allow_from: "[]", last_successful_poll_at: null, consecutive_failures: 0, last_error_code: null, health_updated_at: null, created_at: now, updated_at: now });
+    }
+    const session = await new KvSessionProvider(env.SESSIONS, env.DB).authenticate({ email, password });
+    const client = await createPublicClient();
+    const headers = { cookie: `cg_session=${session.sessionId}`, "content-type": "application/json" };
+    const createConsent = async (verifier: string) => {
+      const redirect = await SELF.fetch(authorizeRequest(client.clientId, verifier, { code_challenge: await s256(verifier) }), { redirect: "manual" });
+      return new URL(redirect.headers.get("location")!).searchParams.get("consent_id")!;
+    };
+    const [firstConsentId, secondConsentId] = await Promise.all([
+      createConsent("cross-tab-first-verifier"),
+      createConsent("cross-tab-second-verifier"),
+    ]);
+    const decide = (consentId: string, clientIds: string[]) => SELF.fetch(`${ORIGIN}/_internal/consent`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ consent_id: consentId, approved: true, client_ids: clientIds }),
+    });
+    const initial = await Promise.all([
+      decide(firstConsentId, [firstId]),
+      decide(secondConsentId, [secondId]),
+    ]);
+    expect(initial.filter((response) => response.status === 200)).toHaveLength(1);
+    expect(initial.filter((response) => response.status === 429)).toHaveLength(1);
+    const retryIndex = initial.findIndex((response) => response.status === 429);
+    const retry = await decide(
+      retryIndex === 0 ? firstConsentId : secondConsentId,
+      retryIndex === 0 ? [firstId] : [secondId],
+    );
+    expect(retry.status).toBe(200);
+    const finalDecision = await retry.json() as { grant: { id: string } };
+
+    const activeGrants = await env.DB.prepare(
+      "SELECT id FROM oauth_grants WHERE oauth_client_id = ? AND user_id = ? AND revoked_at IS NULL",
+    ).bind(client.clientId, userId).all<{ id: string }>();
+    expect(activeGrants.results).toEqual([{ id: finalDecision.grant.id }]);
+    const activeClientIds = await env.DB.prepare(
+      "SELECT client_id FROM oauth_grant_clients WHERE grant_id = ? ORDER BY client_id",
+    ).bind(finalDecision.grant.id).all<{ client_id: string }>();
+    const finalSelection = retryIndex === 0 ? firstId : secondId;
+    expect(activeClientIds.results).toEqual([{ client_id: finalSelection }]);
+    const providerGrants = await oauthApi(env).listUserGrants(userId, { limit: 100 });
+    expect(providerGrants.items.filter((grant) => grant.clientId === client.clientId)).toHaveLength(1);
+  });
+
+  it("T7.5 re-consent replaces rather than widens a client-granular grant", async () => {
+    const userId = crypto.randomUUID();
+    const now = Date.now();
+    const password = "reconsent password";
+    const email = `${userId}@example.test`;
+    await env.DB.prepare("INSERT INTO users (id, email, is_admin, password_hash, created_at, updated_at) VALUES (?, ?, 0, ?, ?, ?)")
+      .bind(userId, email, await hashPassword(password), now, now).run();
+    const firstId = crypto.randomUUID();
+    const addedId = crypto.randomUUID();
+    const untouchedId = crypto.randomUUID();
+    for (const id of [firstId, addedId, untouchedId]) await insertClient(env.DB, { id, user_id: userId, platform: "wechat", status: "pairing", label: null, credential_blob: null, key_id: null, ilink_bot_id: null, ilink_user_id: null, base_url: null, get_updates_buf: null, allow_from: "[]", last_successful_poll_at: null, consecutive_failures: 0, last_error_code: null, health_updated_at: null, created_at: now, updated_at: now });
+    const session = await new KvSessionProvider(env.SESSIONS, env.DB).authenticate({ email, password });
+    const client = await createPublicClient();
+    const headers = { cookie: `cg_session=${session.sessionId}`, "content-type": "application/json" };
+    const approve = async (verifier: string, clientIds: string[]) => {
+      const redirect = await SELF.fetch(authorizeRequest(client.clientId, verifier, { code_challenge: await s256(verifier) }), { redirect: "manual" });
+      const consentId = new URL(redirect.headers.get("location")!).searchParams.get("consent_id")!;
+      const decision = await SELF.fetch(`${ORIGIN}/_internal/consent`, {
+        method: "POST", headers, body: JSON.stringify({ consent_id: consentId, approved: true, client_ids: clientIds }),
+      });
+      expect(decision.status).toBe(200);
+      return (await decision.json()) as { grant: { id: string } };
+    };
+    const first = await approve("first-grant-verifier", [firstId]);
+    const previewRedirect = await SELF.fetch(authorizeRequest(client.clientId, "preview-replacement-verifier", { code_challenge: await s256("preview-replacement-verifier") }), { redirect: "manual" });
+    const previewConsentId = new URL(previewRedirect.headers.get("location")!).searchParams.get("consent_id")!;
+    const preview = await SELF.fetch(`${ORIGIN}/_internal/consent?consent_id=${previewConsentId}`, { headers });
+    expect(preview.status).toBe(200);
+    const previewBody = await preview.json() as { preselected_client_ids: string[] };
+    expect(previewBody.preselected_client_ids).toEqual([firstId]);
+    // The second request is a preview only. Its opaque id is never approved;
+    // create the actual replacement below so the terminal-id rule is also
+    // exercised on a fresh request.
+    const replacement = await approve("replacement-grant-verifier", [addedId]);
+    const rows = await env.DB.prepare("SELECT id, revoked_at FROM oauth_grants WHERE oauth_client_id = ? AND user_id = ? ORDER BY created_at, id")
+      .bind(client.clientId, userId).all<{ id: string; revoked_at: number | null }>();
+    expect(rows.results).toEqual(expect.arrayContaining([
+      { id: first.grant.id, revoked_at: expect.any(Number) },
+      { id: replacement.grant.id, revoked_at: null },
+    ]));
+    const selected = await env.DB.prepare("SELECT client_id FROM oauth_grant_clients WHERE grant_id = ?").bind(replacement.grant.id).all<{ client_id: string }>();
+    expect(selected.results).toEqual([{ client_id: addedId }]);
+  });
+
+  it("T7.5 renders every owned client rather than silently dropping the 101st", async () => {
+    const userId = crypto.randomUUID();
+    const now = Date.now();
+    const password = "many-client consent password";
+    const email = `${userId}@example.test`;
+    await env.DB.prepare("INSERT INTO users (id, email, is_admin, password_hash, created_at, updated_at) VALUES (?, ?, 0, ?, ?, ?)")
+      .bind(userId, email, await hashPassword(password), now, now).run();
+    const clientIds = Array.from({ length: 101 }, () => crypto.randomUUID());
+    for (const id of clientIds) await insertClient(env.DB, { id, user_id: userId, platform: "wechat", status: "pairing", label: null, credential_blob: null, key_id: null, ilink_bot_id: null, ilink_user_id: null, base_url: null, get_updates_buf: null, allow_from: "[]", last_successful_poll_at: null, consecutive_failures: 0, last_error_code: null, health_updated_at: null, created_at: now, updated_at: now });
+    const session = await new KvSessionProvider(env.SESSIONS, env.DB).authenticate({ email, password });
+    const client = await createPublicClient();
+    const redirect = await SELF.fetch(authorizeRequest(client.clientId, "many-clients-verifier", { code_challenge: await s256("many-clients-verifier") }), { redirect: "manual" });
+    const consentId = new URL(redirect.headers.get("location")!).searchParams.get("consent_id")!;
+    const preview = await SELF.fetch(`${ORIGIN}/_internal/consent?consent_id=${consentId}`, { headers: { cookie: `cg_session=${session.sessionId}` } });
+    expect(preview.status).toBe(200);
+    const body = await preview.json() as { selectable_clients: Array<{ id: string }> };
+    expect(body.selectable_clients).toHaveLength(101);
+    expect(body.selectable_clients.map((entry) => entry.id)).toEqual(expect.arrayContaining(clientIds));
   });
 
   it("serves dynamic registration and requires S256 PKCE authorization-code flow", async () => {

@@ -16,6 +16,23 @@ const CSRF_HEADER = "x-csrf-token";
 // not outlive the server-side session it names.
 const COOKIE_MAX_AGE_SECONDS = 24 * 60 * 60;
 
+// `/consent` is both the documented JSON endpoint and a browser navigation
+// target. A real navigation receives this small static-app shell; its script
+// asks for JSON explicitly. Keeping the distinction on `Accept` lets OAuth
+// clients retain the contract-shaped GET while a human sees a usable consent
+// screen at the very URL the authorization server redirects to.
+const APP_SHELL = `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Chat Gateway</title>
+    <link rel="stylesheet" href="/app.css">
+    <script defer src="/app.js"></script>
+  </head>
+  <body><main id="app" aria-live="polite"></main></body>
+</html>`;
+
 function jsonError(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 }
@@ -50,6 +67,10 @@ function setCookie(name: string, value: string, opts: { httpOnly: boolean; maxAg
   const parts = [`${name}=${encodeURIComponent(value)}`, "Path=/", "Secure", "SameSite=Lax", `Max-Age=${opts.maxAge}`];
   if (opts.httpOnly) parts.push("HttpOnly");
   return parts.join("; ");
+}
+
+function requestsHtml(request: Request): boolean {
+  return request.headers.get("accept")?.includes("text/html") ?? false;
 }
 
 function expireCookie(name: string): string {
@@ -97,6 +118,46 @@ export async function proxyConsent(request: Request, env: Pick<Env, "API">): Pro
     headers,
     body: request.method === "POST" ? request.body : undefined,
   }));
+}
+
+/** A browser reaches `/consent` from the API Worker's `/authorize` redirect.
+ * The UI is the only origin that can see its host-only session cookie, so it
+ * owns the unauthenticated hand-off to the login SPA. `return_to` is built
+ * from this fixed same-origin route rather than accepted from an arbitrary
+ * caller, keeping the login continuation out of open-redirect territory. */
+async function handleConsent(request: Request, env: Env): Promise<Response> {
+  const cookies = parseCookies(request);
+  if (request.method === "POST") {
+    const csrf = checkCsrf(request, cookies);
+    if (!csrf.ok) return csrf.response;
+    return proxyConsent(request, env);
+  }
+
+  let session: Session | null;
+  try {
+    session = cookies[SESSION_COOKIE]
+      ? await new KvSessionProvider(env.SESSIONS, env.DB).validate(cookies[SESSION_COOKIE])
+      : null;
+  } catch {
+    const err = buildApiError("internal_error", {});
+    return jsonError(err.status, err.body);
+  }
+  if (!session) {
+    // `/consent` remains the documented JSON API endpoint for scripted
+    // clients. Only an actual browser navigation gets the friendly login
+    // hand-off; a JSON request must preserve the contract's standard 401.
+    if (!requestsHtml(request)) return proxyConsent(request, env);
+    const current = new URL(request.url);
+    const login = new URL("/login", current.origin);
+    login.searchParams.set("return_to", `${current.pathname}${current.search}`);
+    return Response.redirect(login.toString(), 302);
+  }
+  if (requestsHtml(request)) {
+    return new Response(APP_SHELL, {
+      headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
+    });
+  }
+  return proxyConsent(request, env);
 }
 
 /** Shared by /login and /admin/bootstrap (T7.2) — both end the same way:
@@ -273,6 +334,11 @@ async function handleLogout(request: Request, env: Env): Promise<Response> {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+    if (url.pathname === "/login" && request.method === "GET") {
+      return new Response(APP_SHELL, {
+        headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
+      });
+    }
     if (url.pathname === "/login" && request.method === "POST") {
       return handleLogin(request, env);
     }
@@ -286,12 +352,7 @@ export default {
       return handleChangePassword(request, env);
     }
     if (url.pathname === "/consent" && (request.method === "GET" || request.method === "POST")) {
-      const cookies = parseCookies(request);
-      if (request.method === "POST") {
-        const csrf = checkCsrf(request, cookies);
-        if (!csrf.ok) return csrf.response;
-      }
-      return proxyConsent(request, env);
+      return handleConsent(request, env);
     }
     if (url.pathname === "/api/pairing-events") {
       return proxyPairingEvents(request, env);

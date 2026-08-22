@@ -1,0 +1,13 @@
+:root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+body { margin: 0; background: Canvas; color: CanvasText; }
+main { max-width: 44rem; margin: 3rem auto; padding: 0 1rem; }
+.panel { border: 1px solid color-mix(in srgb, CanvasText 24%, Canvas); border-radius: .6rem; padding: 1.25rem; }
+.choices { display: grid; gap: .65rem; margin: 1rem 0; }
+.choice { display: flex; gap: .65rem; align-items: flex-start; padding: .65rem; border: 1px solid color-mix(in srgb, CanvasText 18%, Canvas); border-radius: .4rem; }
+.choice input { margin-top: .25rem; }
+.muted { color: color-mix(in srgb, CanvasText 62%, Canvas); }
+.error { color: #b42318; font-weight: 600; }
+.actions { display: flex; gap: .75rem; margin-top: 1.25rem; }
+button { padding: .55rem .9rem; font: inherit; cursor: pointer; }
+label { display: grid; gap: .35rem; margin: .75rem 0; }
+input { font: inherit; padding: .45rem; }

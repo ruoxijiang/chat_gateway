@@ -98,6 +98,66 @@ describe("POST /login", () => {
   });
 });
 
+describe("GET /login", () => {
+  it("returns the static app shell through the worker-first login route", async () => {
+    const response = await SELF.fetch("https://example.com/login?return_to=%2Fconsent%3Fconsent_id%3Do", { redirect: "manual" });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toContain("text/html");
+    await expect(response.text()).resolves.toContain('src="/app.js"');
+  });
+});
+
+describe("GET /consent", () => {
+  it("sends an unauthenticated browser through login with a fixed local continuation", async () => {
+    const response = await SELF.fetch("https://example.com/consent?consent_id=opaque-consent-id", {
+      redirect: "manual",
+      headers: { accept: "text/html" },
+    });
+    expect(response.status).toBe(302);
+    const login = new URL(response.headers.get("location")!);
+    expect(login.origin).toBe("https://example.com");
+    expect(login.pathname).toBe("/login");
+    expect(login.searchParams.get("return_to")).toBe("/consent?consent_id=opaque-consent-id");
+  });
+
+  it("preserves the documented JSON 401 for an unauthenticated scripted consent request", async () => {
+    const response = await SELF.fetch("https://example.com/consent?consent_id=opaque-consent-id", {
+      redirect: "manual",
+      headers: { accept: "application/json" },
+    });
+    expect(response.status).toBe(401);
+    expect(response.headers.get("content-type")).toContain("application/json");
+    await expect(response.json()).resolves.toMatchObject({ error: { code: "unauthenticated" } });
+  });
+
+  it("returns the consent screen shell for a live session instead of raw JSON", async () => {
+    const email = `consent-${crypto.randomUUID()}@example.test`;
+    await seedUser(email, "correct horse battery staple");
+    const session = await new KvSessionProvider(env.SESSIONS, env.DB).authenticate({ email, password: "correct horse battery staple" });
+    const response = await SELF.fetch("https://example.com/consent?consent_id=opaque-consent-id", {
+      redirect: "manual",
+      headers: { cookie: `cg_session=${session.sessionId}`, accept: "text/html" },
+    });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toContain("text/html");
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    await expect(response.text()).resolves.toContain('src="/app.js"');
+  });
+
+  it("rejects a consent decision with a session cookie but no CSRF proof before proxying", async () => {
+    const email = `consent-csrf-${crypto.randomUUID()}@example.test`;
+    await seedUser(email, "correct horse battery staple");
+    const session = await new KvSessionProvider(env.SESSIONS, env.DB).authenticate({ email, password: "correct horse battery staple" });
+    const response = await SELF.fetch("https://example.com/consent", {
+      method: "POST",
+      headers: { cookie: `cg_session=${session.sessionId}`, "content-type": "application/json" },
+      body: JSON.stringify({ consent_id: "opaque-consent-id", approved: false }),
+    });
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toMatchObject({ error: { code: "invalid_request" } });
+  });
+});
+
 describe("POST /logout", () => {
   async function loginAndGetCookies(email: string, password: string) {
     await seedUser(email, password);

@@ -1,0 +1,132 @@
+/* The deliberately small UI for the Phase-7 session and consent routes.
+ * Dynamic values always use textContent (not HTML interpolation): OAuth
+ * client metadata, labels, and IDs must remain text even if a registrant
+ * supplied adversarial strings. */
+const app = document.querySelector("#app");
+
+function make(tag, text) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function cookie(name) {
+  for (const part of document.cookie.split(";")) {
+    const [key, ...value] = part.trim().split("=");
+    if (key !== name) continue;
+    try { return decodeURIComponent(value.join("=")); } catch { return undefined; }
+  }
+  return undefined;
+}
+
+function safeReturnTo(value) {
+  if (typeof value !== "string" || value.includes("\\")) return "/";
+  try {
+    const url = new URL(value, location.origin);
+    return url.origin === location.origin ? `${url.pathname}${url.search}${url.hash}` : "/";
+  } catch {
+    return "/";
+  }
+}
+
+async function json(response) {
+  const value = await response.json().catch(() => undefined);
+  if (!response.ok) throw new Error(value?.error?.message || "The request could not be completed.");
+  return value;
+}
+
+function showError(target, message) {
+  target.textContent = message;
+  target.className = "error";
+}
+
+function renderLogin() {
+  const query = new URL(location.href).searchParams;
+  const returnTo = safeReturnTo(query.get("return_to"));
+  const panel = make("section"); panel.className = "panel";
+  panel.append(make("h1", "Sign in"), make("p", "Sign in to review the requested access."));
+  const form = make("form");
+  const error = make("p"); error.hidden = true;
+  for (const [name, label, type] of [["email", "Email", "email"], ["password", "Password", "password"]]) {
+    const field = make("label", label);
+    const input = make("input"); input.name = name; input.type = type; input.required = true;
+    field.append(input); form.append(field);
+  }
+  const submit = make("button", "Sign in"); submit.type = "submit"; form.append(submit);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault(); error.hidden = true; submit.disabled = true;
+    const data = new FormData(form);
+    try {
+      const response = await fetch("/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: data.get("email"), password: data.get("password") }) });
+      if (!response.ok) await json(response);
+      location.assign(returnTo);
+    } catch (cause) {
+      error.hidden = false; showError(error, cause instanceof Error ? cause.message : "Sign-in failed.");
+      submit.disabled = false;
+    }
+  });
+  panel.append(error, form); app.replaceChildren(panel);
+}
+
+function selection(legend, items, checked, prefix) {
+  const section = make("fieldset");
+  section.append(make("legend", legend));
+  const choices = make("div"); choices.className = "choices";
+  for (const item of items) {
+    const label = make("label"); label.className = "choice";
+    const input = make("input"); input.type = "checkbox"; input.name = prefix; input.value = item.id; input.checked = checked.has(item.id);
+    const content = make("span");
+    content.append(make("strong", item.label), make("small", item.detail));
+    label.append(input, content); choices.append(label);
+  }
+  section.append(choices); return section;
+}
+
+async function renderConsent() {
+  const consentId = new URL(location.href).searchParams.get("consent_id");
+  if (!consentId) { app.replaceChildren(make("p", "This consent request is missing its identifier.")); return; }
+  app.replaceChildren(make("p", "Loading consent request…"));
+  let request;
+  try {
+    request = await json(await fetch(`/consent?consent_id=${encodeURIComponent(consentId)}`, { headers: { accept: "application/json" } }));
+  } catch (cause) {
+    app.replaceChildren(make("p", cause instanceof Error ? cause.message : "The consent request could not be loaded.")); return;
+  }
+  const panel = make("section"); panel.className = "panel";
+  panel.append(make("h1", "Approve access"), make("p", `${request.oauth_client.name} is requesting access to the clients you select below.`));
+  panel.append(make("p", "Each checked client is granted individually. Clients you add later are never included automatically."));
+  const selectedClients = new Set(request.preselected_client_ids || []);
+  const selectedScopes = new Set(request.requested_scopes || []);
+  const clients = (request.selectable_clients || []).map((client) => ({
+    id: client.id,
+    label: client.label || `${client.platform} client`,
+    detail: client.id,
+  }));
+  const scopes = (request.requested_scopes || []).map((scope) => ({ id: scope, label: scope, detail: "Requested permission" }));
+  const form = make("form");
+  form.append(selection("Clients", clients, selectedClients, "client"), selection("Permissions", scopes, selectedScopes, "scope"));
+  const error = make("p"); error.hidden = true;
+  const actions = make("div"); actions.className = "actions";
+  const deny = make("button", "Deny"); deny.type = "button";
+  const approve = make("button", "Approve selected clients"); approve.type = "submit";
+  actions.append(deny, approve); form.append(error, actions);
+  async function decide(approved) {
+    error.hidden = true; approve.disabled = true; deny.disabled = true;
+    const clientIds = [...form.querySelectorAll('input[name="client"]:checked')].map((input) => input.value);
+    const grantedScopes = [...form.querySelectorAll('input[name="scope"]:checked')].map((input) => input.value);
+    if (approved && clientIds.length === 0) throw new Error("Select at least one client to approve access.");
+    const result = await json(await fetch("/consent", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-csrf-token": cookie("cg_csrf") || "" },
+      body: JSON.stringify({ consent_id: consentId, approved, ...(approved ? { client_ids: clientIds, scopes: grantedScopes } : {}) }),
+    }));
+    location.assign(result.redirect_to);
+  }
+  form.addEventListener("submit", async (event) => { event.preventDefault(); try { await decide(true); } catch (cause) { error.hidden = false; showError(error, cause instanceof Error ? cause.message : "Approval failed."); approve.disabled = false; deny.disabled = false; } });
+  deny.addEventListener("click", async () => { try { await decide(false); } catch (cause) { error.hidden = false; showError(error, cause instanceof Error ? cause.message : "Denial failed."); approve.disabled = false; deny.disabled = false; } });
+  panel.append(form); app.replaceChildren(panel);
+}
+
+if (location.pathname === "/login") renderLogin();
+else if (location.pathname === "/consent") renderConsent();
+else app.replaceChildren(make("p", "Chat Gateway"));

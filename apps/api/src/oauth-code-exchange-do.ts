@@ -6,10 +6,18 @@
 import { DurableObject } from "cloudflare:workers";
 
 const LEASE_DURATION_MS = 30_000;
+// A consent can live for ten minutes. Grant replacement is serialized for
+// that whole window, rather than the short token-exchange window, so two
+// browser tabs cannot independently mint simultaneous grants for one app.
+const GRANT_REPLACEMENT_LEASE_DURATION_MS = 10 * 60_000;
 
 interface ExchangeLease {
   id: string;
   expiresAt: number;
+}
+
+interface ConsentClaim {
+  claimedAt: number;
 }
 
 export type OAuthCodeLease =
@@ -18,6 +26,14 @@ export type OAuthCodeLease =
 
 export class OAuthCodeExchangeDO extends DurableObject<Env> {
   async acquire(): Promise<OAuthCodeLease> {
+    return this.acquireFor(LEASE_DURATION_MS);
+  }
+
+  async acquireGrantReplacement(): Promise<OAuthCodeLease> {
+    return this.acquireFor(GRANT_REPLACEMENT_LEASE_DURATION_MS);
+  }
+
+  private async acquireFor(leaseDurationMs: number): Promise<OAuthCodeLease> {
     return this.ctx.storage.transaction(async (txn) => {
       const now = Date.now();
       const current = await txn.get<ExchangeLease>("lease");
@@ -25,7 +41,7 @@ export class OAuthCodeExchangeDO extends DurableObject<Env> {
         return { acquired: false, retryAfterMs: current.expiresAt - now };
       }
       const id = crypto.randomUUID();
-      await txn.put("lease", { id, expiresAt: now + LEASE_DURATION_MS } satisfies ExchangeLease);
+      await txn.put("lease", { id, expiresAt: now + leaseDurationMs } satisfies ExchangeLease);
       return { acquired: true, id };
     });
   }
@@ -36,6 +52,20 @@ export class OAuthCodeExchangeDO extends DurableObject<Env> {
       // A delayed release from an expired lease must never delete the next
       // request's lease.
       if (current?.id === id) await txn.delete("lease");
+    });
+  }
+
+  /** A pending consent has a different failure model from a token exchange:
+   * once a human decision begins, retrying it can mint another authorization
+   * code. Claim it permanently before provider/D1 work, rather than using an
+   * expiring mutex. If that work fails, the safe recovery is a new
+   * `/authorize` request with a fresh opaque consent id. Each consent uses a
+   * distinct DO name, so this terminal marker cannot affect another request. */
+  async claimConsent(): Promise<boolean> {
+    return this.ctx.storage.transaction(async (txn) => {
+      if (await txn.get<ConsentClaim>("consent-claim")) return false;
+      await txn.put("consent-claim", { claimedAt: Date.now() } satisfies ConsentClaim);
+      return true;
     });
   }
 }

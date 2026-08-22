@@ -876,7 +876,17 @@ export interface components {
             oauth_client: components["schemas"]["OAuthClient"];
             requested_scopes: components["schemas"]["Scope"][];
             /** @description The user's clients, each individually grantable. A previously granted client is pre-selected; a client added since the last grant is not, and requires fresh consent (§7). */
-            selectable_clients: components["schemas"]["Client"][];
+            selectable_clients: components["schemas"]["ConsentClient"][];
+            /** @description The active grant's exact previously-approved client IDs, if this OAuth client has one. This is deliberately an explicit enumerated set: the consent page checks only these individual rows and never offers an account-wide or future-client option. */
+            preselected_client_ids: string[];
+        };
+        /** @description The deliberately minimal safe projection a consent checkbox needs. Live health, pairing handles, and all credential material are omitted: consent chooses an ownership-scoped client ID, it is not a client status dashboard. */
+        ConsentClient: {
+            /** Format: uuid */
+            id: string;
+            label?: string | null;
+            platform: components["schemas"]["Platform"];
+            status: components["schemas"]["ClientState"];
         };
         ConsentDecision: {
             consent_id: string;
@@ -1888,7 +1898,10 @@ export interface operations {
     decideConsent: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description T7.1 addition (see file header's ADDITION note) — double-submit CSRF proof, required on every mutating `sessionCookie`-authenticated route **whenever a session cookie is present**. Must equal the `cg_csrf` cookie value `/login` set for this session. Missing or mismatched while a session cookie IS present ⇒ `400 invalid_request`, not `401` (the session cookie itself may be perfectly valid — this is a separate proof of same-origin intent, not an authentication check). Omit entirely when there is no session cookie to protect (e.g. logging out an already-ended session) — that case is not a CSRF check, it's a no-op. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+            };
             path?: never;
             cookie?: never;
         };

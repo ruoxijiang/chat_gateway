@@ -12,14 +12,13 @@ import { ROUTE_SCOPE_TABLE } from "@chat-gateway/contracts/auth";
 // this Worker is meant to host resolves through the real fetch handler
 // with the expected method — so a path/method typo here, or a silent
 // registry rename in contracts/auth.ts, fails CI instead of drifting
-// unnoticed. Extend the UI_HOSTED_OPERATION_IDS list as T7.5 lands
-// getConsentRequest/decideConsent on this same Worker.
+// unnoticed. T7.5 adds getConsentRequest/decideConsent to this same Worker.
 //
 // T7.2 added bootstrapAdmin/changePassword to the same hand-matched list —
 // still only 4 routes, still under the "full router is out of proportion"
 // threshold, so no change to that reasoning yet.
 
-const UI_HOSTED_OPERATION_IDS = ["login", "logout", "bootstrapAdmin", "changePassword"] as const;
+const UI_HOSTED_OPERATION_IDS = ["login", "logout", "bootstrapAdmin", "changePassword", "getConsentRequest", "decideConsent"] as const;
 
 describe("route drift: apps/ui's hand-matched routes vs. contracts/auth.ts's ROUTE_SCOPE_TABLE", () => {
   for (const operationId of UI_HOSTED_OPERATION_IDS) {
@@ -31,6 +30,10 @@ describe("route drift: apps/ui's hand-matched routes vs. contracts/auth.ts's ROU
     it(`${entry.method} ${entry.path} (${operationId}) is actually routed by apps/ui/src/index.ts, not 404`, async () => {
       const response = await SELF.fetch(`https://example.com${entry.path}`, {
         method: entry.method,
+        // `/consent` deliberately redirects an unauthenticated browser to
+        // the static login SPA. Inspect that route response itself rather
+        // than following it to an unhandled static-test URL.
+        redirect: "manual",
         headers: { "content-type": "application/json" },
         body: entry.method === "GET" ? undefined : "{}",
       });

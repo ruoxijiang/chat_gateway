@@ -24,12 +24,13 @@ export default defineConfig({
             // without reading a real secret.
             ADMIN_BOOTSTRAP_SECRET: "test-only-bootstrap-secret-do-not-use-in-prod",
           },
-          // Local tests do not boot a second API Worker. This binding is a
-          // harmless placeholder for the deployed UI→API service binding;
-          // proxyPairingEvents() unit-tests its exact forwarded request with
-          // an explicit fake service.
+          // Local tests do not boot a second API Worker. Model the one
+          // browser-visible contract the UI route depends on: forwarding a
+          // missing session to the API consent boundary returns its normal
+          // JSON 401, rather than a router-placeholder 501. Exact forwarded
+          // request shape is exercised separately with an explicit fake.
           serviceBindings: {
-            API: async () => new Response("test API service binding", { status: 501 }),
+            API: async () => Response.json({ error: { code: "unauthenticated" } }, { status: 401 }),
           },
         },
       };
