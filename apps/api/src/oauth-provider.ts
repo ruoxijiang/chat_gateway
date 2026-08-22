@@ -10,6 +10,7 @@ import {
   type OAuthProviderOptions,
 } from "@cloudflare/workers-oauth-provider";
 import { ALL_SCOPES } from "@chat-gateway/contracts/auth";
+import { createPendingConsent } from "./consent-store.js";
 import { handleAuthorizedRequest, handleRequest } from "./router.js";
 
 /**
@@ -23,7 +24,14 @@ async function handleAuthorize(request: Request, env: Env): Promise<Response> {
   try {
     // Parse before redirecting to login so malformed/unsafe redirect URIs are
     // rejected locally rather than becoming an open redirect through the UI.
-    await oauthApi(env).parseAuthRequest(request);
+    const auth = await oauthApi(env).parseAuthRequest(request);
+    // Keep the authorization request server-side: the UI receives only an
+    // opaque consent id, never a redirect URI or PKCE challenge it could
+    // accidentally alter while rendering the consent form.
+    const consentId = await createPendingConsent(env.OAUTH_KV, request, auth);
+    const consent = new URL("/consent", env.UI_ORIGIN);
+    consent.searchParams.set("consent_id", consentId);
+    return Response.redirect(consent.toString(), 302);
   } catch (error) {
     if (!(error instanceof AuthorizationError)) throw error;
     if (!error.redirectUri) {
@@ -37,11 +45,6 @@ async function handleAuthorize(request: Request, env: Env): Promise<Response> {
     return Response.redirect(redirect.toString(), 302);
   }
 
-  // UI_ORIGIN is a deployment binding used for lifecycle-event re-pair links
-  // too. Its value is an absolute UI origin, never request-controlled.
-  const login = new URL("/login", env.UI_ORIGIN);
-  login.searchParams.set("return_to", request.url);
-  return Response.redirect(login.toString(), 302);
 }
 
 async function defaultHandler(request: Request, env: Env, _ctx: ExecutionContext): Promise<Response> {

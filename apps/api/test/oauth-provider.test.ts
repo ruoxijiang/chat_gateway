@@ -3,6 +3,7 @@ import { SELF } from "cloudflare:test";
 import { AuthorizationError } from "@cloudflare/workers-oauth-provider";
 import { describe, expect, it } from "vitest";
 import { oauthApi } from "../src/oauth-provider.js";
+import { getPendingConsent } from "../src/consent-store.js";
 
 // T7.3 — this is deliberately a real workerd/KV test rather than a mock of
 // workers-oauth-provider. The provider owns code storage, PKCE verification,
@@ -90,11 +91,17 @@ describe("T7.3 OAuth 2.1 authorization server", () => {
     expect(registration.status).toBe(201);
 
     const client = await createPublicClient();
-    const loginRedirect = await SELF.fetch(authorizeRequest(client.clientId, "unused", { code_challenge: await s256("unused") }), {
+    const consentRedirect = await SELF.fetch(authorizeRequest(client.clientId, "unused", { code_challenge: await s256("unused") }), {
       redirect: "manual",
     });
-    expect(loginRedirect.status).toBe(302);
-    expect(loginRedirect.headers.get("location")).toMatch(/^https:\/\/chat-gateway-ui\.example\.test\/login\?return_to=/);
+    expect(consentRedirect.status).toBe(302);
+    const consentUrl = new URL(consentRedirect.headers.get("location")!);
+    expect(consentUrl.origin).toBe("https://chat-gateway-ui.example.test");
+    expect(consentUrl.pathname).toBe("/consent");
+    const consentId = consentUrl.searchParams.get("consent_id");
+    expect(consentId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(consentUrl.search).not.toContain("code_challenge");
+    expect(await getPendingConsent(env.OAUTH_KV, consentId!)).toMatchObject({ clientId: client.clientId, requestedScopes: ["clients:read", "messages:read"] });
     await expect(oauthApi(env).parseAuthRequest(authorizeRequest(client.clientId, "unused", { code_challenge_method: undefined }))).rejects.toBeInstanceOf(AuthorizationError);
     await expect(oauthApi(env).parseAuthRequest(authorizeRequest(client.clientId, "unused", { response_type: "token", code_challenge: await s256("unused") }))).rejects.toBeInstanceOf(AuthorizationError);
   });
