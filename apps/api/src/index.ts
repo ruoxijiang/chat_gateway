@@ -16,6 +16,7 @@ import "./handlers/clients.js";
 // (media.js).
 import "./handlers/conversations.js";
 import "./handlers/media.js";
+import "./handlers/admin-content.js";
 
 // Re-exported so wrangler's durable_objects binding (apps/api/wrangler.jsonc)
 // can resolve the class from this Worker's main script. T4.2: this is the

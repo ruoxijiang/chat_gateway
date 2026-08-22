@@ -767,7 +767,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ClientPage'
+                $ref: '#/components/schemas/AdminClientPage'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -1866,6 +1866,81 @@ components:
         updated_at:
           type: integer
           format: int64
+
+    # The admin list deliberately does not reuse Client: Client's poll tier,
+    # capabilities, and pairing handle are live Durable Object state. This
+    # metadata-only projection is answered in one D1 query, as promised by
+    # adminListUserClients, and includes the §13 health columns administrators
+    # need to identify stuck clients without waking every session.
+    AdminClient:
+      type: object
+      additionalProperties: false
+      description: >-
+        Persisted client metadata for the admin UI. Unlike `Client`, this has
+        no live-session fields (`poll_tier`, `capabilities`, or
+        `pairing_session_id`) and is safe to list across users without a
+        Durable Object fan-out.
+      required:
+        - id
+        - user_id
+        - platform
+        - status
+        - allow_from
+        - consecutive_failures
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+          format: uuid
+        platform:
+          $ref: '#/components/schemas/Platform'
+        status:
+          $ref: '#/components/schemas/ClientState'
+        label:
+          type: [string, 'null']
+        ilink_bot_id:
+          type: [string, 'null']
+        ilink_user_id:
+          type: [string, 'null']
+        allow_from:
+          type: array
+          items:
+            type: string
+        last_successful_poll_at:
+          type: [integer, 'null']
+          format: int64
+        consecutive_failures:
+          type: integer
+          minimum: 0
+        last_error_code:
+          type: [string, 'null']
+        health_updated_at:
+          type: [integer, 'null']
+          format: int64
+        created_at:
+          type: integer
+          format: int64
+        updated_at:
+          type: integer
+          format: int64
+
+    AdminClientPage:
+      type: object
+      additionalProperties: false
+      required: [data, has_more, next_cursor]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminClient'
+        has_more:
+          type: boolean
+        next_cursor:
+          type: [string, 'null']
 
     Conversation:
       type: object

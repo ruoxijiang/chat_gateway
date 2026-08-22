@@ -617,6 +617,34 @@ export interface components {
             /** Format: int64 */
             updated_at: number;
         };
+        /** @description Persisted client metadata for the admin UI. Unlike `Client`, this has no live-session fields (`poll_tier`, `capabilities`, or `pairing_session_id`) and is safe to list across users without a Durable Object fan-out. */
+        AdminClient: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            user_id: string;
+            platform: components["schemas"]["Platform"];
+            status: components["schemas"]["ClientState"];
+            label?: string | null;
+            ilink_bot_id?: string | null;
+            ilink_user_id?: string | null;
+            allow_from: string[];
+            /** Format: int64 */
+            last_successful_poll_at?: number | null;
+            consecutive_failures: number;
+            last_error_code?: string | null;
+            /** Format: int64 */
+            health_updated_at?: number | null;
+            /** Format: int64 */
+            created_at: number;
+            /** Format: int64 */
+            updated_at: number;
+        };
+        AdminClientPage: {
+            data: components["schemas"]["AdminClient"][];
+            has_more: boolean;
+            next_cursor: string | null;
+        };
         /** @description `conversations` (§5 `Conversation`). Discovered from the platform, never created by the gateway. `context_token` is deliberately not exposed: it is reply-threading state the DO carries forward from the last inbound message, and a caller has no use for it (nor any endpoint that accepts it). */
         Conversation: {
             /** Format: uuid */
@@ -1558,7 +1586,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ClientPage"];
+                    "application/json": components["schemas"]["AdminClientPage"];
                 };
             };
             400: components["responses"]["BadRequest"];
