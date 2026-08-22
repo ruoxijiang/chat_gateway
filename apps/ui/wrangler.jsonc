@@ -19,7 +19,7 @@
     // /admin/bootstrap, /account/password `servers:` overrides, not the
     // API Worker). Everything else serves as a plain cached static asset
     // (design-spec.md §4 DEVIATION).
-    "run_worker_first": ["/api/pairing-events", "/login", "/logout", "/admin/bootstrap", "/account/password"]
+    "run_worker_first": ["/api/pairing-events", "/login", "/logout", "/admin/bootstrap", "/account/password", "/consent"]
   },
 
   // T7.1: SESSIONS KV is the SAME per-environment namespace chat-gateway-api

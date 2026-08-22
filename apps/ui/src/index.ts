@@ -82,6 +82,23 @@ export async function proxyPairingEvents(request: Request, env: Pick<Env, "API">
   }));
 }
 
+/** The UI owns the browser session cookie; OAuth completion stays in the API
+ * Worker. Relay only the consent request and its session/CSRF proof across
+ * that boundary. */
+export async function proxyConsent(request: Request, env: Pick<Env, "API">): Promise<Response> {
+  const headers = new Headers();
+  const rawSessionCookie = request.headers.get("cookie")?.split(";").map((part) => part.trim()).find((part) => part.startsWith(`${SESSION_COOKIE}=`));
+  if (rawSessionCookie) headers.set("cookie", rawSessionCookie);
+  const csrf = request.headers.get(CSRF_HEADER);
+  if (csrf) headers.set(CSRF_HEADER, csrf);
+  if (request.headers.get("content-type")) headers.set("content-type", "application/json");
+  return env.API.fetch(new Request(`https://chat-gateway-api.internal/_internal/consent${new URL(request.url).search}`, {
+    method: request.method,
+    headers,
+    body: request.method === "POST" ? request.body : undefined,
+  }));
+}
+
 /** Shared by /login and /admin/bootstrap (T7.2) — both end the same way:
  *  a live session, both cookies set. */
 function sessionCookiesResponse(session: Session): Response {
@@ -267,6 +284,14 @@ export default {
     }
     if (url.pathname === "/account/password" && request.method === "POST") {
       return handleChangePassword(request, env);
+    }
+    if (url.pathname === "/consent" && (request.method === "GET" || request.method === "POST")) {
+      const cookies = parseCookies(request);
+      if (request.method === "POST") {
+        const csrf = checkCsrf(request, cookies);
+        if (!csrf.ok) return csrf.response;
+      }
+      return proxyConsent(request, env);
     }
     if (url.pathname === "/api/pairing-events") {
       return proxyPairingEvents(request, env);

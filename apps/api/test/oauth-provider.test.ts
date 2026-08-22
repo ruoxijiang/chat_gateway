@@ -4,6 +4,8 @@ import { AuthorizationError } from "@cloudflare/workers-oauth-provider";
 import { describe, expect, it } from "vitest";
 import { oauthApi } from "../src/oauth-provider.js";
 import { getPendingConsent } from "../src/consent-store.js";
+import { hashPassword, KvSessionProvider } from "@chat-gateway/core/auth";
+import { insertClient } from "@chat-gateway/core";
 
 // T7.3 — this is deliberately a real workerd/KV test rather than a mock of
 // workers-oauth-provider. The provider owns code storage, PKCE verification,
@@ -76,6 +78,33 @@ async function exchangeCode(clientId: string, code: string, verifier: string): P
 }
 
 describe("T7.3 OAuth 2.1 authorization server", () => {
+  it("T7.5 grants exactly the user-selected client, never a later unselected client", async () => {
+    const userId = crypto.randomUUID();
+    const now = Date.now();
+    const password = "consent test password";
+    await env.DB.prepare("INSERT INTO users (id, email, is_admin, password_hash, created_at, updated_at) VALUES (?, ?, 0, ?, ?, ?)")
+      .bind(userId, `${userId}@example.test`, await hashPassword(password), now, now).run();
+    const selectedId = crypto.randomUUID();
+    const laterId = crypto.randomUUID();
+    for (const id of [selectedId, laterId]) await insertClient(env.DB, { id, user_id: userId, platform: "wechat", status: "pairing", label: null, credential_blob: null, key_id: null, ilink_bot_id: null, ilink_user_id: null, base_url: null, get_updates_buf: null, allow_from: "[]", last_successful_poll_at: null, consecutive_failures: 0, last_error_code: null, health_updated_at: null, created_at: now, updated_at: now });
+    const session = await new KvSessionProvider(env.SESSIONS, env.DB).authenticate({ email: `${userId}@example.test`, password });
+    const client = await createPublicClient();
+    const redirect = await SELF.fetch(authorizeRequest(client.clientId, "consent-verifier", { code_challenge: await s256("consent-verifier") }), { redirect: "manual" });
+    const consentId = new URL(redirect.headers.get("location")!).searchParams.get("consent_id")!;
+    const headers = { cookie: `cg_session=${session.sessionId}`, "content-type": "application/json" };
+    const preview = await SELF.fetch(`${ORIGIN}/_internal/consent?consent_id=${consentId}`, { headers });
+    expect(preview.status).toBe(200);
+    const previewBody = await preview.json() as { consent_id: string; selectable_clients: Array<{ id: string }> };
+    expect(previewBody.consent_id).toBe(consentId);
+    expect(previewBody.selectable_clients.map((entry) => entry.id)).toEqual(expect.arrayContaining([selectedId, laterId]));
+    const decision = await SELF.fetch(`${ORIGIN}/_internal/consent`, { method: "POST", headers, body: JSON.stringify({ consent_id: consentId, approved: true, client_ids: [selectedId] }) });
+    expect(decision.status).toBe(200);
+    const result = await decision.json() as { redirect_to: string; grant: { id: string } };
+    expect(new URL(result.redirect_to).searchParams.get("code")).toBeTruthy();
+    const rows = await env.DB.prepare("SELECT client_id FROM oauth_grant_clients WHERE grant_id = ? ORDER BY client_id").bind(result.grant.id).all<{ client_id: string }>();
+    expect(rows.results).toEqual([{ client_id: selectedId }]);
+  });
+
   it("serves dynamic registration and requires S256 PKCE authorization-code flow", async () => {
     const registration = await SELF.fetch(`${ORIGIN}/register`, {
       method: "POST",

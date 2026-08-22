@@ -200,7 +200,7 @@ export async function handleAuthorizedRequest(request: Request, env: Env): Promi
  * defense as the UI Worker. The session alternative is valid only for the
  * one C1.2 `oauth2-or-session` route; all ordinary public routes still need
  * a scoped bearer grant. */
-async function resolveSessionOwner(request: Request, env: Env): Promise<{ userId: string } | null | Response> {
+export async function resolveSessionOwner(request: Request, env: Env): Promise<{ userId: string } | null | Response> {
   const cookieHeader = request.headers.get("cookie");
   if (!cookieHeader) return null;
   let sessionId: string | undefined;
