@@ -89,6 +89,7 @@ interface ClientGrantCase {
   operationId: string;
   inGrant: () => Request;
   outGrant: () => Request;
+  inStatus: number;
   /** listClients filters an omitted client instead of returning 403 (§7). */
   outStatus?: number;
   assertOut?: (response: Response) => Promise<void>;
@@ -103,6 +104,7 @@ const matrix: ClientGrantCase[] = [
     operationId: "listClients",
     inGrant: () => request("/v1/clients", { headers: devAuthHeaders(userId, [grantedClientId]) }),
     outGrant: () => request("/v1/clients", { headers: devAuthHeaders(userId, []) }),
+    inStatus: 200,
     outStatus: 200,
     assertOut: async (response) => {
       const body = await response.json() as { data: Array<{ id: string }> };
@@ -113,16 +115,19 @@ const matrix: ClientGrantCase[] = [
     operationId,
     inGrant: () => request(`/v1/clients/${grantedClientId}`, { method: operationId === "deleteClient" ? "DELETE" : "GET", headers: devAuthHeaders(userId, [grantedClientId]) }),
     outGrant: () => request(`/v1/clients/${omittedClientId}`, { method: operationId === "deleteClient" ? "DELETE" : "GET", headers: devAuthHeaders(userId, []) }),
+    inStatus: operationId === "deleteClient" ? 204 : 200,
   })),
   {
     operationId: "submitVerifyCode",
     inGrant: () => request(`/v1/clients/${grantedClientId}/verify-code`, { method: "POST", headers: { ...devAuthHeaders(userId, [grantedClientId]), "content-type": "application/json" }, body: JSON.stringify({ pairing_session_id: crypto.randomUUID(), code: "123456" }) }),
     outGrant: () => request(`/v1/clients/${omittedClientId}/verify-code`, { method: "POST", headers: { ...devAuthHeaders(userId, []), "content-type": "application/json" }, body: JSON.stringify({ pairing_session_id: crypto.randomUUID(), code: "123456" }) }),
+    inStatus: 409,
   },
   {
     operationId: "listConversations",
     inGrant: () => request(`/v1/clients/${grantedClientId}/conversations`, { headers: devAuthHeaders(userId, [grantedClientId]) }),
     outGrant: () => request(`/v1/clients/${omittedClientId}/conversations`, { headers: devAuthHeaders(userId, []) }),
+    inStatus: 200,
   },
   ...(["listMessages", "sendMessage", "setTyping", "listContacts"] as const).map((operationId) => {
     const suffix = operationId === "listMessages" || operationId === "sendMessage" ? "/messages" : operationId === "setTyping" ? "/typing" : "/contacts";
@@ -141,17 +146,20 @@ const matrix: ClientGrantCase[] = [
       operationId,
       inGrant: () => request(`/v1/conversations/${grantedConversationId}${suffix}`, init(grantedConversationId, [grantedClientId])),
       outGrant: () => request(`/v1/conversations/${omittedConversationId}${suffix}`, init(omittedConversationId, [])),
+      inStatus: operationId === "sendMessage" ? 202 : operationId === "setTyping" ? 204 : 200,
     };
   }),
   {
     operationId: "uploadMedia",
     inGrant: () => request("/v1/media", { method: "POST", headers: devAuthHeaders(userId, [grantedClientId]), body: multipart(grantedClientId) }),
     outGrant: () => request("/v1/media", { method: "POST", headers: devAuthHeaders(userId, []), body: multipart(omittedClientId) }),
+    inStatus: 201,
   },
   {
     operationId: "streamPairingEvents",
     inGrant: () => request(`/v1/clients/${grantedClientId}/pairing/events`, { headers: devAuthHeaders(userId, [grantedClientId], ["clients:read"]) }),
     outGrant: () => request(`/v1/clients/${omittedClientId}/pairing/events`, { headers: devAuthHeaders(userId, [], ["clients:read"]) }),
+    inStatus: 501,
   },
 ];
 
@@ -167,7 +175,7 @@ describe("T7.4 generated endpoint × enumerated-client matrix", () => {
 
   it.each(matrix)("$operationId dispatches for an in-grant client and rejects an omitted client", async (entry) => {
     const inGrant = await SELF.fetch(entry.inGrant());
-    expect(inGrant.status).not.toBe(403);
+    expect(inGrant.status).toBe(entry.inStatus);
     const outGrant = await SELF.fetch(entry.outGrant());
     expect(outGrant.status).toBe(entry.outStatus ?? 403);
     if ((entry.outStatus ?? 403) === 403) {
