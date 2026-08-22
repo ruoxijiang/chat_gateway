@@ -2,7 +2,7 @@
 // messages, POST /v1/conversations/{id}/typing, GET /v1/conversations/{id}/
 // contacts (design-spec §8, §5, §6).
 //
-// Auth follows T4.2's clients.ts pattern exactly (dev-auth.ts's shim);
+// Auth follows T4.2's clients.ts pattern exactly (provider-backed request context);
 // conversation-scoped routes resolve ownership/grant via the *owning
 // client*, through handler-helpers.ts's `lookupAuthorizedConversation` — see
 // that function's own doc comment for why an unobserved `{id}` is always
@@ -28,7 +28,8 @@ import { checkCapability } from "@chat-gateway/core/capability-gate";
 import type { OutboundContent } from "@chat-gateway/contracts/adapter";
 import type { components } from "@chat-gateway/contracts/openapi-types";
 import { buildContactWire, buildConversationWire, buildMessageWire } from "../conversation-view.js";
-import { resolveDevAuth } from "../dev-auth.js";
+import { writeContentAccessAudit } from "../content-audit.js";
+import { getRequestGrant } from "../request-auth.js";
 import {
   badRequest,
   jsonOk,
@@ -66,7 +67,7 @@ function parseCursor(url: URL): { createdAt: number; id: string } | undefined | 
 }
 
 registerHandler("listConversations", async (request, env, params) => {
-  const auth = resolveDevAuth(request);
+  const auth = getRequestGrant(request);
   if (!auth) return unauthenticated();
 
   const clientId = params.id!;
@@ -114,12 +115,12 @@ registerHandler("listConversations", async (request, env, params) => {
 });
 
 registerHandler("listMessages", async (request, env, params) => {
-  const auth = resolveDevAuth(request);
+  const auth = getRequestGrant(request);
   if (!auth) return unauthenticated();
 
   const conversationId = params.id!;
-  const rowOrError = await lookupAuthorizedConversation(env, auth, conversationId);
-  if (rowOrError instanceof Response) return rowOrError;
+  const authorizedConversation = await lookupAuthorizedConversation(env, auth, conversationId);
+  if (authorizedConversation instanceof Response) return authorizedConversation;
 
   const url = new URL(request.url);
   const limit = parseLimit(url);
@@ -154,11 +155,30 @@ registerHandler("listMessages", async (request, env, params) => {
     has_more: hasMore,
     history_complete: false,
   };
-  // audit_log write (§12/C1.1, "every response that returns message bodies")
-  // is deliberately NOT done here — contracts/auth.ts's
-  // CONTENT_ROUTES_REQUIRING_AUDIT names listMessages, but writing that row
-  // is T7.6's own task (depends on T7.4 for grant_id/token identity this
-  // route's dev-auth shim doesn't model yet), not T4.3's.
+  // Every real OAuth content read writes its forensic row before any message
+  // body is returned. The suite's provider-only fixture credentials cannot
+  // exist in deployment and deliberately skip persistence.
+  if (!auth.testOnly) {
+    if (!auth.auditIdentity) {
+      const err = buildApiError("internal_error", {});
+      return jsonError(err.status, err.body);
+    }
+    try {
+      await writeContentAccessAudit(env.DB, {
+        operationId: "listMessages",
+        actor: { type: "oauth_client", id: auth.auditIdentity.oauthClientId, grantId: auth.auditIdentity.grantId },
+        targetUserId: authorizedConversation.client.user_id,
+        targetClientId: authorizedConversation.client.id,
+        conversationId,
+        messageCount: page.length,
+      });
+    } catch {
+      // Fail closed: returning message bodies without the required forensic
+      // record would defeat the point of the audit trail.
+      const err = buildApiError("internal_error", {});
+      return jsonError(err.status, err.body);
+    }
+  }
   return jsonOk(200, body);
 });
 
@@ -190,7 +210,7 @@ function sendMatchesReplay(
 }
 
 registerHandler("sendMessage", async (request, env, params, body) => {
-  const auth = resolveDevAuth(request);
+  const auth = getRequestGrant(request);
   if (!auth) return unauthenticated();
 
   const idempotencyKey = request.headers.get("Idempotency-Key");
@@ -246,7 +266,7 @@ registerHandler("sendMessage", async (request, env, params, body) => {
 });
 
 registerHandler("setTyping", async (request, env, params, body) => {
-  const auth = resolveDevAuth(request);
+  const auth = getRequestGrant(request);
   if (!auth) return unauthenticated();
 
   const conversationId = params.id!;
@@ -266,7 +286,7 @@ registerHandler("setTyping", async (request, env, params, body) => {
 });
 
 registerHandler("listContacts", async (request, env, params) => {
-  const auth = resolveDevAuth(request);
+  const auth = getRequestGrant(request);
   if (!auth) return unauthenticated();
 
   const conversationId = params.id!;

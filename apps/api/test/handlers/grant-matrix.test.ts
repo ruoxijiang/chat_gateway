@@ -5,7 +5,7 @@ import { ROUTE_SCOPE_TABLE } from "@chat-gateway/contracts/auth";
 import { MockAdapter } from "@chat-gateway/adapter-mock";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { ClientSessionDO } from "@chat-gateway/core";
-import { devAuthHeaders } from "../helpers/dev-auth.js";
+import { testOAuthHeaders as devAuthHeaders } from "../helpers/test-oauth-headers.js";
 
 // T7.4's live counterpart to core/auth/authorization.test.ts: every current
 // client-addressed OAuth operation is driven through the real Worker with a

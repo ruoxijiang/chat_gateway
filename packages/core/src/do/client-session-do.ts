@@ -1171,8 +1171,8 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     // The DO's own resolved user_id (same field `enqueueInboundEvent` uses
     // for InboundEventEnvelope.userId) stands in for `requestedBy` until
     // T7.4/T7.6 give this path real OAuth-actor/grant identity to record —
-    // phase 4's dev-auth shim models only `userId` + which clients a grant
-    // enumerates (CLAUDE.md, dev-auth.ts's own header), nothing finer. A
+    // the original phase-4 authentication slice modeled only `userId` +
+    // which clients a grant enumerates, nothing finer. A
     // missing resolvable user_id at this point is an invariant violation
     // (this.clientId is already established, and a client without a D1 row
     // could not have reached this far) — thrown, not swallowed, matching

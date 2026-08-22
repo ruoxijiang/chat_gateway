@@ -4,7 +4,7 @@ import { insertClient, insertUser } from "@chat-gateway/core";
 import { MockAdapter } from "@chat-gateway/adapter-mock";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { ClientSessionDO } from "@chat-gateway/core";
-import { devAuthHeaders } from "../helpers/dev-auth.js";
+import { testOAuthHeaders as devAuthHeaders } from "../helpers/test-oauth-headers.js";
 
 // T4.3's uploadMedia (design-spec §8, §10, §14): multipart, persisted to R2
 // under `{client_id}/{id}`, routed through the owning client's DO/adapter

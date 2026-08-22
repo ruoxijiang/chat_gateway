@@ -1,6 +1,6 @@
 import { SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { devAuthHeaders } from "./helpers/dev-auth.js";
+import { testOAuthHeaders as devAuthHeaders } from "./helpers/test-oauth-headers.js";
 
 // Proves the L1 (workerd/Miniflare) pool is wired end-to-end through the real
 // `fetch()` entry point (T2.1), now via T4.1's router — router.test.ts covers

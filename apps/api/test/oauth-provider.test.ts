@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { oauthApi } from "../src/oauth-provider.js";
 import { getPendingConsent } from "../src/consent-store.js";
 import { hashPassword, KvSessionProvider } from "@chat-gateway/core/auth";
-import { insertClient } from "@chat-gateway/core";
+import { insertClient, insertConversation, insertMessage, insertOAuthClient, insertOAuthGrant, insertUser } from "@chat-gateway/core";
 
 // T7.3 — this is deliberately a real workerd/KV test rather than a mock of
 // workers-oauth-provider. The provider owns code storage, PKCE verification,
@@ -56,7 +56,7 @@ async function issueAuthorizationCode(clientId: string, verifier = "correct-hors
     userId: USER_ID,
     metadata: { clientName: "T7.3 conformance client" },
     scope: parsed.scope,
-    props: { clientIds: ["client-one", "client-two"], userId: USER_ID, grantId },
+    props: { clientIds: ["client-one", "client-two"], userId: USER_ID, grantId, oauthClientId: clientId },
   });
   const code = new URL(redirectTo).searchParams.get("code");
   expect(code).toBeTruthy();
@@ -93,7 +93,7 @@ describe("T7.3 OAuth 2.1 authorization server", () => {
     const consentId = new URL(redirect.headers.get("location")!).searchParams.get("consent_id")!;
     const headers = { cookie: `cg_session=${session.sessionId}`, "content-type": "application/json" };
     const preview = await SELF.fetch(`${ORIGIN}/_internal/consent?consent_id=${consentId}`, { headers });
-    expect(preview.status, await preview.clone().text()).toBe(200);
+    expect(preview.status).toBe(200);
     const previewBody = await preview.json() as {
       consent_id: string;
       oauth_client: { id: string; name: string; redirect_uris: string[]; created_at: number };
@@ -397,5 +397,72 @@ describe("T7.3 OAuth 2.1 authorization server", () => {
     });
     expect(revocation.status).toBe(200);
     await expect(oauthApi(env).unwrapToken(token.access_token)).resolves.toBeNull();
+  });
+
+  it("uses a real opaque token to audit a content read before returning its page", async () => {
+    const client = await createPublicClient();
+    const { code, verifier, grantId } = await issueAuthorizationCode(client.clientId);
+    const tokenResponse = await exchangeCode(client.clientId, code, verifier);
+    expect(tokenResponse.status).toBe(200);
+    const { access_token } = await tokenResponse.json() as { access_token: string };
+    const now = Date.now();
+    const conversationId = crypto.randomUUID();
+
+    await insertUser(env.DB, { id: USER_ID, email: `${USER_ID}@example.test`, is_admin: 0, created_at: now, updated_at: now });
+    await insertClient(env.DB, {
+      id: "client-one", user_id: USER_ID, platform: "wechat", status: "connected", label: null,
+      credential_blob: null, key_id: null, ilink_bot_id: null, ilink_user_id: null, base_url: null,
+      get_updates_buf: null, allow_from: "[]", last_successful_poll_at: null, consecutive_failures: 0,
+      last_error_code: null, health_updated_at: null, created_at: now, updated_at: now,
+    });
+    await insertConversation(env.DB, {
+      id: conversationId, client_id: "client-one", type: "direct", external_id: `oauth-${conversationId}`,
+      reply_to_user_id: null, context_token: null, display_name: null, participants: "[]", created_at: now, updated_at: now,
+    });
+    await insertMessage(env.DB, {
+      id: crypto.randomUUID(), conversation_id: conversationId, client_id: "client-one", direction: "inbound",
+      content_type: "text", body: "audited", attachment_id: null, caption: null, external_id: "oauth-message",
+      idempotency_key: null, sent_at: now, status: "delivered", created_at: now,
+    });
+    await insertMessage(env.DB, {
+      id: crypto.randomUUID(), conversation_id: conversationId, client_id: "client-one", direction: "inbound",
+      content_type: "text", body: "older", attachment_id: null, caption: null, external_id: "oauth-message-older",
+      idempotency_key: null, sent_at: now - 1, status: "delivered", created_at: now,
+    });
+    await insertOAuthClient(env.DB, { id: client.clientId, name: "T7.6 reader", redirect_uris: JSON.stringify([REDIRECT_URI]), created_at: now });
+    await insertOAuthGrant(env.DB, {
+      id: grantId, oauth_client_id: client.clientId, user_id: USER_ID, scopes: JSON.stringify(["clients:read", "messages:read"]), created_at: now, revoked_at: null,
+    });
+
+    expect(await oauthApi(env).unwrapToken(access_token)).toMatchObject({
+      userId: USER_ID,
+      grant: { clientId: client.clientId, props: { oauthClientId: client.clientId, userId: USER_ID, grantId } },
+    });
+
+    const response = await SELF.fetch(`${ORIGIN}/v1/conversations/${conversationId}/messages?limit=1`, {
+      headers: { authorization: `Bearer ${access_token}` },
+    });
+    expect(response.status).toBe(200);
+    const page = await response.json() as { data: unknown[]; has_more: boolean; next_cursor: string | null };
+    expect(page.data).toHaveLength(1);
+    expect(page.has_more).toBe(true);
+    expect(page.next_cursor).not.toBeNull();
+    const rows = await env.DB.prepare(
+      "SELECT actor_type, actor_id, grant_id, action, target_user_id, target_client_id, conversation_id, message_count FROM audit_log WHERE grant_id = ?",
+    ).bind(grantId).all();
+    expect(rows.results).toEqual([{
+      actor_type: "oauth_client", actor_id: client.clientId, grant_id: grantId,
+      action: "messages:read.list_messages", target_user_id: USER_ID, target_client_id: "client-one",
+      conversation_id: conversationId, message_count: 1,
+    }]);
+
+    // The audit write is part of the protected read's transaction boundary:
+    // a store failure returns an error rather than the next page of content.
+    await env.DB.prepare("DROP TABLE audit_log").run();
+    const failedAudit = await SELF.fetch(`${ORIGIN}/v1/conversations/${conversationId}/messages?limit=1`, {
+      headers: { authorization: `Bearer ${access_token}` },
+    });
+    expect(failedAudit.status).toBe(500);
+    expect(await failedAudit.json()).toMatchObject({ error: { code: "internal_error" } });
   });
 });

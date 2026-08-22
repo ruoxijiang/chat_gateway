@@ -4,7 +4,7 @@ import { insertConversation, insertUser, insertClient, insertContact, insertAtta
 import { MockAdapter } from "@chat-gateway/adapter-mock";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { ClientSessionDO } from "@chat-gateway/core";
-import { devAuthHeaders } from "../helpers/dev-auth.js";
+import { testOAuthHeaders as devAuthHeaders } from "../helpers/test-oauth-headers.js";
 
 // T4.3 "Tests first": a repeated POST with the same Idempotency-Key returns
 // the original receipt and produces exactly one adapter sendMessage; a

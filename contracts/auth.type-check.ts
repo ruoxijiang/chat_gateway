@@ -92,6 +92,8 @@ void hasMessagesSend;
 void targetClientInGrant;
 
 declare const props: GrantProps;
+const auditActorOAuthClientId: string = props.oauthClientId;
+void auditActorOAuthClientId;
 // @ts-expect-error — GrantProps has no `scopes` field; scope is carried by
 // the library's own `scope: string[]`, independent of props (decision 0003).
 void props.scopes;

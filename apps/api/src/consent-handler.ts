@@ -149,7 +149,7 @@ async function handleConsentDecision(
     userId,
     metadata: { clientName },
     scope: scopes,
-    props: { grantId, userId, clientIds: selectedClientIds },
+    props: { grantId, userId, oauthClientId: parsed.clientId, clientIds: selectedClientIds },
     revokeExistingGrants: false,
   });
   const now = Date.now();

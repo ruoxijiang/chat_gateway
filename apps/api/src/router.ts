@@ -22,8 +22,9 @@
 import { buildApiError } from "@chat-gateway/core/errors";
 import { getClient } from "@chat-gateway/core";
 import { authorizeOperation, grantIncludesClient, KvSessionProvider } from "@chat-gateway/core/auth";
-import { ROUTE_SCOPE_TABLE, type OperationId, type RouteScopeEntry } from "@chat-gateway/contracts/auth";
-import { resolveDevAuth } from "./dev-auth.js";
+import { ROUTE_SCOPE_TABLE, type GrantProps, type OperationId, type RouteScopeEntry } from "@chat-gateway/contracts/auth";
+import type { OAuthHelpers } from "@cloudflare/workers-oauth-provider";
+import { clearRequestGrant, getRequestGrant, isGrantProps, scopesFromToken, setRequestGrant, type RequestGrant } from "./request-auth.js";
 import { REQUEST_SCHEMAS, validateRequestBody } from "./request-validation.js";
 
 // ============================================================================
@@ -160,12 +161,12 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
  * from `handleRequest`: the latter is deliberately the pure match/validate/
  * dispatch seam exercised by router unit tests, while every request entering
  * the Worker must pass this authentication and scope gate before a handler can
- * run. T8.1 replaces only `resolveDevAuth` with provider token introspection;
- * the route-table policy and this ordering remain unchanged. */
+ * run. OAuthProvider establishes the request grant before this function runs;
+ * the route-table policy and this ordering remain deliberately unchanged. */
 export async function handleAuthorizedRequest(request: Request, env: Env): Promise<Response> {
   const match = matchRoute(request.method, new URL(request.url).pathname);
   if (match?.auth === "oauth2" || match?.auth === "oauth2-or-session") {
-    const grant = resolveDevAuth(request);
+    const grant = getRequestGrant(request);
     if (grant) {
       const authorization = authorizeOperation(grant, match.operationId);
       if (!authorization.ok) {
@@ -194,6 +195,60 @@ export async function handleAuthorizedRequest(request: Request, env: Env): Promi
     }
   }
   return handleRequest(request, env);
+}
+
+/** The OAuthProvider calls this only after validating the opaque bearer
+ * credential. Re-unwrap the token to obtain its scopes and immutable token
+ * summary, then cross-check every audit-relevant identity against encrypted
+ * props and the queryable D1 grant mirror before application handlers run. */
+export async function handleProviderApiRequest(
+  request: Request,
+  env: Env,
+  ctx: ExecutionContext,
+  oauth: OAuthHelpers,
+): Promise<Response> {
+  const props = (ctx as ExecutionContext & { props?: unknown }).props;
+  let grant: RequestGrant | null = null;
+
+  // Test credentials use the provider's external-token callback and are
+  // intentionally distinguishable from every production grant.
+  if (props && typeof props === "object" && (props as { testOnly?: unknown }).testOnly === true) {
+    const testGrant = props as RequestGrant;
+    if (typeof testGrant.userId === "string" && Array.isArray(testGrant.clientIds) && Array.isArray(testGrant.scopes)) {
+      grant = testGrant;
+    }
+  } else if (isGrantProps(props)) {
+    const token = /^Bearer\s+(.+)$/i.exec(request.headers.get("authorization") ?? "")?.[1];
+    const summary = token ? await oauth.unwrapToken<GrantProps>(token) : null;
+    const scopes = summary ? scopesFromToken(summary.scope) : null;
+    if (summary && scopes &&
+      summary.userId === props.userId && summary.grant.clientId === props.oauthClientId &&
+      isGrantProps(summary.grant.props) && summary.grant.props.grantId === props.grantId &&
+      summary.grant.props.oauthClientId === props.oauthClientId && summary.grant.props.userId === props.userId) {
+      const mirrored = await env.DB.prepare(
+        "SELECT oauth_client_id, user_id, revoked_at FROM oauth_grants WHERE id = ?",
+      ).bind(props.grantId).first<{ oauth_client_id: string; user_id: string; revoked_at: number | null }>();
+      if (mirrored && mirrored.revoked_at === null && mirrored.oauth_client_id === props.oauthClientId && mirrored.user_id === props.userId) {
+        grant = {
+          userId: props.userId,
+          clientIds: props.clientIds,
+          scopes,
+          auditIdentity: { oauthClientId: props.oauthClientId, grantId: props.grantId, tokenId: summary.id },
+        };
+      }
+    }
+  }
+
+  if (!grant) {
+    const err = buildApiError("unauthenticated", {});
+    return jsonError(err.status, err.body);
+  }
+  setRequestGrant(request, grant);
+  try {
+    return await handleAuthorizedRequest(request, env);
+  } finally {
+    clearRequestGrant(request);
+  }
 }
 
 /** Parses just the opaque UI-session cookie, with the same malformed-percent

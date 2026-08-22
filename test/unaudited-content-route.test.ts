@@ -7,28 +7,25 @@ import {
 } from "../scripts/ci-checks/unaudited-content-route.mjs";
 
 // T2.4/T7.6, widened into a CI check in T2.8 (plan §3.5: "a content-returning
-// route without an audit write"). No route handlers exist yet (Phase 4
-// hasn't started) — findUnauditedContentRoutes() gracefully has nothing to
-// check today (verified below), so what T2.8's own acceptance bar actually
-// requires is exercised: hasAuditWrite()'s detection logic, unit-tested
-// against inline good/bad inputs.
+// route without an audit write"). listMessages is live now; the two admin
+// mappings activate automatically when T8.2 adds their shared handler.
 
 describe("hasAuditWrite (T2.8: inline good/bad inputs)", () => {
   const good = [
-    'await insertAuditLogEntry(env.DB, { actor_type: "oauth_client", ... });',
-    "insertAuditLogEntry(db, row)",
+    'registerHandler("listMessages", async () => { await writeContentAccessAudit(env.DB, { operationId: "listMessages" }); return Response.json({}); });',
   ];
   it.each(good)("flags as audited: %s", (snippet) => {
-    expect(hasAuditWrite(snippet)).toBe(true);
+    expect(hasAuditWrite(snippet, "listMessages")).toBe(true);
   });
 
   const bad = [
-    "export async function listMessages() { return db.prepare('SELECT ...').all(); }",
-    "// TODO: call insertAuditLogEntry here before shipping",
+    'registerHandler("listMessages", () => { return Response.json({}); });',
+    'registerHandler("listMessages", () => { return writeContentAccessAudit(env.DB, { operationId: "other" }); });',
+    'registerHandler("listMessages", async () => { writeContentAccessAudit(env.DB, { operationId: "listMessages" }); return Response.json({}); });',
     "",
   ];
   it.each(bad)("flags as unaudited: %s", (snippet) => {
-    expect(hasAuditWrite(snippet)).toBe(false);
+    expect(hasAuditWrite(snippet, "listMessages")).toBe(false);
   });
 });
 
@@ -41,10 +38,7 @@ describe("route-handler coverage", () => {
     );
   });
 
-  it("has nothing to check yet — no Phase 4 route handlers exist", () => {
-    // Re-checked at test-run time (existsSync-guarded in the check module
-    // itself) — starts working the moment T4.x creates a handler file at
-    // one of ROUTE_HANDLER_FILES's paths, no edit needed here.
+  it("finds no implemented content route without the shared audit writer", () => {
     expect(findUnauditedContentRoutes()).toEqual([]);
   });
 });

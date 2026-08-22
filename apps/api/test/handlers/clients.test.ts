@@ -4,7 +4,7 @@ import { insertClient, insertUser, insertWebhookSubscription, listClientsForUser
 import { MockAdapter } from "@chat-gateway/adapter-mock";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { ClientSessionDO } from "@chat-gateway/core";
-import { devAuthHeaders } from "../helpers/dev-auth.js";
+import { testOAuthHeaders as devAuthHeaders } from "../helpers/test-oauth-headers.js";
 
 // T4.2 "Tests first": full lifecycle against MockAdapter (production wiring,
 // apps/api/src/client-session-do.ts — no manual adapter injection needed,

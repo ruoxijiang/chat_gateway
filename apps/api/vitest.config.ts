@@ -1,8 +1,14 @@
 import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-pool-workers";
+import { randomUUID } from "node:crypto";
 import { defineConfig } from "vitest/config";
+
+// Generated per Vitest process. It is never committed, emitted in a Worker
+// configuration, or available to a deployed Worker.
+const testAuthSecret = randomUUID();
 
 // L1 — workerd/Miniflare (implementation-plan.md §3.1).
 export default defineConfig({
+  define: { __CHAT_GATEWAY_TEST_AUTH_SECRET__: JSON.stringify(testAuthSecret) },
   test: {
     name: "api:L1",
     setupFiles: ["./test/apply-migrations.ts"],
@@ -27,6 +33,8 @@ export default defineConfig({
             // Same operator-provided value as production's UI_ORIGIN binding.
             // Needed by T6.1 lifecycle links and T7.3's login hand-off.
             UI_ORIGIN: "https://chat-gateway-ui.example.test",
+            TEST_AUTH_MODE: "1",
+            TEST_AUTH_SECRET: testAuthSecret,
           },
         },
       };

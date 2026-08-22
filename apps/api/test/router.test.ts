@@ -5,7 +5,7 @@ import { insertClient } from "@chat-gateway/core";
 import { hashPassword, KvSessionProvider } from "@chat-gateway/core/auth";
 import { afterEach, describe, expect, it } from "vitest";
 import { clearHandlersForTesting, clientSessionId, clientSessionStub, handleRequest, matchRoute, registerHandler } from "../src/router.js";
-import { devAuthHeaders } from "./helpers/dev-auth.js";
+import { testOAuthHeaders as devAuthHeaders } from "./helpers/test-oauth-headers.js";
 
 // T4.1's own "Tests first" line: a router-drift test (every C1.2 path is
 // routed, no route exists outside C1.2's combined registry) and an

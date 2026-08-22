@@ -188,6 +188,11 @@ export interface GrantProps {
    *  data" generally, which this field is a reasonable, uncontested
    *  extension of, not a separately-verified claim. */
   userId: string;
+  /** The registered OAuth client that received this grant. The provider's
+   * token summary also carries this value, but retaining it in encrypted
+   * props lets the protected-route boundary cross-check the two independent
+   * records before an audit row names the third-party actor (T7.6/T8.1). */
+  oauthClientId: string;
   /** `oauth_grants.id` — the specific grant instance, distinct from the
    *  OAuth client (`oauth_clients.id`, carried separately by the library's
    *  own token machinery). T7.6's audit rows need this (schema.sql

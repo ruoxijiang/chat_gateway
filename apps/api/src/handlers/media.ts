@@ -14,7 +14,7 @@
 // handler's own job, not the DO's — `env.MEDIA` is a Worker-level binding.
 import { buildApiError, insertAttachment, type AttachmentRow } from "@chat-gateway/core";
 import { buildAttachmentWire } from "../conversation-view.js";
-import { resolveDevAuth } from "../dev-auth.js";
+import { getRequestGrant } from "../request-auth.js";
 import { badRequest, jsonOk, lookupAuthorizedClient, unauthenticated, wireErrorResponse } from "../handler-helpers.js";
 import { clientSessionStub, jsonError, registerHandler } from "../router.js";
 
@@ -33,7 +33,7 @@ import { clientSessionStub, jsonError, registerHandler } from "../router.js";
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 
 registerHandler("uploadMedia", async (request, env) => {
-  const auth = resolveDevAuth(request);
+  const auth = getRequestGrant(request);
   if (!auth) return unauthenticated();
 
   let form: FormData;
@@ -74,7 +74,7 @@ registerHandler("uploadMedia", async (request, env) => {
   // our side to show for it. Today's only adapter (MockAdapter) has no
   // external side effect from this call, so the worst case is an orphaned
   // R2 object — real but low-severity; not worth a saga/rollback for a
-  // phase-4 dev-auth vertical slice.
+  // phase-4 authenticated vertical slice.
   // Allocate before the platform call: WeChat uses it as the stable file key
   // for any retry, rather than generating a fresh encrypted upload each time.
   const id = crypto.randomUUID();

@@ -10,8 +10,10 @@ import {
   type OAuthProviderOptions,
 } from "@cloudflare/workers-oauth-provider";
 import { ALL_SCOPES } from "@chat-gateway/contracts/auth";
+import { buildApiError } from "@chat-gateway/core";
 import { createPendingConsent } from "./consent-store.js";
-import { handleAuthorizedRequest, handleRequest } from "./router.js";
+import { resolveTestToken } from "./request-auth.js";
+import { handleProviderApiRequest, handleRequest } from "./router.js";
 
 /**
  * T7.5 replaces this hand-off with a session-aware consent flow. It is
@@ -51,20 +53,18 @@ async function defaultHandler(request: Request, env: Env, _ctx: ExecutionContext
   if (new URL(request.url).pathname === "/authorize") {
     return handleAuthorize(request, env);
   }
-  // T8.1 moves /v1 behind OAuthProvider's apiHandler. Keep Phase 4's narrow
-  // test-only bearer seam intact until then; mixing the two would make its
-  // authorization matrix impossible to attribute to one authentication layer.
-  return handleAuthorizedRequest(request, env);
+  return handleRequest(request, env);
+}
+
+async function protectedApiHandler(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  return handleProviderApiRequest(request, env, ctx, oauthApi(env));
 }
 
 /** Provider configuration is exported so the consent UI (T7.5) and T8.1's
  * resource-server adapter both use exactly the same KV/token protocol. */
 export const OAUTH_PROVIDER_OPTIONS: OAuthProviderOptions<Env> = {
-  // This becomes the active resource-server route in T8.1. It is declared
-  // now so helpers created by getOAuthApi() unwrap tokens against the exact
-  // same configuration that will protect the API.
   apiRoute: "/v1",
-  apiHandler: { fetch: handleRequest },
+  apiHandler: { fetch: protectedApiHandler },
   defaultHandler: { fetch: defaultHandler },
   authorizeEndpoint: "/authorize",
   tokenEndpoint: "/token",
@@ -73,6 +73,17 @@ export const OAUTH_PROVIDER_OPTIONS: OAuthProviderOptions<Env> = {
   // password grant is advertised or accepted by the provider.
   allowPlainPKCE: false,
   scopesSupported: [...ALL_SCOPES],
+  // The test callback needs both an explicit test binding and a secret that
+  // is never configured for a deployment. It rejects arbitrary base64
+  // principals even if a mode flag were accidentally present.
+  resolveExternalToken: async ({ token, env }) => resolveTestToken(token, env),
+  // Provider validation happens before the API handler. Preserve the public
+  // C1.2 error envelope while retaining its RFC 6750 challenge headers.
+  onError: (error) => {
+    if (error.status !== 401) return;
+    const api = buildApiError("unauthenticated", {});
+    return Response.json(api.body, { status: api.status, headers: error.headers });
+  },
 };
 
 export const oauthProvider = new OAuthProvider<Env>(OAUTH_PROVIDER_OPTIONS);

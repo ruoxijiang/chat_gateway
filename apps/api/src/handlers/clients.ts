@@ -1,8 +1,8 @@
 // T4.2: GET/POST /v1/clients, GET/DELETE /v1/clients/{id}, POST
 // /v1/clients/{id}/verify-code (design-spec §8, §11, §13, §12).
 //
-// Auth: dev-auth.ts's shim resolves WHO is calling and WHICH clients their
-// (fake) grant enumerates. T7.4 applies scopes once at the production router
+// Auth: the provider-backed request context resolves WHO is calling and WHICH
+// clients their grant enumerates. T7.4 applies scopes once at the production router
 // boundary; every handler below then applies the resource-specific checks in
 // applies the same three checks in the same order: 401 unauthenticated (no
 // credential) -> 404 not_found (no such client, or it belongs to a
@@ -25,7 +25,7 @@ import {
 import type { components } from "@chat-gateway/contracts/openapi-types";
 import { grantIncludesClient } from "@chat-gateway/core/auth";
 import { buildClientWire, type ClientWire } from "../client-view.js";
-import { resolveDevAuth } from "../dev-auth.js";
+import { getRequestGrant } from "../request-auth.js";
 import {
   badRequest,
   jsonOk,
@@ -38,7 +38,7 @@ import { clientSessionStub, jsonError, registerHandler } from "../router.js";
 import { syncWebhookInterestForUser } from "../webhook-subscriptions.js";
 
 registerHandler("listClients", async (request, env) => {
-  const auth = resolveDevAuth(request);
+  const auth = getRequestGrant(request);
   if (!auth) return unauthenticated();
 
   const url = new URL(request.url);
@@ -72,7 +72,7 @@ registerHandler("listClients", async (request, env) => {
   // design-spec §7 / openapi.yaml's own listClients description: "never
   // returns a client the grant does not name — not even one the same user
   // owns." Applied to the already-fetched page, not pushed into the SQL —
-  // see pagination.ts's header for why a phase-4 dev-auth shim doesn't earn
+  // see pagination.ts's header for why grant-aware cursor pagination doesn't earn
   // grant-aware cursor pagination; has_more/next_cursor are keyed off the
   // unfiltered page so resuming from `rawPage`'s last row stays correct even
   // when this filter hides some of it (a visible page can be shorter than
@@ -103,7 +103,7 @@ registerHandler("listClients", async (request, env) => {
 });
 
 registerHandler("createClient", async (request, env, _params, body) => {
-  const auth = resolveDevAuth(request);
+  const auth = getRequestGrant(request);
   if (!auth) return unauthenticated();
 
   const req = body as components["schemas"]["CreateClientRequest"];
@@ -160,7 +160,7 @@ registerHandler("createClient", async (request, env, _params, body) => {
 });
 
 registerHandler("getClient", async (request, env, params) => {
-  const auth = resolveDevAuth(request);
+  const auth = getRequestGrant(request);
   if (!auth) return unauthenticated();
 
   const rowOrError = await lookupAuthorizedClient(env, auth, params.id!);
@@ -174,7 +174,7 @@ registerHandler("getClient", async (request, env, params) => {
 });
 
 registerHandler("deleteClient", async (request, env, params) => {
-  const auth = resolveDevAuth(request);
+  const auth = getRequestGrant(request);
   if (!auth) return unauthenticated();
 
   const rowOrError = await lookupAuthorizedClient(env, auth, params.id!);
@@ -197,7 +197,7 @@ registerHandler("deleteClient", async (request, env, params) => {
 });
 
 registerHandler("submitVerifyCode", async (request, env, params, body) => {
-  const auth = resolveDevAuth(request);
+  const auth = getRequestGrant(request);
   if (!auth) return unauthenticated();
 
   const rowOrError = await lookupAuthorizedClient(env, auth, params.id!);

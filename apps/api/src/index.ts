@@ -3,7 +3,7 @@ import { handleOutboundQueueBatch, isOutboundQueueBatch } from "./outbound-queue
 import { handleClientEventsQueueBatch, isClientEventsQueueBatch } from "./client-events-queue-consumer.js";
 import { dispatchOAuthProtocolRequest, isOAuthProtocolRequest } from "./oauth-provider.js";
 import { handleConsentInternal } from "./consent-handler.js";
-import { handleAuthorizedRequest } from "./router.js";
+import { handleAuthorizedRequest, handleRequest } from "./router.js";
 // T4.2: side-effect import — this is what actually calls registerHandler()
 // for listClients/createClient/getClient/deleteClient/submitVerifyCode.
 // router.ts stays handler-agnostic (T4.1: "real handlers land … via
@@ -65,7 +65,16 @@ export default {
       if (serializedExchange) return serializedExchange;
       return dispatchOAuthProtocolRequest(request, env, ctx);
     }
-    return handleAuthorizedRequest(request, env);
+    const path = new URL(request.url).pathname;
+    // A missing bearer token is rendered through the public C1.2 error
+    // envelope (and the pairing event stream may instead use its UI session).
+    // Every bearer request still goes through OAuthProvider's protected
+    // resource boundary before application code can inspect it.
+    if (!request.headers.has("authorization")) {
+      return handleAuthorizedRequest(request, env);
+    }
+    if (path.startsWith("/v1")) return dispatchOAuthProtocolRequest(request, env, ctx);
+    return handleRequest(request, env);
   },
   // T3.4/T4.4: one `queue()` handler serves both chat-gateway-inbound-{env}
   // and chat-gateway-outbound-{env} (wrangler.jsonc's `queues.consumers`
