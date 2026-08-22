@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { SELF } from "cloudflare:test";
-import { ROUTE_SCOPE_TABLE } from "@chat-gateway/contracts/auth";
+import { ALL_SCOPES, ROUTE_SCOPE_TABLE } from "@chat-gateway/contracts/auth";
+import { hashPassword, KvSessionProvider } from "@chat-gateway/core/auth";
 import { afterEach, describe, expect, it } from "vitest";
 import { clearHandlersForTesting, clientSessionId, clientSessionStub, handleRequest, matchRoute, registerHandler } from "../src/router.js";
 import { devAuthHeaders } from "./helpers/dev-auth.js";
@@ -16,6 +17,16 @@ const FAKE_ID = "11111111-1111-1111-1111-111111111111";
 
 function concretePath(template: string): string {
   return template.replace(/\{[^}]+\}/g, FAKE_ID);
+}
+
+async function createSessionCookie(): Promise<string> {
+  const userId = crypto.randomUUID();
+  const password = "router scope session password";
+  await env.DB.prepare(
+    "INSERT INTO users (id, email, is_admin, password_hash, created_at, updated_at) VALUES (?, ?, 0, ?, ?, ?)",
+  ).bind(userId, `${userId}@example.test`, await hashPassword(password), Date.now(), Date.now()).run();
+  const session = await new KvSessionProvider(env.SESSIONS, env.DB).authenticate({ email: `${userId}@example.test`, password });
+  return `cg_session=${encodeURIComponent(session.sessionId)}`;
 }
 
 afterEach(() => {
@@ -163,6 +174,20 @@ describe("handleRequest — dispatch", () => {
 });
 
 describe("T7.4 production scope boundary", () => {
+  const scopedRoutes = ROUTE_SCOPE_TABLE.filter((entry) => entry.auth === "oauth2" || entry.auth === "oauth2-or-session");
+
+  it.each(scopedRoutes)("$operationId rejects a bearer grant missing its declared scope", async (entry) => {
+    const requiredScopes: readonly string[] = entry.scopes;
+    const wrongScope = ALL_SCOPES.find((scope) => !requiredScopes.includes(scope));
+    expect(wrongScope).toBeDefined();
+    const response = await SELF.fetch(`https://example.com${concretePath(entry.path)}`, {
+      method: entry.method,
+      headers: devAuthHeaders("router-matrix-user", [FAKE_ID], [wrongScope!]),
+    });
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ error: { code: "insufficient_scope", details: { missing_scopes: entry.scopes } } });
+  });
+
   it("rejects a public API request with no bearer grant", async () => {
     const response = await SELF.fetch("https://example.com/v1/clients");
     expect(response.status).toBe(401);
@@ -185,6 +210,15 @@ describe("T7.4 production scope boundary", () => {
     });
     expect(response.status).toBe(403);
     expect(await response.json()).toMatchObject({ error: { code: "insufficient_scope", details: { missing_scopes: ["admin:content"] } } });
+  });
+
+  it("accepts a valid UI session for the OAuth-or-session pairing stream", async () => {
+    const response = await SELF.fetch(`https://example.com/v1/clients/${FAKE_ID}/pairing/events`, {
+      headers: { cookie: await createSessionCookie() },
+    });
+    // T10 owns the streaming handler. Its current per-route placeholder is
+    // proof this reached dispatch only after the session was validated.
+    expect(response.status).toBe(501);
   });
 });
 

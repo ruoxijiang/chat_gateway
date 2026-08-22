@@ -4,8 +4,9 @@ import { authorizeOperation, grantIncludesClient } from "./authorization.js";
 
 describe("T7.4 generated C1.4 scope matrix", () => {
   const allScopes = [...ALL_SCOPES] as Scope[];
+  const scopedRoutes = ROUTE_SCOPE_TABLE.filter((entry) => entry.auth === "oauth2" || entry.auth === "oauth2-or-session");
 
-  it.each(ROUTE_SCOPE_TABLE.filter((entry) => entry.auth === "oauth2"))(
+  it.each(scopedRoutes)(
     "$operationId accepts its complete declared scope set and rejects each missing scope",
     (entry) => {
       expect(authorizeOperation({ scopes: entry.scopes }, entry.operationId)).toEqual({ ok: true });
@@ -35,5 +36,11 @@ describe("T7.4 generated C1.4 scope matrix", () => {
   it("never extends a grant to a client added after issuance", () => {
     expect(grantIncludesClient({ clientIds: ["observed-at-consent"] }, "observed-at-consent")).toBe(true);
     expect(grantIncludesClient({ clientIds: ["observed-at-consent"] }, "added-later")).toBe(false);
+  });
+
+  it.each(scopedRoutes)("$operationId keeps client enumeration exact", (entry) => {
+    const clientAtConsent = `client-for-${entry.operationId}`;
+    expect(grantIncludesClient({ clientIds: [clientAtConsent] }, clientAtConsent)).toBe(true);
+    expect(grantIncludesClient({ clientIds: [clientAtConsent] }, `${clientAtConsent}-added-later`)).toBe(false);
   });
 });

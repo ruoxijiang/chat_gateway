@@ -20,7 +20,7 @@
 // Request-body validation (also part of this task's "Implementation" line)
 // lives in request-validation.ts; this file wires it in before dispatch.
 import { buildApiError } from "@chat-gateway/core/errors";
-import { authorizeOperation } from "@chat-gateway/core/auth";
+import { authorizeOperation, KvSessionProvider } from "@chat-gateway/core/auth";
 import { ROUTE_SCOPE_TABLE, type OperationId, type RouteScopeEntry } from "@chat-gateway/contracts/auth";
 import { resolveDevAuth } from "./dev-auth.js";
 import { REQUEST_SCHEMAS, validateRequestBody } from "./request-validation.js";
@@ -54,6 +54,7 @@ const ROUTES: readonly CompiledRoute[] = ROUTE_SCOPE_TABLE.map(compileRoute);
 export interface RouteMatch {
   operationId: OperationId;
   registry: RouteScopeEntry["registry"];
+  auth: RouteScopeEntry["auth"];
   params: Readonly<Record<string, string>>;
 }
 
@@ -80,7 +81,7 @@ export function matchRoute(method: string, pathname: string): RouteMatch | undef
     } catch {
       continue;
     }
-    return { operationId: route.entry.operationId, registry: route.entry.registry, params };
+    return { operationId: route.entry.operationId, registry: route.entry.registry, auth: route.entry.auth, params };
   }
   return undefined;
 }
@@ -162,19 +163,56 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
  * the route-table policy and this ordering remain unchanged. */
 export async function handleAuthorizedRequest(request: Request, env: Env): Promise<Response> {
   const match = matchRoute(request.method, new URL(request.url).pathname);
-  if (match?.registry === "public") {
+  if (match?.auth === "oauth2" || match?.auth === "oauth2-or-session") {
     const grant = resolveDevAuth(request);
-    if (!grant) {
+    if (grant) {
+      const authorization = authorizeOperation(grant, match.operationId);
+      if (!authorization.ok) {
+        const err = buildApiError(authorization.code, { details: { missing_scopes: authorization.missing } });
+        return jsonError(err.status, err.body);
+      }
+    } else if (match.auth === "oauth2") {
       const err = buildApiError("unauthenticated", {});
       return jsonError(err.status, err.body);
-    }
-    const authorization = authorizeOperation(grant, match.operationId);
-    if (!authorization.ok) {
-      const err = buildApiError(authorization.code, { details: { missing_scopes: authorization.missing } });
-      return jsonError(err.status, err.body);
+    } else {
+      const session = await hasValidSession(request, env);
+      if (session instanceof Response) return session;
+      if (!session) {
+        const err = buildApiError("unauthenticated", {});
+        return jsonError(err.status, err.body);
+      }
     }
   }
   return handleRequest(request, env);
+}
+
+/** Parses just the opaque UI-session cookie, with the same malformed-percent
+ * defense as the UI Worker. The session alternative is valid only for the
+ * one C1.2 `oauth2-or-session` route; all ordinary public routes still need
+ * a scoped bearer grant. */
+async function hasValidSession(request: Request, env: Env): Promise<boolean | Response> {
+  const cookieHeader = request.headers.get("cookie");
+  if (!cookieHeader) return false;
+  let sessionId: string | undefined;
+  for (const part of cookieHeader.split(";")) {
+    const separator = part.indexOf("=");
+    if (separator === -1 || part.slice(0, separator).trim() !== "cg_session") continue;
+    try {
+      sessionId = decodeURIComponent(part.slice(separator + 1).trim());
+    } catch {
+      return false;
+    }
+    break;
+  }
+  if (!sessionId) return false;
+  try {
+    return (await new KvSessionProvider(env.SESSIONS, env.DB).validate(sessionId)) !== null;
+  } catch {
+    // Backend unavailability must fail closed without claiming an otherwise
+    // valid credential was bad. It also must not reach an SSE handler.
+    const err = buildApiError("internal_error", {});
+    return jsonError(err.status, err.body);
+  }
 }
 
 // ============================================================================

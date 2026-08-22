@@ -1494,8 +1494,10 @@ needs a dedicated owner and grows by ~2 weeks (S0.5).
   accepts its declared scopes and rejects each required scope when absent, and
   the existing compile-time table-exhaustiveness guard rejects a C1.2 operation
   added without an entry. The API Worker's production boundary resolves a grant
-  and applies that policy before any public route handler runs, returning the
-  standard `unauthenticated` or `insufficient_scope` envelope. T8.1 replaces
+  and applies that policy before any scoped route handler runs, returning the
+  standard `unauthenticated` or `insufficient_scope` envelope. The pairing
+  stream's `oauth2-or-session` alternative validates its UI session instead;
+  its OAuth leg still requires `clients:read`. T8.1 replaces
   only the temporary dev-grant resolver with provider-token introspection. The
   same grant object enforces explicit client enumeration in handlers, so a
   later-added client remains outside the grant and requires re-consent; the
