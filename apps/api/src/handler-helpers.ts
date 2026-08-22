@@ -11,7 +11,7 @@ import {
 } from "@chat-gateway/core";
 import { WIRE_TO_API_ERROR_CODE, type WireError } from "@chat-gateway/contracts/wire";
 import { jsonError } from "./router.js";
-import type { DevAuthGrant } from "./dev-auth.js";
+import { grantIncludesClient, type AuthorizationGrant } from "@chat-gateway/core/auth";
 
 export function unauthenticated(): Response {
   const err = buildApiError("unauthenticated", {});
@@ -64,12 +64,12 @@ export function jsonOk(status: number, body: unknown, headers?: Record<string, s
  * otherwise. */
 export async function lookupAuthorizedClient(
   env: Env,
-  auth: DevAuthGrant,
+  auth: AuthorizationGrant,
   clientId: string,
 ): Promise<ClientRow | Response> {
   const row = await getClientRow(env.DB, clientId);
   if (!row || row.user_id !== auth.userId) return notFound();
-  if (!auth.clientIds.includes(clientId)) return clientNotInGrant();
+  if (!grantIncludesClient(auth, clientId)) return clientNotInGrant();
   return row;
 }
 
@@ -89,7 +89,7 @@ export async function lookupAuthorizedClient(
  * row" at all. */
 export async function lookupAuthorizedConversation(
   env: Env,
-  auth: DevAuthGrant,
+  auth: AuthorizationGrant,
   conversationId: string,
 ): Promise<{ conversation: ConversationRow; client: ClientRow } | Response> {
   const conversation = await getConversationRow(env.DB, conversationId);

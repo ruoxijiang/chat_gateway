@@ -28,11 +28,10 @@
 // T4.3 test acquires a token through that one function, not this format
 // directly.
 
-export interface DevAuthGrant {
-  userId: string;
-  /** design-spec §7's enumerated `Client` id set — see file header. */
-  clientIds: readonly string[];
-}
+import { ALL_SCOPES, type Scope } from "@chat-gateway/contracts/auth";
+import type { AuthorizationGrant } from "@chat-gateway/core/auth";
+
+export interface DevAuthGrant extends AuthorizationGrant {}
 
 const DEV_TOKEN_PREFIX = "dev:";
 
@@ -52,5 +51,8 @@ export function resolveDevAuth(request: Request): DevAuthGrant | null {
   if (!userId) return null;
   const clientIdsCsv = separatorIndex === -1 ? "" : rest.slice(separatorIndex + 1);
   const clientIds = clientIdsCsv.length > 0 ? clientIdsCsv.split(",").filter((s) => s.length > 0) : [];
-  return { userId, clientIds };
+  // The Phase-4 shim deliberately has every scope; T7.4's policy consumes
+  // real scope arrays independently of this temporary identity seam, and
+  // T8.1 replaces this fabricated grant with a provider-unwrapped one.
+  return { userId, clientIds, scopes: ALL_SCOPES as readonly Scope[] };
 }

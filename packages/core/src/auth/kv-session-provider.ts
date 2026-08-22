@@ -167,3 +167,5 @@ export { hashPassword };
  *  SessionProvider, but are email+password-specific like this class is. */
 export { adminExists, bootstrapAdmin };
 export type { BootstrapAdminInput } from "./admin-bootstrap.js";
+export { authorizeOperation, grantIncludesClient } from "./authorization.js";
+export type { AuthorizationGrant, RouteAuthorization } from "./authorization.js";
