@@ -3,6 +3,7 @@ import { handleOutboundQueueBatch, isOutboundQueueBatch } from "./outbound-queue
 import { handleClientEventsQueueBatch, isClientEventsQueueBatch } from "./client-events-queue-consumer.js";
 import { dispatchOAuthProtocolRequest, isOAuthProtocolRequest } from "./oauth-provider.js";
 import { handleConsentInternal } from "./consent-handler.js";
+import { applyEdgeProtections } from "./edge-protection.js";
 import { handleAuthorizedRequest, handleRequest } from "./router.js";
 // T4.2: side-effect import — this is what actually calls registerHandler()
 // for listClients/createClient/getClient/deleteClient/submitVerifyCode.
@@ -60,6 +61,9 @@ export default {
   // what T2.1's original catch-all did for literally everything. Auth
   // (Phase 7/8) and every real endpoint body land on top of this in Phase 4+.
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    const edge = await applyEdgeProtections(request, { token: env.EDGE_TOKEN_LIMIT, ip: env.EDGE_IP_LIMIT });
+    if (edge.response) return edge.response;
+    request = edge.request;
     if (new URL(request.url).pathname === "/_internal/consent") return handleConsentInternal(request, env);
     if (isOAuthProtocolRequest(request)) {
       const serializedExchange = await authCodeExchangeStub(request, env, ctx);
