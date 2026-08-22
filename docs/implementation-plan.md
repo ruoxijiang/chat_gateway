@@ -1473,7 +1473,11 @@ needs a dedicated owner and grows by ~2 weeks (S0.5).
   provider's protected-resource handler. The L1 conformance test exercises
   dynamic registration, S256-only PKCE, implicit-flow rejection, exact
   redirect URI matching, one-time authorization-code exchange, API-local
-  encrypted-props introspection, and immediate effective revocation.
+  encrypted-props introspection, and immediate effective revocation. A
+  code-digest-keyed Durable Object leases each authorization-code exchange:
+  the provider's non-atomic KV consume is therefore entered by only one
+  request at a time; a simultaneous exchange returns `temporarily_unavailable`
+  or observes `invalid_grant`, never a second token.
 
 ### T7.4 [BUILD] Scope + enumerated-grant enforcement
 - **Implements contract**: **C1.4** (the route→scope table is the generator input).

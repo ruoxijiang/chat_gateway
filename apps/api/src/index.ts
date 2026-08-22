@@ -22,6 +22,34 @@ import "./handlers/media.js";
 // directly — the subclass is where MockAdapter gets wired in as the
 // production default (see that file's header for why it can't live in core).
 export { ClientSessionDO } from "./client-session-do.js";
+export { OAuthCodeExchangeDO } from "./oauth-code-exchange-do.js";
+
+async function authCodeExchangeStub(request: Request, env: Env, ctx: ExecutionContext): Promise<Response | undefined> {
+  if (new URL(request.url).pathname !== "/token" || request.method !== "POST") return undefined;
+
+  const body = await request.clone().arrayBuffer();
+  const form = new URLSearchParams(new TextDecoder().decode(body));
+  if (form.get("grant_type") !== "authorization_code" || !form.get("code")) return undefined;
+
+  // The DO name contains only a digest. Authorization codes are bearer
+  // credentials and must not appear in DO identity/diagnostic metadata.
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(form.get("code")!));
+  const codeDigest = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  const stub = env.OAUTH_CODE_EXCHANGE.getByName(`authorization-code:${codeDigest}`);
+  const lease = await stub.acquire();
+  if (!lease.acquired) {
+    const retryAfterSeconds = Math.max(1, Math.ceil(lease.retryAfterMs / 1000));
+    return Response.json(
+      { error: "temporarily_unavailable", error_description: "Authorization code exchange is in progress." },
+      { status: 503, headers: { "retry-after": String(retryAfterSeconds) } },
+    );
+  }
+  try {
+    return dispatchOAuthProtocolRequest(request, env, ctx);
+  } finally {
+    await stub.release(lease.id);
+  }
+}
 
 export default {
   // T4.1: every C1.2 route now dispatches through the router (§8's full
@@ -31,6 +59,8 @@ export default {
   // (Phase 7/8) and every real endpoint body land on top of this in Phase 4+.
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     if (isOAuthProtocolRequest(request)) {
+      const serializedExchange = await authCodeExchangeStub(request, env, ctx);
+      if (serializedExchange) return serializedExchange;
       return dispatchOAuthProtocolRequest(request, env, ctx);
     }
     return handleRequest(request, env);

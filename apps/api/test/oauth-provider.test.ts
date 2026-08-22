@@ -115,10 +115,17 @@ describe("T7.3 OAuth 2.1 authorization server", () => {
     const client = await createPublicClient();
     const { code, verifier } = await issueAuthorizationCode(client.clientId);
 
-    const firstExchange = await exchangeCode(client.clientId, code, verifier);
-    expect(firstExchange.status).toBe(200);
+    const exchanges = await Promise.all([
+      exchangeCode(client.clientId, code, verifier),
+      exchangeCode(client.clientId, code, verifier),
+    ]);
+    expect(exchanges.filter((response) => response.status === 200)).toHaveLength(1);
+    const firstExchange = exchanges.find((response) => response.status === 200)!;
+    const concurrentResult = exchanges.find((response) => response.status !== 200)!;
     const token = (await firstExchange.json()) as { access_token: string; refresh_token?: string };
     expect(token.refresh_token).toBeTruthy();
+    expect(token.access_token).toBeTruthy();
+    expect((await env.OAUTH_KV.list({ prefix: "token:" })).keys).toHaveLength(1);
 
     const introspected = await oauthApi(env).unwrapToken<{ clientIds: string[]; userId: string; grantId: string }>(token.access_token);
     expect(introspected).toMatchObject({
@@ -126,6 +133,11 @@ describe("T7.3 OAuth 2.1 authorization server", () => {
       grant: { props: { clientIds: ["client-one", "client-two"], userId: USER_ID } },
     });
     expect(introspected?.grantId).toBeTruthy();
+
+    expect([400, 503]).toContain(concurrentResult.status);
+    await expect(concurrentResult.json()).resolves.toMatchObject({
+      error: concurrentResult.status === 503 ? "temporarily_unavailable" : "invalid_grant",
+    });
 
     const replay = await exchangeCode(client.clientId, code, verifier);
     expect(replay.status).toBe(400);

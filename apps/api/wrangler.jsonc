@@ -18,14 +18,20 @@
   // developers.cloudflare.com/workers/wrangler/configuration/#non-inheritable-keys).
   // T2.2's bindings-check test exists precisely to catch the non-inheritable
   // ones going out of sync across dev/staging/prod.)
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ClientSessionDO"] }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["ClientSessionDO"] },
+    { "tag": "v2", "new_sqlite_classes": ["OAuthCodeExchangeDO"] }
+  ],
 
   "env": {
     "dev": {
       "name": "chat-gateway-api-dev",
       "vars": { "ILINK_APP_ID": "bot" },
       "durable_objects": {
-        "bindings": [{ "name": "CLIENT_SESSION", "class_name": "ClientSessionDO" }]
+        "bindings": [
+          { "name": "CLIENT_SESSION", "class_name": "ClientSessionDO" },
+          { "name": "OAUTH_CODE_EXCHANGE", "class_name": "OAuthCodeExchangeDO" }
+        ]
       },
       "d1_databases": [
         {
@@ -96,7 +102,10 @@
       "name": "chat-gateway-api-staging",
       "vars": { "ILINK_APP_ID": "bot" },
       "durable_objects": {
-        "bindings": [{ "name": "CLIENT_SESSION", "class_name": "ClientSessionDO" }]
+        "bindings": [
+          { "name": "CLIENT_SESSION", "class_name": "ClientSessionDO" },
+          { "name": "OAUTH_CODE_EXCHANGE", "class_name": "OAuthCodeExchangeDO" }
+        ]
       },
       "d1_databases": [
         {
@@ -148,7 +157,10 @@
       "name": "chat-gateway-api-prod",
       "vars": { "ILINK_APP_ID": "bot" },
       "durable_objects": {
-        "bindings": [{ "name": "CLIENT_SESSION", "class_name": "ClientSessionDO" }]
+        "bindings": [
+          { "name": "CLIENT_SESSION", "class_name": "ClientSessionDO" },
+          { "name": "OAUTH_CODE_EXCHANGE", "class_name": "OAuthCodeExchangeDO" }
+        ]
       },
       "d1_databases": [
         {
