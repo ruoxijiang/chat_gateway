@@ -12,7 +12,7 @@ describe("UI pairing-events session bridge", () => {
     );
     expect(response.status).toBe(200);
     expect(forwarded?.url).toBe("https://chat-gateway-api.internal/v1/clients/client%2Fa/pairing/events");
-    expect(forwarded?.headers.get("cookie")).toBe("cg_session=opaque; other=not-forwarded");
+    expect(forwarded?.headers.get("cookie")).toBe("cg_session=opaque");
     expect(forwarded?.headers.get("last-event-id")).toBe("resume-42");
     expect(forwarded?.headers.get("authorization")).toBeNull();
   });

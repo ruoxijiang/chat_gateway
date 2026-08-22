@@ -91,6 +91,7 @@ interface ClientGrantCase {
   outGrant: () => Request;
   /** listClients filters an omitted client instead of returning 403 (§7). */
   outStatus?: number;
+  assertOut?: (response: Response) => Promise<void>;
 }
 
 function request(url: string, init: RequestInit = {}): Request {
@@ -103,6 +104,10 @@ const matrix: ClientGrantCase[] = [
     inGrant: () => request("/v1/clients", { headers: devAuthHeaders(userId, [grantedClientId]) }),
     outGrant: () => request("/v1/clients", { headers: devAuthHeaders(userId, []) }),
     outStatus: 200,
+    assertOut: async (response) => {
+      const body = await response.json() as { data: Array<{ id: string }> };
+      expect(body.data.map((client) => client.id)).not.toContain(omittedClientId);
+    },
   },
   ...(["getClient", "deleteClient"] as const).map((operationId) => ({
     operationId,
@@ -168,5 +173,6 @@ describe("T7.4 generated endpoint × enumerated-client matrix", () => {
     if ((entry.outStatus ?? 403) === 403) {
       expect(await outGrant.json()).toMatchObject({ error: { code: "client_not_in_grant" } });
     }
+    await entry.assertOut?.(outGrant);
   });
 });

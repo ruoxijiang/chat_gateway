@@ -67,9 +67,14 @@ export async function proxyPairingEvents(request: Request, env: Pick<Env, "API">
     return jsonError(400, buildApiError("invalid_request", { message: "client_id is required" }).body);
   }
   const headers = new Headers();
-  for (const name of ["cookie", "last-event-id"]) {
-    const value = request.headers.get(name);
-    if (value) headers.set(name, value);
+  const rawSessionCookie = request.headers.get("cookie")
+    ?.split(";")
+    .map((part) => part.trim())
+    .find((part) => part.startsWith(`${SESSION_COOKIE}=`));
+  if (rawSessionCookie) headers.set("cookie", rawSessionCookie);
+  const lastEventId = request.headers.get("last-event-id");
+  if (lastEventId) {
+    headers.set("last-event-id", lastEventId);
   }
   return env.API.fetch(new Request(`https://chat-gateway-api.internal/v1/clients/${encodeURIComponent(clientId)}/pairing/events`, {
     method: "GET",
