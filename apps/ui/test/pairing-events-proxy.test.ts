@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { proxyConsent, proxyPairingEvents, proxyVerifyCode } from "../src/index.js";
+import { proxyConsent, proxyPairingEvents, proxyUiMutation, proxyUiRead, proxyVerifyCode } from "../src/index.js";
 
 describe("UI pairing-events session bridge", () => {
   it("forwards the UI session and resume cursor only through the API service binding", async () => {
@@ -72,5 +72,38 @@ describe("UI pairing-events session bridge", () => {
     const response = await proxyVerifyCode(new Request("https://ui.test/api/clients/a/verify-code", { method: "POST", headers: { cookie: "cg_session=opaque; cg_csrf=proof" } }), { API: { fetch: async () => { called = true; return new Response(); } } } as unknown as Pick<Env, "API">, "a");
     expect(response.status).toBe(400);
     expect(called).toBe(false);
+  });
+
+  it("requires CSRF and forwards only the session, CSRF proof, and JSON body for client mutations", async () => {
+    let forwarded: Request | undefined;
+    const response = await proxyUiMutation(
+      new Request("https://ui.test/api/clients/client/a/re-pair", {
+        method: "POST",
+        headers: { cookie: "cg_session=opaque; cg_csrf=proof; other=no", "x-csrf-token": "proof", authorization: "do-not-forward" },
+        body: JSON.stringify({}),
+      }),
+      { API: { fetch: async (request: Request) => { forwarded = request; return new Response(null, { status: 201 }); } } } as unknown as Pick<Env, "API">,
+      "/_internal/ui/clients/client%2Fa/re-pair",
+    );
+    expect(response.status).toBe(201);
+    expect(forwarded?.url).toBe("https://chat-gateway-api.internal/_internal/ui/clients/client%2Fa/re-pair");
+    expect(forwarded?.headers.get("cookie")).toBe("cg_session=opaque");
+    expect(forwarded?.headers.get("x-csrf-token")).toBe("proof");
+    expect(forwarded?.headers.get("authorization")).toBeNull();
+    expect(await forwarded?.json()).toEqual({});
+  });
+
+  it("forwards only the session cookie for owner-only inbox reads", async () => {
+    let forwarded: Request | undefined;
+    const response = await proxyUiRead(
+      new Request("https://ui.test/api/clients/client-a/conversations?cursor=opaque-cursor", { headers: { cookie: "cg_session=opaque; other=no", authorization: "do-not-forward" } }),
+      { API: { fetch: async (request: Request) => { forwarded = request; return Response.json({ data: [] }); } } } as unknown as Pick<Env, "API">,
+      "/_internal/ui/clients/client-a/conversations",
+    );
+    expect(response.status).toBe(200);
+    expect(forwarded?.url).toBe("https://chat-gateway-api.internal/_internal/ui/clients/client-a/conversations?cursor=opaque-cursor");
+    expect(forwarded?.headers.get("cookie")).toBe("cg_session=opaque");
+    expect(forwarded?.headers.get("authorization")).toBeNull();
+    expect(forwarded?.headers.get("x-csrf-token")).toBeNull();
   });
 });

@@ -135,6 +135,33 @@ export async function proxyVerifyCode(request: Request, env: Pick<Env, "API">, c
   }));
 }
 
+/** Session-authenticated UI mutations all use the same narrow service-binding
+ * bridge: only the host-only session and CSRF proof cross to the API Worker. */
+export async function proxyUiMutation(request: Request, env: Pick<Env, "API">, path: string): Promise<Response> {
+  const csrf = checkCsrf(request, parseCookies(request));
+  if (!csrf.ok) return csrf.response;
+  const headers = new Headers({ "content-type": "application/json" });
+  const rawSessionCookie = request.headers.get("cookie")?.split(";").map((part) => part.trim()).find((part) => part.startsWith(`${SESSION_COOKIE}=`));
+  if (rawSessionCookie) headers.set("cookie", rawSessionCookie);
+  const csrfHeader = request.headers.get(CSRF_HEADER);
+  if (csrfHeader) headers.set(CSRF_HEADER, csrfHeader);
+  return env.API.fetch(new Request(`https://chat-gateway-api.internal${path}`, {
+    method: request.method, headers, body: request.method === "DELETE" ? undefined : request.body,
+  }));
+}
+
+export async function proxyUiRead(request: Request, env: Pick<Env, "API">, path: string): Promise<Response> {
+  const headers = new Headers();
+  const rawSessionCookie = request.headers.get("cookie")?.split(";").map((part) => part.trim()).find((part) => part.startsWith(`${SESSION_COOKIE}=`));
+  if (rawSessionCookie) headers.set("cookie", rawSessionCookie);
+  // The caller selects the internal route; preserve only its query string so
+  // cursor-based inbox pagination can continue without forwarding arbitrary
+  // browser headers or changing the selected private path.
+  const destination = new URL(`https://chat-gateway-api.internal${path}`);
+  destination.search = new URL(request.url).search;
+  return env.API.fetch(new Request(destination, { headers }));
+}
+
 /** A browser reaches `/consent` from the API Worker's `/authorize` redirect.
  * The UI is the only origin that can see its host-only session cookie, so it
  * owns the unauthenticated hand-off to the login SPA. `return_to` is built
@@ -372,8 +399,12 @@ export default {
     if (url.pathname === "/api/pairing-events") {
       return proxyPairingEvents(request, env);
     }
-    if (url.pathname === "/api/clients" && request.method === "GET") {
-      return proxyDashboardClients(request, env);
+    if (url.pathname === "/api/clients") {
+      if (request.method === "GET") return proxyDashboardClients(request, env);
+      if (request.method === "POST") return proxyUiMutation(request, env, "/_internal/ui/clients");
+    }
+    if (url.pathname === "/api/disclosures/wechat-pairing-risk" && request.method === "POST") {
+      return proxyUiMutation(request, env, "/_internal/ui/disclosures/wechat-pairing-risk");
     }
     const verifyMatch = /^\/api\/clients\/([^/]+)\/verify-code$/.exec(url.pathname);
     if (verifyMatch && request.method === "POST") {
@@ -381,6 +412,30 @@ export default {
         return proxyVerifyCode(request, env, decodeURIComponent(verifyMatch[1]!));
       } catch {
         return new Response("not found", { status: 404 });
+      }
+    }
+    const clientMatch = /^\/api\/clients\/([^/]+)$/.exec(url.pathname);
+    if (clientMatch && request.method === "DELETE") {
+      try { return proxyUiMutation(request, env, `/_internal/ui/clients/${encodeURIComponent(decodeURIComponent(clientMatch[1]!))}`); } catch {
+        return jsonError(404, buildApiError("not_found", {}).body);
+      }
+    }
+    const repairMatch = /^\/api\/clients\/([^/]+)\/re-pair$/.exec(url.pathname);
+    if (repairMatch && request.method === "POST") {
+      try { return proxyUiMutation(request, env, `/_internal/ui/clients/${encodeURIComponent(decodeURIComponent(repairMatch[1]!))}/re-pair`); } catch {
+        return jsonError(404, buildApiError("not_found", {}).body);
+      }
+    }
+    const conversationsMatch = /^\/api\/clients\/([^/]+)\/conversations$/.exec(url.pathname);
+    if (conversationsMatch && request.method === "GET") {
+      try { return proxyUiRead(request, env, `/_internal/ui/clients/${encodeURIComponent(decodeURIComponent(conversationsMatch[1]!))}/conversations`); } catch {
+        return jsonError(404, buildApiError("not_found", {}).body);
+      }
+    }
+    const messagesMatch = /^\/api\/conversations\/([^/]+)\/messages$/.exec(url.pathname);
+    if (messagesMatch && request.method === "GET") {
+      try { return proxyUiRead(request, env, `/_internal/ui/conversations/${encodeURIComponent(decodeURIComponent(messagesMatch[1]!))}/messages`); } catch {
+        return jsonError(404, buildApiError("not_found", {}).body);
       }
     }
     return new Response("not found", { status: 404 });

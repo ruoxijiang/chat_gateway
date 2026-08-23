@@ -699,3 +699,30 @@ export async function insertUserDisclosureAck(
     .bind(row.user_id, row.disclosure_key, row.text_version, row.acked_at)
     .run();
 }
+
+/** The pairing gate needs the exact text revision the owner saw — an old
+ * acknowledgement must not silently satisfy a materially revised warning. */
+export async function getUserDisclosureAck(
+  db: D1Database,
+  userId: string,
+  disclosureKey: string,
+): Promise<UserDisclosureAckRow | null> {
+  return db.prepare(
+    "SELECT * FROM user_disclosure_acks WHERE user_id = ? AND disclosure_key = ?",
+  ).bind(userId, disclosureKey).first<UserDisclosureAckRow>();
+}
+
+/** Re-showing and accepting the same disclosure is intentionally idempotent;
+ * a newer text version replaces the persisted acknowledgement atomically. */
+export async function upsertUserDisclosureAck(
+  db: D1Database,
+  row: UserDisclosureAckRow,
+): Promise<void> {
+  await db.prepare(
+    `INSERT INTO user_disclosure_acks (user_id, disclosure_key, text_version, acked_at)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(user_id, disclosure_key) DO UPDATE SET
+       text_version = excluded.text_version,
+       acked_at = excluded.acked_at`,
+  ).bind(row.user_id, row.disclosure_key, row.text_version, row.acked_at).run();
+}

@@ -1,7 +1,8 @@
 import { SELF, env } from "cloudflare:test";
-import { insertUser } from "@chat-gateway/core";
+import { insertUser, upsertUserDisclosureAck } from "@chat-gateway/core";
 import { describe, expect, it } from "vitest";
 import { testOAuthHeaders } from "./helpers/test-oauth-headers.js";
+import { WECHAT_PAIRING_DISCLOSURE_KEY, WECHAT_PAIRING_DISCLOSURE_VERSION } from "../src/pairing-disclosure.js";
 
 async function readUntilDone(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<string> {
   const decoder = new TextDecoder();
@@ -18,6 +19,7 @@ describe("T10.2 GET /v1/clients/{id}/pairing/events", () => {
     const userId = crypto.randomUUID();
     const now = Date.now();
     await insertUser(env.DB, { id: userId, email: `${userId}@example.test`, is_admin: 0, created_at: now, updated_at: now });
+    await upsertUserDisclosureAck(env.DB, { user_id: userId, disclosure_key: WECHAT_PAIRING_DISCLOSURE_KEY, text_version: WECHAT_PAIRING_DISCLOSURE_VERSION, acked_at: now });
     const headers = testOAuthHeaders(userId, []);
     const created = await SELF.fetch("https://example.com/v1/clients", {
       method: "POST",

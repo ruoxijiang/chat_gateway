@@ -7,12 +7,13 @@
 import { buildApiError, listClientsForUser } from "@chat-gateway/core";
 import type { components } from "@chat-gateway/contracts/openapi-types";
 import { buildClientWire, type ClientWire } from "./client-view.js";
+import { createClientForUser } from "./handlers/clients.js";
 import { decodeCursor, encodeCursor } from "./pagination.js";
 import { clientSessionStub, jsonError, resolveSessionOwner } from "./router.js";
 import { wireErrorResponse } from "./handler-helpers.js";
 
 export async function handleUiSessionClients(request: Request, env: Env): Promise<Response> {
-  if (request.method !== "GET") {
+  if (request.method !== "GET" && request.method !== "POST") {
     const err = buildApiError("not_found", { message: "No such route." });
     return jsonError(err.status, err.body);
   }
@@ -21,6 +22,22 @@ export async function handleUiSessionClients(request: Request, env: Env): Promis
   if (!session) {
     const err = buildApiError("unauthenticated", {});
     return jsonError(err.status, err.body);
+  }
+
+  if (request.method === "POST") {
+    let body: { platform?: unknown; label?: unknown };
+    try { body = await request.json(); } catch {
+      const err = buildApiError("invalid_request", { message: "request body must be JSON" });
+      return jsonError(err.status, err.body);
+    }
+    if (body.platform !== "wechat" || (body.label !== undefined && typeof body.label !== "string")) {
+      const err = buildApiError("invalid_request", { message: "platform must be wechat and label must be a string when provided" });
+      return jsonError(err.status, err.body);
+    }
+    return createClientForUser(env, session.userId, {
+      platform: body.platform,
+      ...(body.label === undefined ? {} : { label: body.label }),
+    });
   }
 
   const url = new URL(request.url);

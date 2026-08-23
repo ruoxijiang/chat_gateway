@@ -1,10 +1,11 @@
 import { env } from "cloudflare:workers";
 import { SELF, runInDurableObject } from "cloudflare:test";
-import { insertClient, insertUser, insertWebhookSubscription, listClientsForUser } from "@chat-gateway/core";
+import { insertClient, insertUser, insertWebhookSubscription, listClientsForUser, upsertUserDisclosureAck } from "@chat-gateway/core";
 import { MockAdapter } from "@chat-gateway/adapter-mock";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { ClientSessionDO } from "@chat-gateway/core";
 import { testOAuthHeaders as devAuthHeaders } from "../helpers/test-oauth-headers.js";
+import { WECHAT_PAIRING_DISCLOSURE_KEY, WECHAT_PAIRING_DISCLOSURE_VERSION } from "../../src/pairing-disclosure.js";
 
 // T4.2 "Tests first": full lifecycle against MockAdapter (production wiring,
 // apps/api/src/client-session-do.ts — no manual adapter injection needed,
@@ -19,6 +20,10 @@ beforeEach(async () => {
   userId = crypto.randomUUID();
   const now = Date.now();
   await insertUser(env.DB, { id: userId, email: `${userId}@example.com`, is_admin: 0, created_at: now, updated_at: now });
+  await upsertUserDisclosureAck(env.DB, {
+    user_id: userId, disclosure_key: WECHAT_PAIRING_DISCLOSURE_KEY,
+    text_version: WECHAT_PAIRING_DISCLOSURE_VERSION, acked_at: now,
+  });
 });
 
 interface ClientBody {
@@ -72,6 +77,13 @@ async function pollForStatus(headers: HeadersInit, id: string, wantStatus: strin
 }
 
 describe("createClient (POST /v1/clients)", () => {
+  it("requires the current persisted WeChat risk acknowledgement before pairing can start", async () => {
+    await env.DB.prepare("DELETE FROM user_disclosure_acks WHERE user_id = ? AND disclosure_key = ?")
+      .bind(userId, WECHAT_PAIRING_DISCLOSURE_KEY).run();
+    const { status, body } = await createClientRequest(devAuthHeaders(userId));
+    expect(status).toBe(400);
+    expect(body).toMatchObject({ error: { code: "invalid_request", message: expect.stringContaining("risk disclosure") } });
+  });
   it("inherits an existing webhook subscription's hot interest", async () => {
     await insertWebhookSubscription(env.DB, { id: crypto.randomUUID(), user_id: userId, url: "https://hooks.example/interest", secret: "whsec", events: "[\"message.received\"]", active: 1, created_at: Date.now() });
     const { body } = await createClientRequest(devAuthHeaders(userId));

@@ -668,6 +668,19 @@ DEVIATION: a `run_worker_first`-scoped route on the `chat-gateway-ui`
 Worker is a natural fit for SSE, no separate WebSocket upgrade needed) the
 UI subscribes to for the duration of a pairing attempt.
 
+**Pairing disclosure and sender policy.** Before the gateway creates or
+restarts a WeChat pairing attempt, the owner must be shown and explicitly
+acknowledge §12 risk 2: pairing binds the bot to that owner's real personal
+WeChat identity, and automated-looking activity can trigger action against
+that account. The acknowledgement is persisted in
+`user_disclosure_acks` with the displayed text version; it is a server-side
+precondition for starting pairing, not a browser-only checkbox. **OQ6 remains
+deferred under its recorded owner-only assumption:** phase 1 exposes no
+`allowFrom` editor and the UI says that only the paired owner may send inbound
+messages. This does not create contacts or change the N-capable stored
+allow-list; a future OQ6 ruling can add a management surface without changing
+the pairing safety gate.
+
 **Reauth / session-expiry notification.** When a WeChat client hits
 `errcode -14` (§14), the adapter goes to `needs_reauth` and, per the
 reference implementation's own policy, pauses all API calls for that

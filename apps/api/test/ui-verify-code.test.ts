@@ -1,7 +1,9 @@
 import { SELF, env } from "cloudflare:test";
 import { hashPassword, KvSessionProvider } from "@chat-gateway/core/auth";
+import { upsertUserDisclosureAck } from "@chat-gateway/core";
 import { describe, expect, it } from "vitest";
 import { testOAuthHeaders } from "./helpers/test-oauth-headers.js";
+import { WECHAT_PAIRING_DISCLOSURE_KEY, WECHAT_PAIRING_DISCLOSURE_VERSION } from "../src/pairing-disclosure.js";
 
 async function sessionFor(email: string): Promise<{ userId: string; sessionId: string }> {
   const userId = crypto.randomUUID(); const password = "correct horse battery staple"; const now = Date.now();
@@ -14,6 +16,7 @@ describe("T10.2 private verify-code bridge", () => {
   it("requires the owner's session and submits its exact pairing handle to the live DO", async () => {
     const owner = await sessionFor(`owner-${crypto.randomUUID()}@example.test`);
     const other = await sessionFor(`other-${crypto.randomUUID()}@example.test`);
+    await upsertUserDisclosureAck(env.DB, { user_id: owner.userId, disclosure_key: WECHAT_PAIRING_DISCLOSURE_KEY, text_version: WECHAT_PAIRING_DISCLOSURE_VERSION, acked_at: Date.now() });
     const created = await SELF.fetch("https://example.com/v1/clients", { method: "POST", headers: { ...testOAuthHeaders(owner.userId), "content-type": "application/json" }, body: JSON.stringify({ platform: "wechat" }) });
     const client = await created.json() as { id: string; pairing_session_id: string };
     const path = `https://example.com/_internal/ui/clients/${client.id}/verify-code`;

@@ -37,6 +37,7 @@ import {
 import { decodeCursor, encodeCursor } from "../pagination.js";
 import { clientSessionStub, jsonError, registerHandler } from "../router.js";
 import { syncWebhookInterestForUser } from "../webhook-subscriptions.js";
+import { hasCurrentWechatPairingDisclosure } from "../pairing-disclosure.js";
 
 const SSE_ENCODER = new TextEncoder();
 
@@ -149,11 +150,19 @@ registerHandler("listClients", async (request, env) => {
   return jsonOk(200, page);
 });
 
-registerHandler("createClient", async (request, env, _params, body) => {
-  const auth = getRequestGrant(request);
-  if (!auth) return unauthenticated();
-
-  const req = body as components["schemas"]["CreateClientRequest"];
+/** Shared by bearer and session-authenticated UI entry points. Pairing is
+ * interactive, but its §12 disclosure gate is deliberately not UI-only. */
+export async function createClientForUser(
+  env: Env,
+  userId: string,
+  req: components["schemas"]["CreateClientRequest"],
+): Promise<Response> {
+  if (!await hasCurrentWechatPairingDisclosure(env.DB, userId)) {
+    const err = buildApiError("invalid_request", {
+      message: "Acknowledge the current WeChat pairing risk disclosure in the gateway UI before starting pairing.",
+    });
+    return jsonError(err.status, err.body);
+  }
   // The public schema names future platform values, but only WeChat has a
   // concrete adapter in this deployment. Reject before D1 insertion so a
   // valid-but-unimplemented choice cannot leave an unusable pairing row.
@@ -165,7 +174,7 @@ registerHandler("createClient", async (request, env, _params, body) => {
   const now = Date.now();
   const row: ClientRow = {
     id,
-    user_id: auth.userId,
+    user_id: userId,
     platform: req.platform,
     status: "pairing",
     label: req.label ?? null,
@@ -186,10 +195,10 @@ registerHandler("createClient", async (request, env, _params, body) => {
   await insertClient(env.DB, row);
   // T6.2: a client created after its owner already attached a webhook must
   // inherit that durable interest before pairing/connecting can arm idle.
-  await syncWebhookInterestForUser(env, auth.userId);
+  await syncWebhookInterestForUser(env, userId);
 
   const stub = clientSessionStub(env, id);
-  const pairingResult = await stub.beginPairing({ clientId: id, initiatedByUserId: auth.userId });
+  const pairingResult = await stub.beginPairing({ clientId: id, initiatedByUserId: userId });
   if (!pairingResult.ok) {
     // Known rough edge (T4.2): the D1 row is left in `pairing` status with
     // no live pairing session to resume — recovering from this is T5.x's
@@ -204,6 +213,12 @@ registerHandler("createClient", async (request, env, _params, body) => {
   return jsonOk(201, buildClientWire(row, healthResult.health), {
     Location: `/v1/clients/${id}/pairing/events`,
   });
+}
+
+registerHandler("createClient", async (request, env, _params, body) => {
+  const auth = getRequestGrant(request);
+  if (!auth) return unauthenticated();
+  return createClientForUser(env, auth.userId, body as components["schemas"]["CreateClientRequest"]);
 });
 
 registerHandler("getClient", async (request, env, params) => {
@@ -220,14 +235,7 @@ registerHandler("getClient", async (request, env, params) => {
   return jsonOk(200, buildClientWire(row, healthResult.health));
 });
 
-registerHandler("deleteClient", async (request, env, params) => {
-  const auth = getRequestGrant(request);
-  if (!auth) return unauthenticated();
-
-  const rowOrError = await lookupAuthorizedClient(env, auth, params.id!);
-  if (rowOrError instanceof Response) return rowOrError;
-  const row = rowOrError;
-
+export async function deleteClientForUser(env: Env, row: ClientRow): Promise<Response> {
   const disconnectResult = await clientSessionStub(env, row.id).disconnect({
     clientId: row.id,
     reason: "user_removed",
@@ -241,6 +249,15 @@ registerHandler("deleteClient", async (request, env, params) => {
   await clearClientCredentials(env.DB, row.id, Date.now());
 
   return new Response(null, { status: 204 });
+}
+
+registerHandler("deleteClient", async (request, env, params) => {
+  const auth = getRequestGrant(request);
+  if (!auth) return unauthenticated();
+
+  const rowOrError = await lookupAuthorizedClient(env, auth, params.id!);
+  if (rowOrError instanceof Response) return rowOrError;
+  return deleteClientForUser(env, rowOrError);
 });
 
 registerHandler("submitVerifyCode", async (request, env, params, body) => {

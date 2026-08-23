@@ -5,6 +5,9 @@ import { dispatchOAuthProtocolRequest, isOAuthProtocolRequest } from "./oauth-pr
 import { handleConsentInternal } from "./consent-handler.js";
 import { handleUiSessionClients } from "./ui-session-handler.js";
 import { handleUiVerifyCode } from "./ui-pairing-handler.js";
+import { handleUiWechatPairingDisclosure } from "./ui-disclosure-handler.js";
+import { handleUiDeleteClient, handleUiRepairClient } from "./ui-client-management-handler.js";
+import { handleUiClientConversations, handleUiConversationMessages } from "./ui-inbox-handler.js";
 import { buildApiError } from "@chat-gateway/core";
 import { applyEdgeProtections } from "./edge-protection.js";
 import { handleAuthorizedRequest, handleRequest, jsonError } from "./router.js";
@@ -69,7 +72,32 @@ export default {
     request = edge.request;
     const path = new URL(request.url).pathname;
     if (path === "/_internal/consent") return handleConsentInternal(request, env);
+    if (path === "/_internal/ui/disclosures/wechat-pairing-risk") return handleUiWechatPairingDisclosure(request, env);
     if (path === "/_internal/ui/clients") return handleUiSessionClients(request, env);
+    const uiConversations = /^\/_internal\/ui\/clients\/([^/]+)\/conversations$/.exec(path);
+    if (uiConversations) {
+      try { return handleUiClientConversations(request, env, decodeURIComponent(uiConversations[1]!)); } catch {
+        return jsonError(404, buildApiError("not_found", {}).body);
+      }
+    }
+    const uiMessages = /^\/_internal\/ui\/conversations\/([^/]+)\/messages$/.exec(path);
+    if (uiMessages) {
+      try { return handleUiConversationMessages(request, env, decodeURIComponent(uiMessages[1]!)); } catch {
+        return jsonError(404, buildApiError("not_found", {}).body);
+      }
+    }
+    const uiClient = /^\/_internal\/ui\/clients\/([^/]+)$/.exec(path);
+    if (uiClient) {
+      try { return handleUiDeleteClient(request, env, decodeURIComponent(uiClient[1]!)); } catch {
+        return jsonError(404, buildApiError("not_found", {}).body);
+      }
+    }
+    const uiRepair = /^\/_internal\/ui\/clients\/([^/]+)\/re-pair$/.exec(path);
+    if (uiRepair) {
+      try { return handleUiRepairClient(request, env, decodeURIComponent(uiRepair[1]!)); } catch {
+        return jsonError(404, buildApiError("not_found", {}).body);
+      }
+    }
     const uiVerify = /^\/_internal\/ui\/clients\/([^/]+)\/verify-code$/.exec(path);
     if (uiVerify) {
       try {

@@ -1,7 +1,9 @@
 import { SELF, env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { hashPassword, KvSessionProvider } from "@chat-gateway/core/auth";
+import { upsertUserDisclosureAck } from "@chat-gateway/core";
 import { testOAuthHeaders } from "./helpers/test-oauth-headers.js";
+import { WECHAT_PAIRING_DISCLOSURE_KEY, WECHAT_PAIRING_DISCLOSURE_VERSION } from "../src/pairing-disclosure.js";
 
 async function seedSession(email: string): Promise<{ userId: string; sessionId: string }> {
   const userId = crypto.randomUUID();
@@ -10,6 +12,7 @@ async function seedSession(email: string): Promise<{ userId: string; sessionId: 
   await env.DB.prepare(
     "INSERT INTO users (id, email, is_admin, password_hash, created_at, updated_at) VALUES (?, ?, 0, ?, ?, ?)",
   ).bind(userId, email, await hashPassword(password), now, now).run();
+  await upsertUserDisclosureAck(env.DB, { user_id: userId, disclosure_key: WECHAT_PAIRING_DISCLOSURE_KEY, text_version: WECHAT_PAIRING_DISCLOSURE_VERSION, acked_at: now });
   const session = await new KvSessionProvider(env.SESSIONS, env.DB).authenticate({ email, password });
   return { userId, sessionId: session.sessionId };
 }
