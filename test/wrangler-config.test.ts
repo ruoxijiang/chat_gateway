@@ -51,6 +51,21 @@ describe("wrangler bindings-check (real apps — the green)", () => {
     }
   });
 
+  it("apps/api: alert email sender, recipient, and restricted binding stay aligned in every environment", () => {
+    const config = loadWranglerConfig("apps/api/wrangler.jsonc");
+    for (const env of environmentNames(config)) {
+      const vars = effectiveVars(config, env);
+      const email = config.env[env].send_email;
+      expect(vars.ALERT_FROM).toMatch(/^[^@\s]+@[^@\s]+\.[^@\s]+$/);
+      expect(vars.ALERT_TO).toMatch(/^[^@\s]+@[^@\s]+\.[^@\s]+$/);
+      expect(email).toEqual([{
+        name: "ALERT_EMAIL",
+        allowed_sender_addresses: [vars.ALERT_FROM],
+        allowed_destination_addresses: [vars.ALERT_TO],
+      }]);
+    }
+  });
+
   it("apps/mcp: exposes only its API Worker service binding in every environment", () => {
     const config = loadWranglerConfig("apps/mcp/wrangler.jsonc");
     for (const env of environmentNames(config)) {

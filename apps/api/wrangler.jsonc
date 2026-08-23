@@ -26,7 +26,19 @@
   "env": {
     "dev": {
       "name": "chat-gateway-api-dev",
-      "vars": { "ILINK_APP_ID": "bot" },
+      // T11.3: deployment-owned alert addresses. Keep these as per-environment
+      // config (rather than literals in the Worker) so an operator can change
+      // them independently for dev/staging/prod without a code edit.
+      "vars": {
+        "ILINK_APP_ID": "bot",
+        "ALERT_FROM": "watchdog@lazycakestudios.net",
+        "ALERT_TO": "rjiang@lazycakestudios.net"
+      },
+      "send_email": [{
+        "name": "ALERT_EMAIL",
+        "allowed_sender_addresses": ["watchdog@lazycakestudios.net"],
+        "allowed_destination_addresses": ["rjiang@lazycakestudios.net"]
+      }],
       "ratelimits": [
         { "name": "EDGE_TOKEN_LIMIT", "namespace_id": "71001", "simple": { "limit": 1000, "period": 60 } },
         { "name": "EDGE_IP_LIMIT", "namespace_id": "71002", "simple": { "limit": 2000, "period": 60 } }
@@ -104,7 +116,16 @@
     },
     "staging": {
       "name": "chat-gateway-api-staging",
-      "vars": { "ILINK_APP_ID": "bot" },
+      "vars": {
+        "ILINK_APP_ID": "bot",
+        "ALERT_FROM": "watchdog@lazycakestudios.net",
+        "ALERT_TO": "rjiang@lazycakestudios.net"
+      },
+      "send_email": [{
+        "name": "ALERT_EMAIL",
+        "allowed_sender_addresses": ["watchdog@lazycakestudios.net"],
+        "allowed_destination_addresses": ["rjiang@lazycakestudios.net"]
+      }],
       "ratelimits": [
         { "name": "EDGE_TOKEN_LIMIT", "namespace_id": "71003", "simple": { "limit": 1000, "period": 60 } },
         { "name": "EDGE_IP_LIMIT", "namespace_id": "71004", "simple": { "limit": 2000, "period": 60 } }
@@ -163,7 +184,16 @@
     },
     "prod": {
       "name": "chat-gateway-api-prod",
-      "vars": { "ILINK_APP_ID": "bot" },
+      "vars": {
+        "ILINK_APP_ID": "bot",
+        "ALERT_FROM": "watchdog@lazycakestudios.net",
+        "ALERT_TO": "rjiang@lazycakestudios.net"
+      },
+      "send_email": [{
+        "name": "ALERT_EMAIL",
+        "allowed_sender_addresses": ["watchdog@lazycakestudios.net"],
+        "allowed_destination_addresses": ["rjiang@lazycakestudios.net"]
+      }],
       "ratelimits": [
         { "name": "EDGE_TOKEN_LIMIT", "namespace_id": "71005", "simple": { "limit": 1000, "period": 60 } },
         { "name": "EDGE_IP_LIMIT", "namespace_id": "71006", "simple": { "limit": 2000, "period": 60 } }

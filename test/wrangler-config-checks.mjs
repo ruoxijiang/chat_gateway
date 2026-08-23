@@ -19,6 +19,7 @@ const BINDING_CATEGORIES = [
   { path: ["r2_buckets"], nameKey: "binding" },
   { path: ["kv_namespaces"], nameKey: "binding" },
   { path: ["queues", "producers"], nameKey: "binding" },
+  { path: ["send_email"], nameKey: "name" },
 ];
 
 function get(obj, path) {
