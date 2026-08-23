@@ -38,8 +38,13 @@ Inspect and repair the producer/consumer failure before replaying messages. Pres
 
 ## DO duration
 
-Compare GB-s per active client against S0.3. The monitor uses the DO's
-alarm-handler wall time from Analytics Engine, extrapolated at Cloudflare's
-128-MiB billed allocation to §4.2's 30-day, 332,000 GB-s per-client budget.
-At 80% of budget, reduce active polling demand or perform the T11.4 decision
-review before adding clients.
+Treat this as an **early-warning lower bound**, not a billing or onboarding
+decision. The monitor uses completed DO alarm-handler wall time from Analytics
+Engine, extrapolated at Cloudflare's 128-MiB billed allocation to §4.2's
+30-day, 332,000 GB-s per-client budget. An eviction mid-alarm can accrue billed
+time without producing the completed-alarm telemetry point.
+
+At 80% of budget, pause additional onboarding long enough to run the mandatory
+billed-duration (or interruption-safe per-cycle) cross-check in
+`cost-reporting.md`. Only that recorded comparison may select an S0.3 cadence
+or architecture branch.
