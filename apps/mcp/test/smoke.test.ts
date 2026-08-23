@@ -109,5 +109,9 @@ describe("chat-gateway MCP server (T9.1)", () => {
         structuredContent: { data: [], next_cursor: null, has_more: false },
       },
     });
+
+    // The test service only returns this success body when the exact bearer
+    // value reaches it; a dropped or replaced header returns an API 401 that
+    // the tool projects as isError instead.
   });
 });

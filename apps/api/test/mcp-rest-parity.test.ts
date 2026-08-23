@@ -4,7 +4,7 @@ import { insertClient, insertConversation, insertUser } from "@chat-gateway/core
 import { MockAdapter } from "@chat-gateway/adapter-mock";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { ClientSessionDO } from "@chat-gateway/core";
-import { executeTool } from "../../mcp/src/index.js";
+import mcpWorker from "../../mcp/src/index.js";
 import { testOAuthHeaders } from "./helpers/test-oauth-headers.js";
 
 type ToolName = "list_clients" | "list_conversations" | "list_messages" | "send_message" | "upload_media" | "list_contacts";
@@ -109,22 +109,44 @@ const toolCases = (): readonly ToolCase[] => [
   },
 ];
 
-const apiService = { fetch: (request: Request) => SELF.fetch(request) } as Fetcher;
+// The API test pool owns the real C1.2 Worker and its D1/R2/DO fixtures. The
+// MCP handler receives that pool's fetcher in the same API binding shape that
+// Cloudflare supplies in deployment; the MCP pool separately exercises the
+// configured Miniflare service binding itself (smoke.test.ts).
+const mcpEnv = {
+  API: { fetch: (request: Request) => SELF.fetch(request) } as Fetcher,
+  MCP_ALLOWED_HOSTNAMES: "example.com",
+};
 
-async function jsonBody(response: Response): Promise<unknown> {
-  return JSON.parse(await response.text());
+async function readMcpResponse(response: Response): Promise<{ result: { content: Array<{ text: string }>; structuredContent?: unknown; isError?: boolean } }> {
+  const text = await response.text();
+  if (response.headers.get("content-type")?.startsWith("application/json")) return JSON.parse(text);
+  const data = text.split("\n\n").flatMap((event) => event.split("\n")).find((line) => line.startsWith("data: "));
+  if (!data) throw new Error(`MCP response did not contain data: ${text}`);
+  return JSON.parse(data.slice("data: ".length));
+}
+
+async function callMcpTool(name: ToolName, args: Record<string, unknown>, authorization: string | null) {
+  const headers = new Headers({ Accept: "application/json, text/event-stream", "content-type": "application/json", Host: "example.com" });
+  if (authorization !== null) headers.set("authorization", authorization);
+  const response = await mcpWorker.fetch(new Request("https://example.com/", {
+    method: "POST", headers,
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+  }), mcpEnv);
+  expect(response.status).toBe(200);
+  return readMcpResponse(response);
 }
 
 describe("MCP to real REST parity (T9.2)", () => {
   it.each(["list_clients", "list_conversations", "list_messages", "send_message", "upload_media", "list_contacts"] as const)("preserves the real %s unauthenticated error body", async (name) => {
     const testCase = toolCases().find((entry) => entry.name === name)!;
     const rest = await SELF.fetch(testCase.restRequest(null));
-    const mcp = await executeTool({ API: apiService }, testCase.name, testCase.args, null);
+    const restText = await rest.text();
+    const mcp = await callMcpTool(testCase.name, testCase.args, null);
 
     expect(rest.status).toBe(401);
-    expect(mcp).toEqual({
-      isError: true,
-      content: [{ type: "text", text: JSON.stringify(await jsonBody(rest)) }],
+    expect(mcp).toMatchObject({
+      result: { isError: true, content: [{ type: "text", text: restText }] },
     });
   });
 
@@ -135,14 +157,19 @@ describe("MCP to real REST parity (T9.2)", () => {
       ? new Headers(testOAuthHeaders(userId, [])).get("authorization")!
       : toolAuthorization();
     const rest = await SELF.fetch(testCase.restRequest(authorization));
-    const mcp = await executeTool({ API: apiService }, testCase.name, testCase.args, authorization);
+    const restText = await rest.text();
+    const mcp = await callMcpTool(testCase.name, testCase.args, authorization);
 
     expect(rest.ok).toBe(true);
-    expect(mcp).not.toHaveProperty("isError");
-    const restBody = await jsonBody(rest);
-    const mcpBody = JSON.parse((mcp.content[0] as { text: string }).text);
+    expect(mcp.result).not.toHaveProperty("isError");
+    const restBody = JSON.parse(restText);
+    const mcpBody = JSON.parse(mcp.result.content[0]!.text);
     const normalize = testCase.normalize ?? ((body: unknown) => body);
     expect(normalize(mcpBody)).toEqual(normalize(restBody));
-    expect(normalize(mcp.structuredContent)).toEqual(normalize(restBody));
+    expect(normalize(mcp.result.structuredContent)).toEqual(normalize(restBody));
+    // Upload identifiers are generated independently by the real API on the
+    // two requests, so only the deterministic routes can compare their raw
+    // response bytes across the two executions.
+    if (!testCase.normalize) expect(mcp.result.content[0]!.text).toBe(restText);
   });
 });

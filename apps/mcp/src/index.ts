@@ -95,7 +95,8 @@ export function restRequestForTool(
 
 /** Calls the REST endpoint and projects its exact JSON body into MCP result
  * content. API failures remain API failures; MCP adds only `isError` because
- * its tool-result envelope has no HTTP status field. */
+ * its tool-result envelope has no HTTP status field. The text content keeps
+ * the API's response bytes intact; structured content is its parsed form. */
 export async function executeTool(
   env: Pick<McpEnv, "API">,
   name: ToolName,
@@ -112,7 +113,7 @@ export async function executeTool(
     // upstream body rather than inventing an MCP-specific error vocabulary.
     body = text;
   }
-  const content = [{ type: "text" as const, text: typeof body === "string" ? body : JSON.stringify(body) }];
+  const content = [{ type: "text" as const, text }];
   return response.ok ? { content, structuredContent: body } : { isError: true, content };
 }
 

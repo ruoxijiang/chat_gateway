@@ -20,10 +20,10 @@ export default defineConfig({
         serviceBindings: {
           API: async (request: Request) => {
             const url = new URL(request.url);
-            if (request.method === "GET" && url.pathname === "/v1/clients") {
+            if (request.headers.get("authorization") === "Bearer opaque-token" && request.method === "GET" && url.pathname === "/v1/clients") {
               return Response.json({ data: [], next_cursor: null, has_more: false });
             }
-            return Response.json({ error: { code: "not_found" } }, { status: 404 });
+            return Response.json({ error: { code: "unauthenticated" } }, { status: 401 });
           },
         },
       },
