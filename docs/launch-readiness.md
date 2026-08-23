@@ -59,9 +59,9 @@ activity, rate limits, or a platform ban can affect that account directly.
 - The original 25-client T12.4 exercise is a production-expansion gate. The
   current one-client soak is sufficient only for the present personal/
   small-scale boundary; complete the 25-client exercise before expanding it.
-  Live D1 and R2 fault-injection evidence is required for the one-client
-  staging result; the D1 health-write drill completed on 2026-08-23 and the
-  R2 inbound-media write drill remains pending.
+  Live D1 health-write and R2 inbound-media write recovery drills completed
+  on 2026-08-23. The one-client result remains limited by its 24-hour
+  observation window and does not replace the 25-client expansion gate.
 - The WeChat chat-header presence indicator is empirically known to decay
   independently of inbound polling. The staging implementation refreshes it
   every two minutes between idle polls; complete the live smoke check before

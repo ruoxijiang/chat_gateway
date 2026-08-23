@@ -83,6 +83,20 @@ are not substituted for the 24-hour observation:
   The next poll at 14:56 UTC advanced successfully, returning the client to
   `connected` with zero failures and no last error. This is incident evidence,
   not evidence that the R2 fault drill has completed.
+- At 15:12 UTC, a normal inbound image using WeChat's alternate image-key
+  descriptor was persisted successfully after the compatibility correction.
+  The observed metadata then showed three distinct inbound messages, one
+  attachment-bearing message, and one attachment row; client health was
+  `connected` with zero failures.
+- At 15:17 UTC, the staging-only R2 write drill fired once against a valid
+  image. The client recorded the expected injected error and one transient
+  failure while inbound-message and attachment-row counts remained unchanged.
+  The normal configuration was restored immediately. At 15:22 UTC, automatic
+  retry restored `connected` health with zero failures and no last error.
+  WeChat returned two distinct queued image records in that retry cycle, so
+  inbound and attachment-row counts both advanced from three/one to five/three.
+  All five persisted inbound records have distinct platform message
+  identifiers: the retry did not create a duplicate persisted delivery.
 
 ## Completion rule
 
@@ -93,8 +107,7 @@ claim separately:
 - observed inbound deduplication;
 - DLQ non-growth relative to its documented nonzero baseline;
 - observed eviction recovery; and
-- unavailable claims (25-client capacity and live R2 fault injection, if it
-  has not completed by the end of the observation window).
+- unavailable claim (25-client capacity).
 
 Do not label the one-client soak as capacity proof. The original 25-client
 exercise is accepted as a **production-expansion gate**: complete it before
