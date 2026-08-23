@@ -21,7 +21,7 @@ export class ClientSessionDO extends CoreClientSessionDO {
       this.configureAdapterFactory(() => new MockAdapter());
       return;
     }
-    const productionEnv = env as unknown as Cloudflare.Env & { ILINK_APP_ID: string; MEDIA: R2Bucket };
+    const productionEnv = env as unknown as Cloudflare.Env & { ILINK_APP_ID: string; MEDIA: R2Bucket; ALERT_ENVIRONMENT?: string; T12_4_FAULT_MODE?: string };
     this.configureAdapterFactory((platform) => {
       if (platform !== "wechat") {
         throw new Error(`platform \"${platform}\" is not implemented in this deployment`);
@@ -40,7 +40,12 @@ export class ClientSessionDO extends CoreClientSessionDO {
           onUnauthorizedDrop: () => undefined,
           persistCursor: async (cursor) => this.saveAdapterState("pollCursor", cursor),
         },
-        inboundMedia: { bucket: productionEnv.MEDIA },
+        inboundMedia: {
+          bucket: productionEnv.MEDIA,
+          // Deployment-only, staging-gated T12.4 drill seam. It never adds an
+          // HTTP surface and only fails one inbound media operation before R2.
+          injectWriteFailureOnce: String(productionEnv.ALERT_ENVIRONMENT) === "staging" && productionEnv.T12_4_FAULT_MODE === "r2_inbound_write_once",
+        },
         cache: {
           listConversations: async () => (await listConversationsForClient(productionEnv.DB, clientId, { limit: 1_000 })).map((row) => ({
             id: row.id,

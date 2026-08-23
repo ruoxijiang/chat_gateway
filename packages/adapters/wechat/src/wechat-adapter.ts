@@ -42,7 +42,7 @@ export interface WechatAdapterOptions {
   transport: IlinkTransport;
   inbound: Omit<WechatInboundChannelOptions, "transport" | "persistInboundAttachment">;
   pairing?: PairingOptions;
-  inboundMedia?: { bucket: R2Bucket };
+  inboundMedia?: { bucket: R2Bucket; injectWriteFailureOnce?: boolean };
   cache: WechatCacheReader;
   now?: () => number;
 }
@@ -87,11 +87,13 @@ export class WechatAdapter implements PlatformAdapter {
   private readonly typingTickets = new Map<string, string>();
   private readonly allowFrom = new Set<string>();
   private notificationsStarted = false;
+  private pendingInboundMediaWriteFailure: boolean;
 
   constructor(private readonly options: WechatAdapterOptions) {
     this.sender = new WechatOutboundSender({ transport: options.transport, now: options.now });
     this.mediaPreparer = new WechatMediaPreparer(options.transport);
     for (const value of options.inbound.getAllowFrom()) this.allowFrom.add(value);
+    this.pendingInboundMediaWriteFailure = options.inboundMedia?.injectWriteFailureOnce ?? false;
     this.channel = new WechatInboundChannel({
       ...options.inbound,
       transport: options.transport,
@@ -232,6 +234,10 @@ export class WechatAdapter implements PlatformAdapter {
     const raw: unknown = JSON.parse(message.content.attachment.platformRef);
     const media = raw && typeof raw === "object" ? (raw as { media?: unknown }).media : undefined;
     if (!isCdnMedia(media) || !media.full_url) throw new Error("invalid inbound WeChat media reference");
+    if (this.pendingInboundMediaWriteFailure) {
+      this.pendingInboundMediaWriteFailure = false;
+      throw new Error("T12.4 injected R2 inbound-media write failure");
+    }
     const attachmentId = crypto.randomUUID();
     const stored = await persistInboundWechatMedia(this.options.transport, media, {
       bucket: this.options.inboundMedia.bucket,

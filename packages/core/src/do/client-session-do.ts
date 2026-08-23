@@ -1043,12 +1043,28 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     if (!due) return;
     this.health.healthUpdatedAt = Date.now();
     await this.ctx.storage.put("health", this.health);
-    await updateClientHealth(this.env.DB, this.clientId, {
-      last_successful_poll_at: this.health.lastSuccessfulPollAt,
-      consecutive_failures: this.health.consecutiveFailures,
-      last_error_code: this.health.lastErrorCode,
-      health_updated_at: this.health.healthUpdatedAt,
-    });
+    try {
+      if (await this.consumeT124D1HealthWriteFault()) throw new Error("T12.4 injected D1 health-write failure");
+      await updateClientHealth(this.env.DB, this.clientId, {
+        last_successful_poll_at: this.health.lastSuccessfulPollAt,
+        consecutive_failures: this.health.consecutiveFailures,
+        last_error_code: this.health.lastErrorCode,
+        health_updated_at: this.health.healthUpdatedAt,
+      });
+    } catch (error) {
+      // Durable state is already persisted. A denormalised health write must
+      // not strand the polling alarm or cause a platform-message retry.
+      SafeLogger.error("ClientSessionDO: failed to write through client health", { clientId: this.clientId, detail: detailFromError(error) });
+    }
+  }
+
+  private async consumeT124D1HealthWriteFault(): Promise<boolean> {
+    const env = this.env as Cloudflare.Env & { ALERT_ENVIRONMENT?: string; T12_4_FAULT_MODE?: string };
+    if (String(env.ALERT_ENVIRONMENT) !== "staging" || env.T12_4_FAULT_MODE !== "d1_health_write_once") return false;
+    const key = "t12_4_d1_health_write_fault_consumed";
+    if (await this.ctx.storage.get<boolean>(key)) return false;
+    await this.ctx.storage.put(key, true);
+    return true;
   }
 
   /** Sole consumer of a PairingSession's events (design-spec §11's SSE
