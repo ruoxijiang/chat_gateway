@@ -60,6 +60,11 @@ activity, rate limits, or a platform ban can affect that account directly.
   live D1/R2 fault injection. `docs/runbooks/t12-4-one-client-soak.md` is a
   constrained one-client observation, not capacity evidence. Until the full
   test is performed, do not mark the system capacity-ready.
+- The WeChat chat-header presence indicator is empirically known to decay
+  independently of inbound polling. The current adapter activates it at
+  connection/poll time but does not yet run a separately measured refresh
+  cadence, so an otherwise healthy idle client can look disconnected. Do not
+  treat the UI indicator as the health authority; use persisted poll health.
 
 ## Current status — 2026-08-23
 
