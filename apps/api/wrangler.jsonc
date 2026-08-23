@@ -34,7 +34,8 @@
         "ALERT_FROM": "watchdog@lazycakestudios.net",
         "ALERT_TO": "rjiang@lazycakestudios.net",
         "ALERT_ENVIRONMENT": "dev",
-        "ALERT_METRICS_DATASET": "chat_gateway_observability_dev"
+        "ALERT_METRICS_DATASET": "chat_gateway_observability_dev",
+        "ALERT_METRICS_ACCOUNT_ID": "60787e940303de7a71f7551168476eaa"
       },
       "send_email": [{
         "name": "ALERT_EMAIL",
@@ -125,7 +126,8 @@
         "ALERT_FROM": "watchdog@lazycakestudios.net",
         "ALERT_TO": "rjiang@lazycakestudios.net",
         "ALERT_ENVIRONMENT": "staging",
-        "ALERT_METRICS_DATASET": "chat_gateway_observability_staging"
+        "ALERT_METRICS_DATASET": "chat_gateway_observability_staging",
+        "ALERT_METRICS_ACCOUNT_ID": "60787e940303de7a71f7551168476eaa"
       },
       "send_email": [{
         "name": "ALERT_EMAIL",
@@ -197,7 +199,8 @@
         "ALERT_FROM": "watchdog@lazycakestudios.net",
         "ALERT_TO": "rjiang@lazycakestudios.net",
         "ALERT_ENVIRONMENT": "prod",
-        "ALERT_METRICS_DATASET": "chat_gateway_observability_prod"
+        "ALERT_METRICS_DATASET": "chat_gateway_observability_prod",
+        "ALERT_METRICS_ACCOUNT_ID": "60787e940303de7a71f7551168476eaa"
       },
       "send_email": [{
         "name": "ALERT_EMAIL",

@@ -14,9 +14,9 @@ T11.3 monitor:
    together for a different deployment recipient.
 3. Create a least-privilege Cloudflare API token with **Queues: Read** and
    **Account Analytics: Read**, scoped to this account. Install it as the
-   `ALERT_METRICS_API_TOKEN` secret and install the account ID as the
-   `ALERT_METRICS_ACCOUNT_ID` secret in each API Worker environment. Neither
-   secret belongs in Wrangler configuration or source control.
+   `ALERT_METRICS_API_TOKEN` secret in each API Worker environment. The
+   account ID is non-secret per-environment Wrangler configuration; the token
+   never belongs in source control.
 4. Deploy, then confirm one benign scheduled execution can query the three
    named DLQs and the environment's Analytics Engine dataset. A missing secret
    deliberately leaves only the D1-backed client-failure monitor enabled and

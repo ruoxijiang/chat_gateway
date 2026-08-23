@@ -14,8 +14,9 @@ export interface AlertMonitorEnv {
   ALERT_TO: string;
   ALERT_ENVIRONMENT: string;
   ALERT_METRICS_DATASET: string;
-  /** Wrangler secrets, intentionally absent from generated types. */
+  /** The account ID is config; only the token is a Wrangler secret. */
   ALERT_METRICS_ACCOUNT_ID?: string;
+  /** Wrangler secret, intentionally absent from generated types. */
   ALERT_METRICS_API_TOKEN?: string;
 }
 

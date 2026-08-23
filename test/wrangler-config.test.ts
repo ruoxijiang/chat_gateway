@@ -68,6 +68,7 @@ describe("wrangler bindings-check (real apps — the green)", () => {
         dataset: vars.ALERT_METRICS_DATASET,
       }]);
       expect(config.env[env].triggers).toEqual({ crons: ["*/5 * * * *"] });
+      expect(vars.ALERT_METRICS_ACCOUNT_ID).toMatch(/^[a-f0-9]{32}$/);
     }
   });
 
