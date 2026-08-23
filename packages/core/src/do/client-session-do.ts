@@ -83,7 +83,7 @@ import {
 } from "../db/repository.js";
 import { decrypt } from "../crypto/decrypt.js";
 import { encryptCredential } from "../crypto/encrypt.js";
-import type { KeyRing } from "../crypto/key-ring.js";
+import { currentKeyIdFromWorkerSecrets, keyRingFromWorkerSecrets, type KeyRing } from "../crypto/key-ring.js";
 import { redactString } from "../redact/redact.js";
 import { SafeLogger } from "../redact/safe-logger.js";
 import { shouldWriteThroughHealth } from "./health-throttle.js";
@@ -1896,7 +1896,8 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
       const stream = new Response(args.bytes).body!;
       const ref = await adapter.uploadMedia(stream, args.mime, args.attachmentId);
       if (!ref.platformRef) return { ok: true, contentType: ref.contentType, sizeBytes: ref.sizeBytes };
-      const encrypted = await encryptCredential(ref.platformRef, this.mediaKeyRing(), "v1");
+      const keyRing = this.mediaKeyRing();
+      const encrypted = await encryptCredential(ref.platformRef, keyRing, this.currentMediaKeyId(keyRing));
       return {
         ok: true,
         contentType: ref.contentType,
@@ -1911,9 +1912,20 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
 
   private mediaKeyRing(): KeyRing {
     if (this.mediaKeyRingOverride) return this.mediaKeyRingOverride;
-    const masterKey = (this.env as unknown as { MASTER_KEY?: string }).MASTER_KEY;
-    if (!masterKey) throw new Error("MASTER_KEY is required to encrypt WeChat media references");
-    return { v1: masterKey };
+    return keyRingFromWorkerSecrets(this.env as unknown as {
+      MASTER_KEY?: string;
+      MASTER_KEY_RING_JSON?: string;
+    });
+  }
+
+  /** New envelopes use the configured current key while existing rows remain
+   * decryptable through every entry retained in the ring during rotation. */
+  private currentMediaKeyId(keyRing: KeyRing): string {
+    return currentKeyIdFromWorkerSecrets(this.env as unknown as {
+      MASTER_KEY?: string;
+      MASTER_KEY_RING_JSON?: string;
+      MASTER_KEY_CURRENT_ID?: string;
+    }, keyRing);
   }
 
   /** Protected composition-root seams. They keep encryption/decryption in
@@ -1941,7 +1953,8 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
   }
 
   protected async encryptAdapterSecret(secret: string): Promise<{ blob: Uint8Array; keyId: string }> {
-    return encryptCredential(secret, this.mediaKeyRing(), "v1");
+    const keyRing = this.mediaKeyRing();
+    return encryptCredential(secret, keyRing, this.currentMediaKeyId(keyRing));
   }
 
   protected async persistIlinkTransportCredentials(state: { baseUrl: string; botToken?: string }): Promise<void> {
@@ -2036,7 +2049,8 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
       }
     }
     refs[replyToUserId] = platformRef;
-    const encrypted = await encryptCredential(JSON.stringify({ v: 1, refs }), this.mediaKeyRing(), "v1");
+    const keyRing = this.mediaKeyRing();
+    const encrypted = await encryptCredential(JSON.stringify({ v: 1, refs }), keyRing, this.currentMediaKeyId(keyRing));
     await updateAttachmentPlatformRef(
       this.env.DB,
       stored.id,

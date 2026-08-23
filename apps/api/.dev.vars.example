@@ -3,9 +3,16 @@
 # environments — never committed (CLAUDE.md §6, §8).
 
 # Envelope-encryption master key (§12) that wraps each client's per-client
-# data key. Versioned via clients.key_id (C1.1) for rotation without a data
-# migration. Generate with e.g. `openssl rand -base64 32`. T2.6 consumes this.
+# data key. This legacy one-key shape remains supported as key_id `v1`.
+# Generate with e.g. `openssl rand -base64 32`.
 MASTER_KEY=
+
+# For a rotation-safe deployment, replace the legacy setting above with a JSON
+# Worker secret containing every retained generation, then choose the key ID
+# used for new encryptions. Keep the old generation until every staging row
+# has been re-wrapped and verified; never commit real material.
+# MASTER_KEY_RING_JSON={"v1":"old-base64-key","v2":"new-base64-key"}
+# MASTER_KEY_CURRENT_ID=v2
 
 # T6.1 — absolute origin of the UI deployment. Lifecycle webhooks use this
 # to send subscribers a self-contained re-pair deep link. Production values
