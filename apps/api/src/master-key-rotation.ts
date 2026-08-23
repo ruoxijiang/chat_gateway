@@ -9,6 +9,7 @@ export interface RotationCoordinatorEnv {
   /** An intentionally temporary Worker secret. Removing it stops all work. */
   MASTER_KEY_ROTATION_TARGET_KEY_ID?: string;
   DB: Pick<D1Database, "prepare">;
+  SESSIONS: Pick<KVNamespace, "get" | "put" | "delete">;
   CLIENT_SESSION: {
     getByName(name: string): {
       rotateEncryptedBlobs(input: { clientId: string; targetKeyId: string }): Promise<RotationResult>;
@@ -34,19 +35,16 @@ export async function runMasterKeyRotation(env: RotationCoordinatorEnv): Promise
   if (!targetKeyId) {
     return { attemptedClients: 0, clientCredentialsRotated: 0, attachmentReferencesRotated: 0 };
   }
-  const candidates = await env.DB.prepare(
-    `SELECT id FROM clients
-     WHERE (credential_blob IS NOT NULL AND key_id IS NOT NULL AND key_id != ?)
-        OR EXISTS (
-          SELECT 1 FROM attachments
-          WHERE attachments.client_id = clients.id
-            AND platform_ref_blob IS NOT NULL
-            AND key_id IS NOT NULL
-            AND key_id != ?
-        )
-     ORDER BY id
-     LIMIT 100`,
-  ).bind(targetKeyId, targetKeyId).all<{ id: string }>();
+  const cursorKey = `master-key-rotation-cursor:${targetKeyId}`;
+  const cursor = await env.SESSIONS.get(cursorKey) ?? "";
+  let candidates = await findCandidatesAfter(env.DB, targetKeyId, cursor);
+  // A persisted cursor makes each cron advance beyond prior failures. Wrap
+  // only after reaching the end so no low-sorting malformed row can consume
+  // every batch and starve healthy clients later in the ID order.
+  if (candidates.results.length === 0 && cursor) {
+    await env.SESSIONS.delete(cursorKey);
+    candidates = await findCandidatesAfter(env.DB, targetKeyId, "");
+  }
 
   let clientCredentialsRotated = 0;
   let attachmentReferencesRotated = 0;
@@ -66,9 +64,35 @@ export async function runMasterKeyRotation(env: RotationCoordinatorEnv): Promise
       });
     }
   }
+  const lastClientId = candidates.results.at(-1)?.id;
+  if (lastClientId) await env.SESSIONS.put(cursorKey, lastClientId);
   return {
     attemptedClients: candidates.results.length,
     clientCredentialsRotated,
     attachmentReferencesRotated,
   };
+}
+
+function findCandidatesAfter(
+  db: Pick<D1Database, "prepare">,
+  targetKeyId: string,
+  afterClientId: string,
+) {
+  return db.prepare(
+    `SELECT id FROM clients
+     WHERE id > ? AND (
+       (credential_blob IS NOT NULL AND (key_id IS NULL OR key_id != ?))
+       OR (credential_blob IS NULL AND key_id IS NOT NULL)
+       OR EXISTS (
+         SELECT 1 FROM attachments
+         WHERE attachments.client_id = clients.id
+           AND (
+             (platform_ref_blob IS NOT NULL AND (key_id IS NULL OR key_id != ?))
+             OR (platform_ref_blob IS NULL AND key_id IS NOT NULL)
+           )
+       )
+     )
+     ORDER BY id
+     LIMIT 100`,
+  ).bind(afterClientId, targetKeyId, targetKeyId).all<{ id: string }>();
 }
