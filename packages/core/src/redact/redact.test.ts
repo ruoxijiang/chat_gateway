@@ -151,6 +151,28 @@ describe("SafeLogger's other three levels (T2.8: coverage found only .info was e
   });
 });
 
+describe("T11.2 production-shaped structured output", () => {
+  it("keeps event, client_id, and platform queryable while redacting a realistic upstream failure", () => {
+    const secret = "SECRETproductionLogToken123456789";
+    SafeLogger.error("ClientSessionDO: failed to enqueue inbound event", {
+      client_id: "client-observability-1",
+      platform: "wechat",
+      detail: new Error(`upstream rejected https://ilink.example/get?bot_token=${secret}`),
+      request: { authorization: `Bearer ${secret}`, get_updates_buf: secret },
+    });
+    const line = JSON.parse(captured.at(-1)!) as { event: string; fields: { client_id: string; platform: string } };
+    expect(line.event).toBe("clientsessiondo_failed_to_enqueue_inbound_event");
+    expect(line.fields).toMatchObject({ client_id: "client-observability-1", platform: "wechat" });
+    expect(loggedOutput()).not.toContain(secret);
+  });
+
+  it("does not leak a secret-bearing dynamic message through the event dimension", () => {
+    const secret = "SECRETeventDimensionLeak123456789";
+    SafeLogger.warn(`platform rejected Bearer ${secret}`, { client_id: "client-1", platform: "wechat" });
+    expect(loggedOutput()).not.toContain(secret);
+  });
+});
+
 describe("redactString edge cases", () => {
   it("falls back to the textual key:value regex when a {...}-shaped string isn't valid JSON", () => {
     // Must actually start with { and end with } to enter the JSON.parse

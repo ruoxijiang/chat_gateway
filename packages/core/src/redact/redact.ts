@@ -99,11 +99,13 @@ function truncateIfLong(s: string): string {
 
 export function redactString(input: string): string {
   // Whole-string URL, e.g. a logged request.url.
-  try {
-    const asUrl = new URL(input);
-    return redactUrlQueryString(asUrl);
-  } catch {
-    // Not a whole-string URL — fall through to substring-level passes.
+  if (/^https?:\/\//i.test(input)) {
+    try {
+      const asUrl = new URL(input);
+      return redactUrlQueryString(asUrl);
+    } catch {
+      // Not a valid HTTP URL — fall through to substring-level passes.
+    }
   }
 
   let out = input;

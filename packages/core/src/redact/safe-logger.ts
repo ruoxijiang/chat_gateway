@@ -9,16 +9,26 @@ export type LogLevel = "debug" | "info" | "warn" | "error";
 export type LogFields = Record<string, unknown>;
 
 interface LogLine {
+  event: string;
   level: LogLevel;
   message: string;
   timestamp: string;
   fields?: unknown;
 }
 
+/** Stable, queryable event dimension derived from the already-redacted event
+ * message. SafeLogger is public and accepts arbitrary strings, so this must
+ * never normalize raw input into a second, unredacted output field. */
+function eventType(message: string): string {
+  return message.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "log_event";
+}
+
 function emit(level: LogLevel, message: string, fields?: LogFields): void {
+  const safeMessage = redactString(message);
   const line: LogLine = {
+    event: eventType(safeMessage),
     level,
-    message: redactString(message),
+    message: safeMessage,
     timestamp: new Date().toISOString(),
     ...(fields ? { fields: redactValue(fields) } : {}),
   };
