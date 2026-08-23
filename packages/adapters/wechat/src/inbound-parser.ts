@@ -37,6 +37,39 @@ function isInboundCdnMedia(value: unknown): value is {
     media.encrypt_type === 1;
 }
 
+/** Normalizes the alternate inbound-image fields into the CDN shape consumed
+ * by the decrypt-and-store boundary. Tencent's current iLink types allow an
+ * image to keep its raw hex AES key and download URL on image_item instead of
+ * duplicating them inside media. */
+function normalizeInboundImageMedia(
+  value: unknown,
+  imageAesKey: unknown,
+  imageUrl: unknown,
+): { full_url: string; encrypt_query_param: string; aes_key: string; encrypt_type: 1 } | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const media = value as { encrypt_query_param?: unknown; aes_key?: unknown; encrypt_type?: unknown; full_url?: unknown };
+  if (typeof media.encrypt_query_param !== "string") return undefined;
+  const aesKey = typeof media.aes_key === "string"
+    ? media.aes_key
+    : typeof imageAesKey === "string" && /^[0-9a-f]{32}$/i.test(imageAesKey)
+      ? Buffer.from(imageAesKey, "hex").toString("base64")
+      : undefined;
+  const fullUrl = typeof media.full_url === "string"
+    ? media.full_url
+    : typeof imageUrl === "string"
+      ? imageUrl
+      : `https://novac2c.cdn.weixin.qq.com/c2c?${media.encrypt_query_param}`;
+  if (!aesKey) return undefined;
+  return {
+    encrypt_query_param: media.encrypt_query_param,
+    aes_key: aesKey,
+    // Inbound image decryption uses the key and ciphertext URL; retain the
+    // gateway's canonical CDN descriptor shape for the downstream boundary.
+    encrypt_type: 1,
+    full_url: fullUrl,
+  };
+}
+
 function contentTypeFor(itemType: number): AttachmentContent["type"] | undefined {
   switch (itemType) {
     case 2: return "image";
@@ -79,7 +112,9 @@ export function parseInboundMessage(raw: WeixinInboundMessage, receivedAt: numbe
     };
   }
   const contentType = contentTypeFor(item.type);
-  const media = item.type === 2 ? item.image_item?.media : item.file_item?.media;
+  const media = item.type === 2
+    ? normalizeInboundImageMedia(item.image_item?.media, item.image_item?.aeskey, item.image_item?.url)
+    : item.file_item?.media;
   const size = item.type === 2 ? item.image_item?.mid_size : item.file_item?.len;
   if (!contentType || !isInboundCdnMedia(media)) return { kind: "ignored", reason: "unsupported_content" };
   return {

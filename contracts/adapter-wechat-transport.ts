@@ -99,7 +99,16 @@ export interface WeixinMessageItem {
   /** T5.8 live-smoke correction: image attachments are not FILE items.
    * WeChat renders an IMAGE only when this distinct shape carries the CDN
    * reference and the AES-ECB ciphertext length (`mid_size`). */
-  image_item?: { media: CDNMedia; mid_size: number };
+  image_item?: {
+    media: CDNMedia;
+    mid_size: number;
+    /** Some inbound image records place the raw 16-byte AES key here as a
+     * 32-character hex string rather than in media.aes_key. */
+    aeskey?: string;
+    /** Some inbound image records provide the downloadable CDN URL here
+     * rather than in media.full_url. */
+    url?: string;
+  };
 }
 
 /**

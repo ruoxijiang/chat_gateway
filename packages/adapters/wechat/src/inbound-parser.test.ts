@@ -28,4 +28,23 @@ describe("parseInboundMessage", () => {
     if (result.kind !== "message" || result.message.content.type === "text") throw new Error("unreachable");
     expect(JSON.parse(result.message.content.attachment.platformRef!)).toEqual({ media: expect.objectContaining({ full_url: "https://cdn.example/download" }) });
   });
+
+  it("normalizes an inbound image's top-level AES key and URL", () => {
+    const result = parseInboundMessage({ ...base, item_list: [{
+      type: 2,
+      image_item: {
+        media: { encrypt_query_param: "query" },
+        aeskey: "00112233445566778899aabbccddeeff",
+        url: "https://cdn.example/image",
+      },
+    } as unknown as WeixinMessageItem] }, 10);
+    if (result.kind !== "message" || result.message.content.type === "text") throw new Error("unreachable");
+    expect(JSON.parse(result.message.content.attachment.platformRef!)).toEqual({
+      media: expect.objectContaining({
+        encrypt_query_param: "query",
+        aes_key: "ABEiM0RVZneImaq7zN3u/w==",
+        full_url: "https://cdn.example/image",
+      }),
+    });
+  });
 });

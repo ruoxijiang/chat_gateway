@@ -46,10 +46,13 @@ export function encryptWechatMedia(plaintext: Uint8Array, aesKeyHex = Buffer.fro
   };
 }
 
-/** Reverses the protocol's unusual `aes_key`: base64 of the key's UTF-8 hex
- * representation, not base64 of its raw 16 bytes. */
+/** Reverses both iLink AES-key encodings seen on the wire: outbound-style
+ * base64 of a UTF-8 hex string, and inbound-image `image_item.aeskey` after
+ * it has been converted to base64 of the raw 16 key bytes. */
 export function decryptWechatMedia(ciphertext: Uint8Array, media: Pick<CDNMedia, "aes_key">): Uint8Array {
-  const aesKeyHex = Buffer.from(media.aes_key, "base64").toString("utf8");
+  const decoded = Buffer.from(media.aes_key, "base64");
+  const decodedText = decoded.toString("utf8");
+  const aesKeyHex = /^[0-9a-f]{32}$/i.test(decodedText) ? decodedText : decoded.toString("hex");
   const decipher = createDecipheriv("aes-128-ecb", keyBytes(aesKeyHex), Buffer.alloc(0));
   return new Uint8Array(Buffer.concat([decipher.update(asBuffer(ciphertext)), decipher.final()]));
 }
