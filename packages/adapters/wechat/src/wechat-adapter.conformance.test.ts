@@ -142,6 +142,40 @@ const harness: AdapterConformanceHarness = {
 runAdapterConformanceSuite(harness);
 
 describe("WechatAdapter conformance transport", () => {
+  it("activates iLink before the first poll after persisting a confirmed pairing", async () => {
+    const adapter = createAdapter() as CapabilityHarnessAdapter;
+    const entry = transports.get(adapter)!;
+    const session = await adapter.beginPairing();
+    const iterator = session.events[Symbol.asyncIterator]();
+    for (;;) {
+      const next = await iterator.next();
+      if (next.done) throw new Error("pairing ended before requiring verification");
+      if ((next.value as { type: string }).type === "verify_code_required") break;
+    }
+    await session.submitVerifyCode("000000");
+    expect((await iterator.next()).value).toEqual({ type: "confirmed" });
+    expect(entry.driver.transport.notifyStart).not.toHaveBeenCalled();
+    await adapter.pollOnce(null);
+    expect(entry.driver.transport.notifyStart).toHaveBeenCalledOnce();
+  });
+
+  it("reactivates iLink after a re-pair replaces an already connected session", async () => {
+    const adapter = createAdapter() as CapabilityHarnessAdapter;
+    const entry = transports.get(adapter)!;
+    await adapter.connect({ ciphertext: new Uint8Array(), keyId: "v1" });
+    const session = await adapter.beginPairing();
+    const iterator = session.events[Symbol.asyncIterator]();
+    for (;;) {
+      const next = await iterator.next();
+      if (next.done) throw new Error("pairing ended before requiring verification");
+      if ((next.value as { type: string }).type === "verify_code_required") break;
+    }
+    await session.submitVerifyCode("000000");
+    expect((await iterator.next()).value).toEqual({ type: "confirmed" });
+    await adapter.pollOnce(null);
+    expect(entry.driver.transport.notifyStart).toHaveBeenCalledTimes(2);
+  });
+
   it("uses the actual iLink inbound channel for shared FIFO delivery", async () => {
     const adapter = createAdapter() as CapabilityHarnessAdapter;
     const entry = transports.get(adapter)!;

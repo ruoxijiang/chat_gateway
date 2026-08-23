@@ -56,6 +56,31 @@ describe("WechatAdapter", () => {
     expect(states).toEqual(["connected"]);
   });
 
+  it("reactivates notifications after a stop request times out", async () => {
+    const transport = makeTransport();
+    (transport.notifyStop as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error("stop timed out"));
+    const adapter = makeAdapter(transport);
+
+    await adapter.connect({ ciphertext: new Uint8Array(), keyId: "v1" });
+    await expect(adapter.disconnect()).rejects.toThrow("stop timed out");
+    await adapter.connect({ ciphertext: new Uint8Array(), keyId: "v1" });
+
+    expect(transport.notifyStart).toHaveBeenCalledTimes(2);
+  });
+
+  it("retries notification activation on the next poll instead of failing a confirmed credential", async () => {
+    const transport = makeTransport();
+    (transport.notifyStart as ReturnType<typeof vi.fn>)
+      .mockRejectedValueOnce(new Error("temporary notify outage"))
+      .mockResolvedValueOnce(undefined);
+    const adapter = makeAdapter(transport);
+
+    await expect(adapter.pollOnce(null)).rejects.toThrow("temporary notify outage");
+    await expect(adapter.pollOnce(null)).resolves.toMatchObject({ cursor: null, delivered: 0 });
+    expect(transport.notifyStart).toHaveBeenCalledTimes(2);
+    expect(transport.getUpdates).toHaveBeenCalledOnce();
+  });
+
   it("uses the injected durable cache for roster reads without touching iLink", async () => {
     const transport = makeTransport();
     const conversations = [{ externalId: "conversation", type: "direct" as const, participantExternalIds: ["owner"] }];

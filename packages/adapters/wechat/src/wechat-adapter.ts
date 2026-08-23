@@ -86,6 +86,7 @@ export class WechatAdapter implements PlatformAdapter {
   private readonly statusHandlers = new Set<(status: ClientStatus) => void>();
   private readonly typingTickets = new Map<string, string>();
   private readonly allowFrom = new Set<string>();
+  private notificationsStarted = false;
 
   constructor(private readonly options: WechatAdapterOptions) {
     this.sender = new WechatOutboundSender({ transport: options.transport, now: options.now });
@@ -100,7 +101,7 @@ export class WechatAdapter implements PlatformAdapter {
   }
 
   async connect(_credentials: EncryptedBlob): Promise<ClientStatus> {
-    await this.options.transport.notifyStart();
+    await this.ensureNotificationsStarted();
     const status = { state: "connected" as const, updatedAt: (this.options.now ?? Date.now)() };
     this.emitStatus(status);
     return status;
@@ -119,11 +120,22 @@ export class WechatAdapter implements PlatformAdapter {
   }
 
   async disconnect(): Promise<void> {
-    await this.options.transport.notifyStop();
+    try {
+      await this.options.transport.notifyStop();
+    } finally {
+      // A network failure can arrive after iLink processed the stop. The
+      // caller may retry connection with this instance, so never preserve a
+      // stale local activation marker across a failed stop request.
+      this.notificationsStarted = false;
+    }
   }
 
   async beginPairing(_opts?: BeginPairingOptions): Promise<PairingSession> {
     if (!this.options.pairing) throw new Error("WeChat pairing persistence is not configured");
+    // A re-pair replaces the bot token. Its first subsequent poll must issue
+    // notifyStart for the replacement session even if the former token had
+    // already activated notifications in this adapter instance.
+    this.notificationsStarted = false;
     return new WechatPairingSession({
       ...this.options.pairing,
       transport: this.options.transport,
@@ -187,8 +199,19 @@ export class WechatAdapter implements PlatformAdapter {
     this.statusHandlers.add(handler);
   }
 
-  pollOnce(cursor: string | null): Promise<PollCycleResult> {
+  async pollOnce(cursor: string | null): Promise<PollCycleResult> {
+    // A freshly confirmed pairing has persisted credentials but has not gone
+    // through connect(). Activate just before its first poll. If this call is
+    // transiently unavailable, the alarm loop records a normal retryable
+    // poll failure; it never rolls the confirmed binding back to `failed`.
+    await this.ensureNotificationsStarted();
     return this.channel.pollOnce(cursor);
+  }
+
+  private async ensureNotificationsStarted(): Promise<void> {
+    if (this.notificationsStarted) return;
+    await this.options.transport.notifyStart();
+    this.notificationsStarted = true;
   }
 
   private emitStatus(status: ClientStatus): void {
