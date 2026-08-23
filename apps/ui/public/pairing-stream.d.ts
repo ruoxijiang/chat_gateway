@@ -15,6 +15,7 @@ export interface PairingEventHandlers {
 export const PAIRING_EVENT_TYPES: readonly PairingEvent["type"][];
 export function openPairingEventStream(
   clientId: string,
+  pairingSessionId: string,
   handlers: PairingEventHandlers,
   EventSourceImpl?: new (url: string) => PairingEventSource,
 ): { close(): void };

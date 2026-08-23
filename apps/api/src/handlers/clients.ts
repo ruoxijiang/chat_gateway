@@ -211,7 +211,7 @@ export async function createClientForUser(
   if (!healthResult.ok) return wireErrorResponse(healthResult.error);
 
   return jsonOk(201, buildClientWire(row, healthResult.health), {
-    Location: `/v1/clients/${id}/pairing/events`,
+    Location: `/v1/clients/${id}/pairing/events?pairing_session_id=${encodeURIComponent(pairingResult.pairingSessionId)}`,
   });
 }
 
@@ -281,16 +281,24 @@ registerHandler("submitVerifyCode", async (request, env, params, body) => {
   return new Response(null, { status: 202 });
 });
 
-registerHandler("streamPairingEvents", async (_request, env, params) => {
+registerHandler("streamPairingEvents", async (request, env, params) => {
   const clientId = params.id!;
   const stub = clientSessionStub(env, clientId);
-  const health = await stub.getHealth({ clientId });
-  if (!health.ok) return wireErrorResponse(health.error);
-  if (!health.health.pairingSessionId) {
+  // The browser knows the session ID returned by create/re-pair. Prefer it
+  // over the live health field so an immediate terminal result can be replayed
+  // after the heap-only PairingSession has already closed.
+  const requestedSessionId = new URL(request.url).searchParams.get("pairing_session_id");
+  let pairingSessionId = requestedSessionId;
+  if (!pairingSessionId) {
+    const health = await stub.getHealth({ clientId });
+    if (!health.ok) return wireErrorResponse(health.error);
+    pairingSessionId = health.health.pairingSessionId;
+  }
+  if (!pairingSessionId) {
     const err = buildApiError("no_pairing_in_progress", {});
     return jsonError(err.status, err.body);
   }
-  const subscription = await stub.subscribePairing({ clientId, pairingSessionId: health.health.pairingSessionId });
+  const subscription = await stub.subscribePairing({ clientId, pairingSessionId });
   if (!subscription.ok) return wireErrorResponse(subscription.error);
   return new Response(pairingSseStream(subscription.snapshot, subscription.events), {
     headers: {

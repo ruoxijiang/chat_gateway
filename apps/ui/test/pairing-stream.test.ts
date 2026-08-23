@@ -17,7 +17,7 @@ describe("T10.2 browser pairing EventSource lifecycle", () => {
     let source: FakeEventSource | undefined;
     const observed: unknown[] = [];
     let reconnects = 0;
-    const connection = openPairingEventStream("client/a", {
+    const connection = openPairingEventStream("client/a", "pairing/session", {
       onEvent: (event: PairingEvent) => observed.push(event),
       onMalformedEvent: () => { throw new Error("unexpected malformed event"); },
       onReconnect: () => { reconnects++; },
@@ -25,7 +25,7 @@ describe("T10.2 browser pairing EventSource lifecycle", () => {
       constructor(url: string) { super(url); source = this; }
     });
 
-    expect(source?.url).toBe("/api/pairing-events?client_id=client%2Fa");
+    expect(source?.url).toBe("/api/pairing-events?client_id=client%2Fa&pairing_session_id=pairing%2Fsession");
     source?.emit("waiting", { type: "waiting" });
     source?.onerror?.(); // native EventSource reconnects; this controller stays open.
     source?.emit("scanned", { type: "scanned" }); // snapshot/current state after reconnect

@@ -50,6 +50,6 @@ export async function handleUiRepairClient(request: Request, env: Env, clientId:
   }
   return Response.json(buildClientWire(refreshed, health.health), {
     status: 201,
-    headers: { Location: `/v1/clients/${clientId}/pairing/events` },
+    headers: { Location: `/v1/clients/${clientId}/pairing/events?pairing_session_id=${encodeURIComponent(begin.pairingSessionId)}` },
   });
 }

@@ -1,6 +1,7 @@
 import { dashboardRequestPath, dashboardView } from "/dashboard.js";
 import { pairingView } from "/pairing.js";
 import { openPairingEventStream } from "/pairing-stream.js";
+import { pairingPageUrl } from "/pairing-navigation.js";
 import { collectAdminPages } from "/admin-pagination.js";
 
 /* The deliberately small UI for the Phase-7 session and consent routes.
@@ -59,10 +60,11 @@ function dashboardClient(client) {
   repair.addEventListener("click", async () => {
     repair.disabled = true;
     try {
-      const paired = await json(await fetch(`/api/clients/${encodeURIComponent(client.id)}/re-pair`, {
+      const response = await fetch(`/api/clients/${encodeURIComponent(client.id)}/re-pair`, {
         method: "POST", headers: { "content-type": "application/json", "x-csrf-token": cookie("cg_csrf") || "" }, body: "{}",
-      }));
-      location.assign(`/?pairing_client_id=${encodeURIComponent(paired.id)}&pairing_session_id=${encodeURIComponent(paired.pairing_session_id)}`);
+      });
+      const paired = await json(response);
+      location.assign(pairingPageUrl(paired.id, response.headers.get("Location"), paired.pairing_session_id, location.origin));
     } catch (cause) { repair.disabled = false; card.append(make("p", cause instanceof Error ? cause.message : "Re-pairing could not start.")); }
   });
   const remove = make("button", "Remove"); remove.type = "button";
@@ -102,8 +104,9 @@ async function renderDashboard() {
     add.disabled = true;
     try {
       await json(await fetch("/api/disclosures/wechat-pairing-risk", { method: "POST", headers: { "content-type": "application/json", "x-csrf-token": cookie("cg_csrf") || "" }, body: JSON.stringify({ acknowledged: true, text_version: "2026-08-23" }) }));
-      const created = await json(await fetch("/api/clients", { method: "POST", headers: { "content-type": "application/json", "x-csrf-token": cookie("cg_csrf") || "" }, body: JSON.stringify({ platform: "wechat" }) }));
-      location.assign(`/?pairing_client_id=${encodeURIComponent(created.id)}&pairing_session_id=${encodeURIComponent(created.pairing_session_id)}`);
+      const response = await fetch("/api/clients", { method: "POST", headers: { "content-type": "application/json", "x-csrf-token": cookie("cg_csrf") || "" }, body: JSON.stringify({ platform: "wechat" }) });
+      const created = await json(response);
+      location.assign(pairingPageUrl(created.id, response.headers.get("Location"), created.pairing_session_id, location.origin));
     } catch (cause) { add.disabled = false; panel.append(make("p", cause instanceof Error ? cause.message : "Pairing could not start.")); }
   });
   panel.append(
@@ -173,7 +176,7 @@ function renderPairing() {
     }
     if (view.terminal) stream?.close();
   }
-  stream = openPairingEventStream(clientId, {
+  stream = openPairingEventStream(clientId, pairingSessionId, {
     onEvent: render,
     onMalformedEvent: () => { detail.textContent = "Pairing data could not be read."; },
     onReconnect: () => { detail.textContent = "Reconnecting to pairing…"; },

@@ -101,14 +101,20 @@ describe("createClient (POST /v1/clients)", () => {
   });
 
   it("201s with status pairing, a Location header, and a live pairing_session_id", async () => {
-    const { status, body } = await createClientRequest(devAuthHeaders(userId), "Alice's WeChat");
-    expect(status).toBe(201);
+    const response = await SELF.fetch("https://example.com/v1/clients", {
+      method: "POST",
+      headers: { ...devAuthHeaders(userId), "content-type": "application/json" },
+      body: JSON.stringify({ platform: "wechat", label: "Alice's WeChat" }),
+    });
+    const body = await response.json() as ClientBody;
+    expect(response.status).toBe(201);
     expect(body.user_id).toBe(userId);
     expect(body.platform).toBe("wechat");
     expect(body.status).toBe("pairing");
     expect(body.label).toBe("Alice's WeChat");
     expect(body.pairing_session_id).not.toBeNull();
     expect(body.capabilities).toEqual({ roster: false, history: false, typing: true });
+    expect(response.headers.get("Location")).toBe(`/v1/clients/${body.id}/pairing/events?pairing_session_id=${encodeURIComponent(body.pairing_session_id!)}`);
   });
 
   it("label is optional — null when omitted", async () => {

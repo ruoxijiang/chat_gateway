@@ -149,7 +149,8 @@ export type PairingEvent =
  * — pairing is a short-lived (≤5 min), single-attempt-at-a-time flow per
  * client, not a durable event log. On client-side reconnect (e.g. a mobile
  * browser backgrounding and resuming), the UI does NOT resume a byte
- * offset; it re-subscribes to GET /v1/clients/{id}/pairing/events, and the
+ * offset; it re-subscribes to GET /v1/clients/{id}/pairing/events with the
+ * `pairing_session_id` returned by create/re-pair, and the
  * DO replays the **current state only** as a single event (whichever of
  * the above best describes where the pairing session currently is — most
  * commonly `waiting` or `qr_issued` with a fresh `expiresAt`), not the full

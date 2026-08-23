@@ -1107,6 +1107,35 @@ describe("beginPairing / submitVerifyCode / subscribePairing", () => {
     expect((await resumed.events.getReader().read()).done).toBe(true);
   });
 
+  it("replays an immediate terminal result after its heap-only pairing session has closed", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => {
+      instance.configureAdapterFactory(() => {
+        const adapter = new MockAdapter();
+        adapter.beginPairing = async (): Promise<PairingSession> => ({
+          id: "terminal-before-sse",
+          events: (async function* () { yield { type: "failed", reason: "network_error" } as const; })(),
+          submitVerifyCode: async () => undefined,
+          abort: async () => undefined,
+        });
+        return adapter;
+      });
+    });
+
+    const begin = await stub.beginPairing({ clientId, initiatedByUserId: userId });
+    expect(begin.ok).toBe(true);
+    if (!begin.ok) throw new Error("unreachable");
+    // Let the single consumer observe the terminal event and remove the live
+    // registry entry, exactly as can happen before a browser opens EventSource.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    const resumed = await stub.subscribePairing({ clientId, pairingSessionId: begin.pairingSessionId });
+    expect(resumed).toMatchObject({ ok: true, snapshot: { type: "failed", reason: "network_error" } });
+    if (!resumed.ok) throw new Error("unreachable");
+    expect((await resumed.events.getReader().read()).done).toBe(true);
+  });
+
   it("cancels the pairing expiry alarm after a normal terminal failure", async () => {
     await seedClient();
     const stub = stubFor(clientId);

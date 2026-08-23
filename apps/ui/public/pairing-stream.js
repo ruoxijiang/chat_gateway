@@ -6,8 +6,9 @@ export const PAIRING_EVENT_TYPES = [
   "redirecting", "qr_refreshing", "confirmed", "failed",
 ];
 
-export function openPairingEventStream(clientId, handlers, EventSourceImpl = EventSource) {
-  const stream = new EventSourceImpl(`/api/pairing-events?client_id=${encodeURIComponent(clientId)}`);
+export function openPairingEventStream(clientId, pairingSessionId, handlers, EventSourceImpl = EventSource) {
+  const query = new URLSearchParams({ client_id: clientId, pairing_session_id: pairingSessionId });
+  const stream = new EventSourceImpl(`/api/pairing-events?${query}`);
   for (const type of PAIRING_EVENT_TYPES) {
     stream.addEventListener(type, (message) => {
       try {

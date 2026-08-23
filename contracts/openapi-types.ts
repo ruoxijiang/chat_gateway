@@ -481,7 +481,10 @@ export interface paths {
     };
     "/v1/clients/{id}/pairing/events": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The pairing attempt returned by create or re-pair. Supplying it allows the stream to replay an immediate terminal outcome after its short-lived live session has already closed. */
+                pairing_session_id?: string;
+            };
             header?: never;
             path: {
                 /** @description Gateway `Client` id (`clients.id`). */
@@ -495,7 +498,7 @@ export interface paths {
          *
          *     **Payloads are the C1.5b `PairingEvent` union verbatim** (`contracts/pairing-events.ts`), camelCase included. Each SSE frame sets `event:` to the event's own `type` value and `data:` to one JSON-encoded `PairingEvent`. No `id:` field is emitted — see resume semantics below.
          *
-         *     **Resume**: there is no `Last-Event-ID` model. Pairing is short-lived (≤5 min) and single-attempt-per-client, so on reconnect the DO replays the **current state only**, as a single event (most commonly `waiting`, or `qr_issued` with a fresh `expiresAt`), never the history.
+         *     **Resume**: there is no `Last-Event-ID` model. Pairing is short-lived (≤5 min) and single-attempt-per-client, so on reconnect the caller retains the `pairing_session_id` from the create/re-pair response and the DO replays the **current state only**, as a single event (most commonly `waiting`, `qr_issued` with a fresh `expiresAt`, or an immediate terminal outcome), never the history.
          *
          *     **Close conditions**: the DO closes the stream after `confirmed` or `failed` (both terminal), or when the pairing TTL elapses server-side regardless of client activity. That second condition is a cost control, not just UX: S0.3 confirmed a held SSE response bills wall-clock in full and disqualifies hibernation (§4.2).
          *
@@ -1221,7 +1224,7 @@ export interface operations {
             /** @description Client created, `status` is `pairing`. Pairing has begun; watch the SSE stream for the outcome. */
             201: {
                 headers: {
-                    /** @description Absolute path of the pairing SSE stream for this client (`/v1/clients/{id}/pairing/events`). */
+                    /** @description Absolute path of the pairing SSE stream for this client, including its pairing_session_id query parameter. */
                     Location: string;
                     [name: string]: unknown;
                 };
@@ -1957,7 +1960,10 @@ export interface operations {
     };
     streamPairingEvents: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The pairing attempt returned by create or re-pair. Supplying it allows the stream to replay an immediate terminal outcome after its short-lived live session has already closed. */
+                pairing_session_id?: string;
+            };
             header?: never;
             path: {
                 /** @description Gateway `Client` id (`clients.id`). */

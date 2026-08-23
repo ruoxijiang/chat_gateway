@@ -121,6 +121,7 @@ describe("WechatPairingSession", () => {
     const store = fixtureStore();
     const transport = fixtureTransport([]);
     (transport.getQrcodeStatus as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("upstream unavailable"));
+    const logger = vi.spyOn(SafeLogger, "warn").mockImplementation(() => undefined);
     const session = new WechatPairingSession({
       clientId: "client-1",
       transport,
@@ -132,6 +133,8 @@ describe("WechatPairingSession", () => {
     expect((await iterator.next()).value).toMatchObject({ type: "qr_issued" });
     expect((await iterator.next()).value).toEqual({ type: "failed", reason: "network_error" });
     expect(store.cleared).toBe(1);
+    expect(logger).toHaveBeenCalledWith("wechat_pairing_effect_failed", expect.objectContaining({ client_id: "client-1", effect: "poll_qrcode" }));
+    logger.mockRestore();
   });
 
   it("rejects a verify code after the session has terminated", async () => {

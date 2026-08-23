@@ -142,7 +142,15 @@ export class WechatPairingSession implements PairingSession {
       if (effect.type === "issue_qrcode" || effect.type === "poll_qrcode") {
         try {
           await this.execute(effect);
-        } catch {
+        } catch (error) {
+          // The browser receives the safe `network_error` union member, while
+          // operators retain the redacted upstream failure and effect stage
+          // needed to distinguish QR issuance from status polling failures.
+          SafeLogger.warn("wechat_pairing_effect_failed", {
+            client_id: this.options.clientId,
+            effect: effect.type,
+            detail: error,
+          });
           await this.dispatch({ type: "transport_failed", now: this.now() });
           return;
         }

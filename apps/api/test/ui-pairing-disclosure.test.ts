@@ -63,6 +63,8 @@ describe("T10.3 pairing risk disclosure", () => {
       method: "POST", headers: cookie, body: "{}",
     });
     expect(repaired.status).toBe(201);
-    expect(await repaired.json()).toMatchObject({ id: client.id, status: "pairing" });
+    const repairedBody = await repaired.json() as { id: string; status: string; pairing_session_id: string };
+    expect(repairedBody).toMatchObject({ id: client.id, status: "pairing" });
+    expect(repaired.headers.get("Location")).toBe(`/v1/clients/${client.id}/pairing/events?pairing_session_id=${encodeURIComponent(repairedBody.pairing_session_id)}`);
   });
 });

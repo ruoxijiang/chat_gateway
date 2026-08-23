@@ -263,8 +263,8 @@ paths:
           headers:
             Location:
               description: >-
-                Absolute path of the pairing SSE stream for this client
-                (`/v1/clients/{id}/pairing/events`).
+                Absolute path of the pairing SSE stream for this client,
+                including its pairing_session_id query parameter.
               required: true
               schema:
                 type: string
@@ -1304,6 +1304,16 @@ paths:
   /v1/clients/{id}/pairing/events:
     parameters:
       - $ref: '#/components/parameters/ClientId'
+      - name: pairing_session_id
+        in: query
+        required: false
+        description: >-
+          The pairing attempt returned by create or re-pair. Supplying it
+          allows the stream to replay an immediate terminal outcome after its
+          short-lived live session has already closed.
+        schema:
+          type: string
+          format: uuid
     get:
       x-registry: streaming
       tags: [streaming]
@@ -1327,10 +1337,11 @@ paths:
 
 
         **Resume**: there is no `Last-Event-ID` model. Pairing is short-lived
-        (≤5 min) and single-attempt-per-client, so on reconnect the DO
-        replays the **current state only**, as a single event (most commonly
-        `waiting`, or `qr_issued` with a fresh `expiresAt`), never the
-        history.
+        (≤5 min) and single-attempt-per-client, so on reconnect the caller
+        retains the `pairing_session_id` from the create/re-pair response and
+        the DO replays the **current state only**, as a single event (most
+        commonly `waiting`, `qr_issued` with a fresh `expiresAt`, or an
+        immediate terminal outcome), never the history.
 
 
         **Close conditions**: the DO closes the stream after `confirmed` or

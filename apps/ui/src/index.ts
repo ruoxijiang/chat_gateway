@@ -98,7 +98,10 @@ export async function proxyPairingEvents(request: Request, env: Pick<Env, "API">
   if (lastEventId) {
     headers.set("last-event-id", lastEventId);
   }
-  return env.API.fetch(new Request(`https://chat-gateway-api.internal/v1/clients/${encodeURIComponent(clientId)}/pairing/events`, {
+  const pairingSessionId = new URL(request.url).searchParams.get("pairing_session_id");
+  const target = new URL(`https://chat-gateway-api.internal/v1/clients/${encodeURIComponent(clientId)}/pairing/events`);
+  if (pairingSessionId) target.searchParams.set("pairing_session_id", pairingSessionId);
+  return env.API.fetch(new Request(target, {
     method: "GET",
     headers,
   }));
