@@ -151,6 +151,11 @@ declare global {
 /** design-spec §11: the overall pairing TTL. */
 const PAIRING_TTL_MS = 5 * 60_000;
 
+/** iLink's visible chat-header connection state decays after a few minutes.
+ * Refresh it more often than an idle poll without turning idle polling itself
+ * into a fixed hot loop. */
+const WECHAT_PRESENCE_REFRESH_MS = 2 * 60_000;
+
 /** §13's health write-through interval when no status transition has
  * occurred — a placeholder pending real tuning once T3.3's alarm cadence
  * (§4.2) exists to drive it. Deliberately conservative (infrequent): D1
@@ -627,7 +632,22 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     ).cadenceMs;
     this.health.nextPollAt = nextPollAt;
     await this.persistHealth(false);
-    if (this.status === "connected") await this.ctx.storage.setAlarm(nextPollAt);
+    if (this.status === "connected") await this.ctx.storage.setAlarm(this.nextWakeAt(nextPollAt));
+  }
+
+  private nextWakeAt(nextPollAt: number): number {
+    return this.isWechatPresenceRefresher(this.adapter)
+      ? Math.min(nextPollAt, Date.now() + WECHAT_PRESENCE_REFRESH_MS)
+      : nextPollAt;
+  }
+
+  private isWechatPresenceRefresher(adapter: PlatformAdapter | undefined): adapter is PlatformAdapter & { refreshPresence: () => Promise<void> } {
+    return adapter?.platform === "wechat" && typeof (adapter as { refreshPresence?: unknown }).refreshPresence === "function";
+  }
+
+  private async refreshWechatPresence(adapter: PlatformAdapter): Promise<void> {
+    if (!this.isWechatPresenceRefresher(adapter)) return;
+    await adapter.refreshPresence();
   }
 
   /** Select from the client row's persisted platform, never from a route
@@ -960,7 +980,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
       // possibly-nulled value to a DO storage API typed to reject it.
       await this.persistHealth(false);
       if (this.status === "connected") {
-        await this.ctx.storage.setAlarm(nextPollAt);
+        await this.ctx.storage.setAlarm(this.nextWakeAt(nextPollAt));
       }
     } else if (state !== "connected" && wasConnected) {
       if (this.pendingReauthEvents.length === 0) await this.ctx.storage.deleteAlarm();
@@ -1686,9 +1706,23 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
       return;
     }
 
-    await this.reconcileWebhookInterestFromD1();
-
     const adapter = await this.getOrCreateAdapter();
+    // WeChat's chat header has a separate, short-lived presence signal. An
+    // idle `getupdates` poll may be five minutes away, so use the same DO
+    // alarm to refresh presence without performing an early platform poll.
+    const pollDueAt = this.health.nextPollAt;
+    if (pollDueAt !== null && Date.now() < pollDueAt && this.isWechatPresenceRefresher(adapter)) {
+      try {
+        await this.refreshWechatPresence(adapter);
+      } catch (error) {
+        // Presence is UX state, not connection authority. Keep the regular
+        // poll schedule intact and retry the refresh at the next short wake.
+        SafeLogger.error("ClientSessionDO: failed to refresh WeChat presence", { detail: detailFromError(error) });
+      }
+      if (this.status === "connected") await this.ctx.storage.setAlarm(this.nextWakeAt(pollDueAt));
+      return;
+    }
+    await this.reconcileWebhookInterestFromD1();
     // Deliberately NOT captured once and reused for both the firing plan
     // and the rearm plan below (review round 1, T3.3): `pollOnce` awaits
     // real I/O, and Workers RPC lets another method (registerInterest(),
@@ -1764,7 +1798,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     // API typed to reject it.
     await this.persistHealth(false);
     if (this.status !== "connected") return;
-    await this.ctx.storage.setAlarm(nextPollAt);
+    await this.ctx.storage.setAlarm(this.nextWakeAt(nextPollAt));
   }
 
   /** Deliberately structural: core cannot import the WeChat adapter without

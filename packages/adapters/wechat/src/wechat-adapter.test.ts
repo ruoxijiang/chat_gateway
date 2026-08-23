@@ -81,6 +81,15 @@ describe("WechatAdapter", () => {
     expect(transport.getUpdates).toHaveBeenCalledOnce();
   });
 
+  it("refreshes the visible WeChat presence without starting another poll", async () => {
+    const transport = makeTransport();
+    const adapter = makeAdapter(transport);
+    await adapter.connect({ ciphertext: new Uint8Array(), keyId: "v1" });
+    await adapter.refreshPresence();
+    expect(transport.notifyStart).toHaveBeenCalledTimes(2);
+    expect(transport.getUpdates).not.toHaveBeenCalled();
+  });
+
   it("uses the injected durable cache for roster reads without touching iLink", async () => {
     const transport = makeTransport();
     const conversations = [{ externalId: "conversation", type: "direct" as const, participantExternalIds: ["owner"] }];

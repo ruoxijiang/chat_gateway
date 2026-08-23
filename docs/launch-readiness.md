@@ -56,15 +56,16 @@ activity, rate limits, or a platform ban can affect that account directly.
   clean.
 - A cost report includes a full observation window and a billed-duration
   cross-check; completed-alarm telemetry alone is only a lower bound.
-- The original T12.4 requirement still calls for 25 clients, 24 hours, and
-  live D1/R2 fault injection. `docs/runbooks/t12-4-one-client-soak.md` is a
-  constrained one-client observation, not capacity evidence. Until the full
-  test is performed, do not mark the system capacity-ready.
+- The original 25-client T12.4 exercise is a production-expansion gate. The
+  current one-client soak is sufficient only for the present personal/
+  small-scale boundary; complete the 25-client exercise before expanding it.
+  Live D1/R2 fault-injection evidence remains required for the one-client
+  staging result.
 - The WeChat chat-header presence indicator is empirically known to decay
-  independently of inbound polling. The current adapter activates it at
-  connection/poll time but does not yet run a separately measured refresh
-  cadence, so an otherwise healthy idle client can look disconnected. Do not
-  treat the UI indicator as the health authority; use persisted poll health.
+  independently of inbound polling. The staging implementation refreshes it
+  every two minutes between idle polls; complete the live smoke check before
+  treating the UI indicator as evidence. Persisted poll health remains the
+  operational authority.
 
 ## Current status — 2026-08-23
 

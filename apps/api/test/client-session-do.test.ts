@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { encryptCredential, generateMasterKeyMaterial, getAttachment, getClient, insertAttachment, insertClient, insertConversation, insertUser } from "@chat-gateway/core";
 import { MockAdapter } from "@chat-gateway/adapter-mock";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ClientSessionDO } from "@chat-gateway/core";
 import type { AttachmentRef, InboundMessage, OutboundContent, PairingSession, ReplyTarget } from "@chat-gateway/contracts/adapter";
 import type { InboundEventEnvelope, OutboundSendEnvelope } from "@chat-gateway/contracts/wire";
@@ -1778,6 +1778,23 @@ describe("alarm() — demand-scaled poll loop (T3.3, design-spec §4.1/§4.2)", 
     expect(after.health.consecutiveFailures).toBe(0);
     expect(after.health.lastSuccessfulPollAt).not.toBeNull();
     expect(after.health.nextPollAt).not.toBeNull();
+  });
+
+  it("refreshes WeChat presence between idle polls without issuing an early poll", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    const adapter = new MockAdapter({ platform: "wechat" }) as MockAdapter & { refreshPresence?: () => Promise<void> };
+    const refreshPresence = vi.fn(async () => undefined);
+    adapter.refreshPresence = refreshPresence;
+    const originalPollOnce = adapter.pollOnce.bind(adapter);
+    const pollOnce = vi.fn(originalPollOnce);
+    adapter.pollOnce = pollOnce;
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => instance.configureAdapterFactory(() => adapter));
+    await stub.connectClient({ clientId, reason: "user_request" });
+
+    await expect(runDurableObjectAlarm(stub)).resolves.toBe(true);
+    expect(refreshPresence).toHaveBeenCalledOnce();
+    expect(pollOnce).not.toHaveBeenCalled();
   });
 
   it("a failure partway through a bounded firing does not discard the cursor progress from the cycles that already succeeded (rule 3: persisted per-cycle, not batched at exit)", async () => {

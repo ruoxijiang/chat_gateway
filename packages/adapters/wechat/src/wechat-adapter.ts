@@ -208,6 +208,14 @@ export class WechatAdapter implements PlatformAdapter {
     return this.channel.pollOnce(cursor);
   }
 
+  /** Refreshes WeChat's chat-header presence independently of long polling.
+   * iLink lets the visible connected state decay after a few quiet minutes,
+   * so the owning DO invokes this between idle `getupdates` cycles. */
+  async refreshPresence(): Promise<void> {
+    await this.options.transport.notifyStart();
+    this.notificationsStarted = true;
+  }
+
   private async ensureNotificationsStarted(): Promise<void> {
     if (this.notificationsStarted) return;
     await this.options.transport.notifyStart();

@@ -26,6 +26,15 @@ recorded in this file.
   this soak must not claim an empty DLQ until the specific queued item has been
   inspected and resolved.
 
+### First live observation — 2026-08-23 14:15 UTC
+
+- The operator sent a second harmless text after the soak began.
+- The client remained `connected`, with zero consecutive failures and no last
+  error; its successful-poll timestamp advanced to 14:15 UTC.
+- Inbound persistence is now two rows with two distinct non-null platform
+  message identifiers: no duplicate delivery was observed.
+- The operator confirmed receipt of the alert email accepted at 12:55 UTC.
+
 ## Observation protocol
 
 Every four hours during the 24-hour window, record only these non-sensitive
@@ -67,6 +76,7 @@ claim separately:
 - observed eviction recovery; and
 - unavailable claims (25-client capacity and live D1/R2 fault injection).
 
-Do not label T12.4 complete overall unless the original capacity and failure
-injection evidence is supplied later. This document records the constrained
-one-client result truthfully.
+Do not label the one-client soak as capacity proof. The original 25-client
+exercise is accepted as a **production-expansion gate**: complete it before
+raising the service above its present personal/small-scale boundary. This
+document records the constrained one-client result truthfully.
