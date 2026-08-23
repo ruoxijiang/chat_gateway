@@ -55,6 +55,18 @@ presence refresh; persisted poll health remains the operational authority.
   additional alert delivery or Worker/DO exception was observed in the
   inspected interval.
 
+### Eight-hour observation — 2026-08-23 20:59 UTC
+
+- The client remained `connected`, with zero consecutive failures and no last
+  error; the latest successful poll completed at 20:57 UTC.
+- Inbound persistence remains five rows with five distinct non-null platform
+  message identifiers and no missing external identifiers. No duplicate or
+  cursor-loss evidence was observed.
+- The alert monitor recorded another accepted delivery for the existing
+  `dlq_depth` condition at 18:55 UTC. Subsequent scheduled runs continued to
+  suppress duplicate delivery of that same condition. No Worker/DO exception
+  or alert-monitor collection failure was observed in the inspected logs.
+
 ## Observation protocol
 
 Every four hours during the 24-hour window, record only these non-sensitive
