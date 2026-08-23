@@ -50,6 +50,13 @@ const DEFAULT_BASE_URL = "https://ilinkai.weixin.qq.com";
 // may override it; nothing in this project has one yet.
 const DEFAULT_CLIENT_VERSION = "65536";
 
+/** Workerd's native fetch requires the global receiver. Keep that runtime
+ * detail at the transport boundary so API composition never performs a
+ * platform request directly. */
+export function workerdFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  return globalThis.fetch(input, init);
+}
+
 export interface CredentialsState {
   baseUrl: string;
   botToken: string | undefined;

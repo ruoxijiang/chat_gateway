@@ -2,7 +2,7 @@
 // the concrete platform adapter and provides only Worker bindings/storage
 // callbacks. Keeping that split prevents API route handlers from acquiring a
 // decrypt capability while making WeChat's full lifecycle reachable here.
-import { IlinkTransport, WechatAdapter } from "@chat-gateway/adapter-wechat";
+import { IlinkTransport, WechatAdapter, workerdFetch } from "@chat-gateway/adapter-wechat";
 import { MockAdapter } from "@chat-gateway/adapter-mock";
 import {
   ClientSessionDO as CoreClientSessionDO,
@@ -29,7 +29,7 @@ export class ClientSessionDO extends CoreClientSessionDO {
       const clientId = this.requireAdapterClientId();
       const transport = new IlinkTransport({
         appId: productionEnv.ILINK_APP_ID,
-        fetchImpl: fetch,
+        fetchImpl: workerdFetch,
         onCredentialsChange: (state) => this.persistIlinkTransportCredentials(state),
       });
       return new WechatAdapter({

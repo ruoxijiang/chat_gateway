@@ -1,6 +1,7 @@
 export {
   createIlinkTransport,
   IlinkTransport,
+  workerdFetch,
   type CredentialsState,
   type CredentialsStore,
   type IlinkRuntimeConfig,
