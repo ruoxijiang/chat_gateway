@@ -1,0 +1,68 @@
+# Chat Gateway launch readiness
+
+This is a launch decision record, not a claim that launch is approved. Read it
+with the current T12.4 evidence and the written threat-model review.
+
+## Intended operating boundary
+
+- This deployment is for personal/small-scale use, not public commercial or
+  multi-tenant operation.
+- WeChat support uses the generic `iLink-App-Id: "bot"`. There is no Tencent
+  confirmation that this is permitted for a broader third-party service.
+  `docs/decisions/0001-ilink-viability.md` records the product-owner's
+  risk-acceptance ruling; it is not a platform authorization.
+- Re-open OQ5 before expanding beyond personal use. If it resolves negatively,
+  stop WeChat onboarding and move the service-continuity plan to a supported
+  phase-2 adapter rather than attempting to bypass a platform restriction.
+
+## WeChat account-risk incident response
+
+QR pairing links the bot to a real personal WeChat account. Automated-looking
+activity, rate limits, or a platform ban can affect that account directly.
+
+1. Stop using the affected client immediately; do not retry sends or scan a
+   replacement QR code until the cause is understood.
+2. In the authenticated UI, remove the client. This calls `disconnect()`,
+   destroys the credential blob, and stops its alarm loop. If the account
+   itself may be compromised, disable its gateway user session through the
+   documented D1 operations path as well.
+3. Preserve non-secret logs, client health, error codes, and alert evidence;
+   never copy QR data, iLink credentials, cursors, or message contents into an
+   incident report.
+4. Record the observed platform response and escalate through the account
+   owner's normal WeChat support path. Do not represent the gateway as an
+   official Tencent integration.
+5. Resume only after the owner explicitly accepts the residual account risk
+   and performs a fresh pairing. Re-pairing does not erase persisted message
+   history.
+
+## Data retention posture
+
+- Messages, conversations, audit records, and attachment metadata are
+  retained in the gateway data stores. Removing a client destroys credentials
+  but deliberately does **not** delete persisted message history.
+- There is no archival or retention-deletion job in phase 1. WeChat history is
+  treated as unbounded and irreplaceable; capacity and retention policy must
+  be designed before the recorded D1 threshold is approached.
+- Access is restricted by the API/OAuth scope model and audited for content
+  reads. The T12.2 review records the associated automated coverage.
+
+## Required evidence before a launch decision
+
+- The staging alert monitor is configured with the verified
+  `watchdog@worker.gtkrab.com` sender and a recipient whose inbox has been
+  checked during a release exercise.
+- The current master-key rotation runbook and T12.2 threat-model review remain
+  clean.
+- A cost report includes a full observation window and a billed-duration
+  cross-check; completed-alarm telemetry alone is only a lower bound.
+- The original T12.4 requirement still calls for 25 clients, 24 hours, and
+  live D1/R2 fault injection. `docs/runbooks/t12-4-one-client-soak.md` is a
+  constrained one-client observation, not capacity evidence. Until the full
+  test is performed, do not mark the system capacity-ready.
+
+## Current status — 2026-08-23
+
+Engineering and one-client staging smoke evidence are in place. Full launch
+approval is **withheld** pending the 24-hour one-client observation, then the
+separate 25-client capacity/failure-injection validation and cost measurement.
