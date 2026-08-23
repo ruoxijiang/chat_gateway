@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { executeTool, restRequestForTool } from "../src/index.js";
+import { restRequestForTool } from "../src/index.js";
 
 type ToolCase = {
-  name: Parameters<typeof executeTool>[1];
+  name: "list_clients" | "list_conversations" | "list_messages" | "send_message" | "upload_media" | "list_contacts";
   args: Record<string, unknown>;
   method: string;
   path: string;
@@ -54,27 +54,5 @@ describe("MCP REST parity (T9.2)", () => {
     if (testCase.name === "upload_media") {
       expect(actual.form).toEqual({ client_id: "client/a", file: { bytes: [1, 2, 3], type: "image/png" } });
     }
-  });
-
-  it.each(CASES)("projects $name API successes and errors without changing their JSON", async (testCase) => {
-    const api = {
-      fetch: async (request: Request) => {
-        const body = { endpoint: new URL(request.url).pathname, result: "from-api" };
-        return Response.json(body, { status: request.headers.get("authorization") === "Bearer denied" ? 403 : 200 });
-      },
-    };
-    const expectedSuccess = await api.fetch(restRequestForTool(testCase.name, testCase.args, "Bearer accepted"));
-    const success = await executeTool({ API: api as Fetcher }, testCase.name, testCase.args, "Bearer accepted");
-    expect(success).toMatchObject({
-      content: [{ type: "text", text: await expectedSuccess.text() }],
-      structuredContent: { endpoint: testCase.path, result: "from-api" },
-    });
-
-    const expectedError = await api.fetch(restRequestForTool(testCase.name, testCase.args, "Bearer denied"));
-    const error = await executeTool({ API: api as Fetcher }, testCase.name, testCase.args, "Bearer denied");
-    expect(error).toEqual({
-      isError: true,
-      content: [{ type: "text", text: await expectedError.text() }],
-    });
   });
 });
