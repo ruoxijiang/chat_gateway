@@ -108,6 +108,28 @@ describe("T8.2 admin endpoints", () => {
     expect((await secondMessages.json() as { data: unknown[] }).data).toHaveLength(1);
   });
 
+  it("answers which of one user's clients are stuck, and since when, in one administrator metadata response", async () => {
+    const stuckAt = Date.now() - 60_000;
+    const stuckClientId = crypto.randomUUID();
+    await insertClient(env.DB, {
+      id: stuckClientId, user_id: ownerId, platform: "wechat", status: "needs_reauth", label: "Needs attention",
+      credential_blob: null, key_id: null, ilink_bot_id: null, ilink_user_id: null, base_url: null, get_updates_buf: null, allow_from: "[]",
+      last_successful_poll_at: stuckAt - 30_000, consecutive_failures: 4, last_error_code: "-14", health_updated_at: stuckAt, created_at: stuckAt, updated_at: stuckAt,
+    });
+    // The endpoint's generated AdminClient projection is intentionally the
+    // persisted health surface; this assertion checks the one HTTP response
+    // an administrator consumes to distinguish healthy and stuck clients.
+    const response = await SELF.fetch(`https://example.com/v1/admin/users/${ownerId}/clients?limit=50`, {
+      headers: testOAuthHeaders(adminId, [], ["admin:metadata"]),
+    });
+    expect(response.status).toBe(200);
+    const body = await response.json() as { data: Array<{ id: string; status: string; last_successful_poll_at: number | null; consecutive_failures: number; last_error_code: string | null; health_updated_at: number | null }> };
+    expect(body.data).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: clientId, status: "connected", consecutive_failures: 0, last_successful_poll_at: null }),
+      expect.objectContaining({ id: stuckClientId, status: "needs_reauth", last_successful_poll_at: stuckAt - 30_000, consecutive_failures: 4, last_error_code: "-14", health_updated_at: stuckAt }),
+    ]));
+  });
+
   it("does not disclose or audit content outside the requested user/client hierarchy", async () => {
     const now = Date.now();
     const otherUserId = crypto.randomUUID();
