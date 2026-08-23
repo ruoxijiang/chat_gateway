@@ -43,6 +43,35 @@ does not natively support Pages-style automatic per-branch binding
 switching — confirmed against current Cloudflare docs during this task —
 so environment selection is explicit Wrangler config, not automatic).
 
+### MCP endpoint Host/Origin policy (T9.1)
+
+`chat-gateway-mcp` rejects every request whose `Host` is not explicitly
+allowlisted. Before each environment is deployed, set
+`MCP_ALLOWED_HOSTNAMES` to a comma-separated list containing that environment's
+actual `workers.dev` hostname and every custom hostname routed to this Worker.
+For example, run the following interactively once per `{dev, staging, prod}`
+after replacing the value with the hostnames assigned to that environment:
+
+```sh
+pnpm --filter @chat-gateway/mcp exec wrangler secret put MCP_ALLOWED_HOSTNAMES --env <environment>
+```
+
+The MCP endpoint is intended for native MCP clients (agents and IDEs), which do
+not send an `Origin` header. Keep `MCP_ALLOWED_ORIGIN_HOSTNAMES` unset to reject
+all browser-originated requests. If browser-based MCP clients are deliberately
+supported later, set the secret to their comma-separated origin hostnames and
+verify an allow/reject request against the deployed environment:
+
+```sh
+pnpm --filter @chat-gateway/mcp exec wrangler secret put MCP_ALLOWED_ORIGIN_HOSTNAMES --env <environment>
+```
+
+The Worker fails closed when the Host allowlist is absent, so a successful
+deployment that returns `403 Missing Host header` or `403 Invalid Host` is a
+configuration failure, not an endpoint readiness signal. Record the exact
+hostnames used in that environment's deployment log; never put them in source
+as stand-ins for account-specific Workers URLs.
+
 ## DEVIATION (adopted): UI as Workers static assets, not Pages
 
 **Adopted, with explicit user sign-off** (not just an agent recommendation

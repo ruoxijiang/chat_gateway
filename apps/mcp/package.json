@@ -9,5 +9,8 @@
     "test": "vitest run",
     "dev": "wrangler dev",
     "types": "wrangler types --env dev"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "2.0.0"
   }
 }

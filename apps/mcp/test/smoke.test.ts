@@ -1,11 +1,94 @@
 import { SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
+import { TOOLS } from "@chat-gateway/contracts/mcp-tools";
 
-// Proves the L1 (workerd/Miniflare) pool is wired end-to-end (T2.1). Real
-// proxy tests replace this starting at T9.2.
-describe("chat-gateway-mcp skeleton", () => {
-  it("responds, unimplemented", async () => {
-    const response = await SELF.fetch("https://example.com/");
-    expect(response.status).toBe(501);
+function mcpRequest(
+  method: string,
+  params: Record<string, unknown> = {},
+  options: { url?: string; headers?: HeadersInit } = {},
+): Request {
+  return new Request(options.url ?? "https://example.com/", {
+    method: "POST",
+    headers: {
+      Accept: "application/json, text/event-stream",
+      "Content-Type": "application/json",
+      Host: "example.com",
+      ...options.headers,
+    },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+  });
+}
+
+async function readMcpResponse(response: Response): Promise<unknown> {
+  const body = await response.text();
+  if (response.headers.get("content-type")?.startsWith("application/json")) {
+    return JSON.parse(body);
+  }
+
+  const data = body
+    .split("\n\n")
+    .flatMap((event) => event.split("\n"))
+    .find((line) => line.startsWith("data: "));
+  if (!data) throw new Error(`MCP SSE response did not contain data: ${body}`);
+  return JSON.parse(data.slice("data: ".length));
+}
+
+describe("chat-gateway MCP server (T9.1)", () => {
+  it("rejects an unconfigured Host or browser Origin before MCP dispatch", async () => {
+    const wrongHost = await SELF.fetch(
+      mcpRequest("tools/list", {}, { headers: { Host: "untrusted.example" } }),
+    );
+    expect(wrongHost.status).toBe(403);
+
+    const wrongOrigin = await SELF.fetch(
+      mcpRequest("tools/list", {}, { headers: { Origin: "https://untrusted.example" } }),
+    );
+    expect(wrongOrigin.status).toBe(403);
+
+    const allowedOrigin = await SELF.fetch(
+      mcpRequest("tools/list", {}, { headers: { Origin: "https://console.example.test" } }),
+    );
+    expect(allowedOrigin.status, await allowedOrigin.text()).toBe(200);
+  });
+
+  it("serves the MCP initialize handshake with tools capability", async () => {
+    const response = await SELF.fetch(
+      mcpRequest("initialize", {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "t9.1-test", version: "1.0.0" },
+      }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(await readMcpResponse(response)).toMatchObject({
+      jsonrpc: "2.0",
+      id: 1,
+      result: {
+        protocolVersion: "2025-06-18",
+        serverInfo: { name: "chat-gateway-mcp", version: "0.0.0" },
+        capabilities: { tools: {} },
+      },
+    });
+  });
+
+  it("serves every C1.6 tool schema verbatim without leaking proxy metadata", async () => {
+    const response = await SELF.fetch(mcpRequest("tools/list"));
+
+    expect(response.status).toBe(200);
+    const body = (await readMcpResponse(response)) as {
+      result: { tools: Array<Record<string, unknown>> };
+    };
+    const expectedTools = TOOLS.map(({ endpoint: _endpoint, scope: _scope, ...tool }) => tool);
+
+    expect(body).toEqual({
+      jsonrpc: "2.0",
+      id: 1,
+      result: { tools: expectedTools },
+    });
+    for (const tool of body.result.tools) {
+      expect(tool).not.toHaveProperty("endpoint");
+      expect(tool).not.toHaveProperty("scope");
+    }
   });
 });

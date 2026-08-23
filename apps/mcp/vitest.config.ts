@@ -7,8 +7,14 @@ export default defineConfig({
     name: "mcp:L1",
   },
   plugins: [
-    cloudflareTest({
+    cloudflareTest(() => ({
       wrangler: { configPath: "./wrangler.jsonc", environment: "dev" },
-    }),
+      miniflare: {
+        bindings: {
+          MCP_ALLOWED_HOSTNAMES: "example.com",
+          MCP_ALLOWED_ORIGIN_HOSTNAMES: "console.example.test",
+        },
+      },
+    })),
   ],
 });
