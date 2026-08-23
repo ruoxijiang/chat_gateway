@@ -75,6 +75,14 @@ are not substituted for the 24-hour observation:
 - The analogous staging-only R2 inbound-media write check is still pending.
   It fails before any R2 write and relies on the next poll to retry the same
   harmless inbound image; it does not remove or disable the bucket.
+- At 14:51 UTC, an operator-supplied attachment included a URL but not the
+  complete encrypted CDN descriptor required by WeChat media decryption. The
+  old parser accepted it too far and produced two transient poll failures;
+  no R2 object, attachment row, or inbound message was stored. A tested
+  staging fix now classifies incomplete descriptors as unsupported content.
+  The next poll at 14:56 UTC advanced successfully, returning the client to
+  `connected` with zero failures and no last error. This is incident evidence,
+  not evidence that the R2 fault drill has completed.
 
 ## Completion rule
 
