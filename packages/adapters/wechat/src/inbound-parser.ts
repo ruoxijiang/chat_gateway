@@ -64,7 +64,7 @@ function normalizeInboundImageMedia(
     : typeof imageUrl === "string"
       ? imageUrl
       : typeof media.encrypt_query_param === "string"
-        ? `https://novac2c.cdn.weixin.qq.com/c2c?${media.encrypt_query_param}`
+        ? `https://novac2c.cdn.weixin.qq.com/c2c/download?encrypted_query_param=${encodeURIComponent(media.encrypt_query_param)}`
         : undefined;
   if (!aesKey || !fullUrl) return undefined;
   return {

@@ -62,4 +62,17 @@ describe("parseInboundMessage", () => {
       media: expect.objectContaining({ encrypt_query_param: "", full_url: "https://cdn.example/image" }),
     });
   });
+
+  it("builds the documented CDN download URL when only the encrypted query is present", () => {
+    const result = parseInboundMessage({ ...base, item_list: [{
+      type: 2,
+      image_item: {
+        media: { encrypt_query_param: "query+/=" },
+        aeskey: "00112233445566778899aabbccddeeff",
+      },
+    } as unknown as WeixinMessageItem] }, 10);
+    if (result.kind !== "message" || result.message.content.type === "text") throw new Error("unreachable");
+    expect(JSON.parse(result.message.content.attachment.platformRef!).media.full_url)
+      .toBe("https://novac2c.cdn.weixin.qq.com/c2c/download?encrypted_query_param=query%2B%2F%3D");
+  });
 });
