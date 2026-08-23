@@ -2,6 +2,7 @@
  * PlatformAdapter.pollOnce; no background loop lives in the adapter. */
 import type { InboundMessage } from "@chat-gateway/contracts/adapter";
 import type { IlinkTransport } from "@chat-gateway/contracts/adapter-wechat-transport";
+import { SafeLogger } from "@chat-gateway/core/redact";
 import { parseInboundMessage } from "./inbound-parser.js";
 
 export interface InboundPollerOptions {
@@ -36,7 +37,19 @@ export async function pollInboundOnce(cursor: string | null, options: InboundPol
       continue;
     }
     const parsed = parseInboundMessage(raw, (options.now ?? Date.now)());
-    if (parsed.kind !== "message") continue;
+    if (parsed.kind !== "message") {
+      if (parsed.detail === "incomplete_media") {
+        const item = raw.item_list?.[0];
+        const image = item?.image_item;
+        SafeLogger.warn("WeChat inbound media omitted incomplete CDN descriptor", {
+          itemType: item?.type,
+          hasImageMedia: Boolean(image?.media),
+          hasImageAesKey: Boolean(image?.aeskey),
+          hasImageUrl: Boolean(image?.url),
+        });
+      }
+      continue;
+    }
     await options.onInboundMessage(parsed.message);
     delivered += 1;
   }

@@ -6,7 +6,13 @@ import type { WeixinInboundMessage } from "@chat-gateway/contracts/adapter-wecha
 
 export type InboundParseResult =
   | { kind: "message"; message: InboundMessage }
-  | { kind: "ignored"; reason: "generating" | "tool_call" | "unsupported_content" | "malformed" | "not_user" };
+  | {
+      kind: "ignored";
+      reason: "generating" | "tool_call" | "unsupported_content" | "malformed" | "not_user";
+      /** Safe structural signal for operational logs; it contains no media
+       * URL, encryption key, identifier, or message content. */
+      detail?: "incomplete_media";
+    };
 
 /** TOOL_CALL_* values are agent-control items, not user chat content. Their
  * numeric values were absent from S0.2's regular-message fixture, so the
@@ -48,7 +54,6 @@ function normalizeInboundImageMedia(
 ): { full_url: string; encrypt_query_param: string; aes_key: string; encrypt_type: 1 } | undefined {
   if (!value || typeof value !== "object") return undefined;
   const media = value as { encrypt_query_param?: unknown; aes_key?: unknown; encrypt_type?: unknown; full_url?: unknown };
-  if (typeof media.encrypt_query_param !== "string") return undefined;
   const aesKey = typeof media.aes_key === "string"
     ? media.aes_key
     : typeof imageAesKey === "string" && /^[0-9a-f]{32}$/i.test(imageAesKey)
@@ -58,10 +63,12 @@ function normalizeInboundImageMedia(
     ? media.full_url
     : typeof imageUrl === "string"
       ? imageUrl
-      : `https://novac2c.cdn.weixin.qq.com/c2c?${media.encrypt_query_param}`;
-  if (!aesKey) return undefined;
+      : typeof media.encrypt_query_param === "string"
+        ? `https://novac2c.cdn.weixin.qq.com/c2c?${media.encrypt_query_param}`
+        : undefined;
+  if (!aesKey || !fullUrl) return undefined;
   return {
-    encrypt_query_param: media.encrypt_query_param,
+    encrypt_query_param: typeof media.encrypt_query_param === "string" ? media.encrypt_query_param : "",
     aes_key: aesKey,
     // Inbound image decryption uses the key and ciphertext URL; retain the
     // gateway's canonical CDN descriptor shape for the downstream boundary.
@@ -116,7 +123,11 @@ export function parseInboundMessage(raw: WeixinInboundMessage, receivedAt: numbe
     ? normalizeInboundImageMedia(item.image_item?.media, item.image_item?.aeskey, item.image_item?.url)
     : item.file_item?.media;
   const size = item.type === 2 ? item.image_item?.mid_size : item.file_item?.len;
-  if (!contentType || !isInboundCdnMedia(media)) return { kind: "ignored", reason: "unsupported_content" };
+  if (!contentType || !isInboundCdnMedia(media)) {
+    return item.type === 2 || item.type === 3 || item.type === 4 || item.type === 5
+      ? { kind: "ignored", reason: "unsupported_content", detail: "incomplete_media" }
+      : { kind: "ignored", reason: "unsupported_content" };
+  }
   return {
     kind: "message",
     message: {

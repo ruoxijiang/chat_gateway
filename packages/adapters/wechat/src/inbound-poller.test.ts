@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { IlinkTransport } from "@chat-gateway/contracts/adapter-wechat-transport";
+import { SafeLogger } from "@chat-gateway/core/redact";
 import { IlinkPollError, pollInboundOnce } from "./inbound-poller.js";
 import { loadFixture } from "./test-fixtures.js";
 
@@ -40,5 +41,17 @@ describe("pollInboundOnce", () => {
     expect(result.cursor).toBe(body.get_updates_buf);
     expect(result.delivered).toBe(1);
     expect(received).toHaveLength(1);
+  });
+
+  it("logs only safe structure when an inbound media descriptor is incomplete", async () => {
+    const logger = vi.spyOn(SafeLogger, "warn").mockImplementation(() => undefined);
+    const transport = { getUpdates: vi.fn().mockResolvedValue({ ret: 0, msgs: [{
+      message_id: 1, from_user_id: "owner", to_user_id: "bot", message_type: 1, message_state: 2,
+      item_list: [{ type: 2, image_item: { media: { full_url: "https://cdn.example/secret" } } }],
+    }] }) } as unknown as IlinkTransport;
+    await pollInboundOnce(null, { transport, allowFrom: new Set(["owner"]), onInboundMessage: () => undefined, onUnauthorizedDrop: () => undefined });
+    expect(logger).toHaveBeenCalledWith("WeChat inbound media omitted incomplete CDN descriptor", {
+      itemType: 2, hasImageMedia: true, hasImageAesKey: false, hasImageUrl: false,
+    });
   });
 });

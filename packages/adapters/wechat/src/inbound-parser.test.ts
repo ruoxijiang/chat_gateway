@@ -12,11 +12,11 @@ describe("parseInboundMessage", () => {
   it("defers generating output and ignores TOOL_CALL or malformed media items", () => {
     expect(parseInboundMessage({ ...base, message_state: 1 }, 10)).toEqual({ kind: "ignored", reason: "generating" });
     expect(parseInboundMessage({ ...base, item_list: [{ type: 99 } as unknown as WeixinMessageItem] }, 10)).toEqual({ kind: "ignored", reason: "tool_call" });
-    expect(parseInboundMessage({ ...base, item_list: [{ type: 2 as const }] }, 10)).toEqual({ kind: "ignored", reason: "unsupported_content" });
+    expect(parseInboundMessage({ ...base, item_list: [{ type: 2 as const }] }, 10)).toEqual({ kind: "ignored", reason: "unsupported_content", detail: "incomplete_media" });
     expect(parseInboundMessage({ ...base, item_list: [{
       type: 2,
       image_item: { media: { full_url: "https://cdn.example/partial" } },
-    } as unknown as WeixinMessageItem] }, 10)).toEqual({ kind: "ignored", reason: "unsupported_content" });
+    } as unknown as WeixinMessageItem] }, 10)).toEqual({ kind: "ignored", reason: "unsupported_content", detail: "incomplete_media" });
     expect(parseInboundMessage({ ...base, message_type: 2 }, 10)).toEqual({ kind: "ignored", reason: "not_user" });
     expect(parseInboundMessage({ ...base, message_type: undefined }, 10)).toEqual({ kind: "ignored", reason: "not_user" });
   });
@@ -45,6 +45,21 @@ describe("parseInboundMessage", () => {
         aes_key: "ABEiM0RVZneImaq7zN3u/w==",
         full_url: "https://cdn.example/image",
       }),
+    });
+  });
+
+  it("accepts a complete image URL when iLink omits its encrypted query parameter", () => {
+    const result = parseInboundMessage({ ...base, item_list: [{
+      type: 2,
+      image_item: {
+        media: {},
+        aeskey: "00112233445566778899aabbccddeeff",
+        url: "https://cdn.example/image",
+      },
+    } as unknown as WeixinMessageItem] }, 10);
+    if (result.kind !== "message" || result.message.content.type === "text") throw new Error("unreachable");
+    expect(JSON.parse(result.message.content.attachment.platformRef!)).toEqual({
+      media: expect.objectContaining({ encrypt_query_param: "", full_url: "https://cdn.example/image" }),
     });
   });
 });
