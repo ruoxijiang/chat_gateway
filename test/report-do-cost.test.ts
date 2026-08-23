@@ -18,7 +18,11 @@ describe("T11.4 Durable Object cost report", () => {
     const [row] = summarizeDoDurations([{ clientId: "client-a", durationMs: 3_600_000 }], 1);
     expect(row).toMatchObject({ clientId: "client-a", observedGbSeconds: 450, monthlyGbSeconds: 324_000 });
     expect(row!.ratio).toBeCloseTo(324_000 / 332_000);
-    expect(renderMarkdownReport([row!], { dataset: "observability", observedHours: 1, generatedAt: "2026-08-23T00:00:00.000Z" })).toContain("client-a");
+    const report = renderMarkdownReport([row!], { dataset: "observability", observedHours: 1, generatedAt: "2026-08-23T00:00:00.000Z" });
+    expect(report).toContain("client-a");
+    expect(report).toContain("lower bound only");
+    expect(report).toContain("INCONCLUSIVE");
+    expect(report).not.toContain("demand-scaled cadence remains mandatory");
   });
 
   it("queries the configured dataset without exposing the token in its report", async () => {
@@ -35,6 +39,7 @@ describe("T11.4 Durable Object cost report", () => {
     });
     expect(requestBody).toContain("`chat_gateway_observability_prod`");
     expect(report).toContain("client-a");
+    expect(report).toContain("cross-check actual billed duration");
     expect(report).not.toContain("do-not-print-me");
   });
 });

@@ -1,11 +1,15 @@
 #!/usr/bin/env node
 
-// T11.4: query the same DO alarm-wall-time telemetry that T11.3 alerts on,
+// T11.4: query the same completed-DO-alarm telemetry that T11.3 alerts on,
 // convert it to Cloudflare's 128-MiB billed GB-s unit, and emit a weekly
-// reviewable Markdown report. This script intentionally never prints its API
-// token or embeds it in a generated report.
+// reviewable Markdown lower-bound report. An eviction can stop alarm() before
+// its finally block records the duration, so this is deliberately not an
+// authoritative billing measurement or an automatic onboarding decision.
+// This script intentionally never prints its API token or embeds it in a
+// generated report.
 
 export const DO_MONTHLY_PROJECTION_GB_SECONDS = 332_000;
+export const LOWER_BOUND_DECISION = "INCONCLUSIVE — cross-check actual billed duration before choosing an S0.3 branch";
 const HOURS_PER_30_DAY_MONTH = 30 * 24;
 
 export function decisionForRatio(ratio) {
@@ -29,25 +33,27 @@ export function summarizeDoDurations(rows, observedHours) {
       observedGbSeconds,
       monthlyGbSeconds,
       ratio,
-      decision: decisionForRatio(ratio),
+      decision: LOWER_BOUND_DECISION,
     };
   }).sort((a, b) => b.monthlyGbSeconds - a.monthlyGbSeconds);
 }
 
 export function renderMarkdownReport(summary, { dataset, observedHours, generatedAt = new Date().toISOString() }) {
   const lines = [
-    "# T11.4 — Durable Object cost report",
+    "# T11.4 — Durable Object cost lower-bound report",
     "",
     `- Generated: ${generatedAt}`,
     `- Dataset: \`${dataset}\``,
     `- Observation window: ${observedHours} hours`,
     "- Method: `sum(duration_ms) / 1000 × 0.125 GB`, extrapolated to a 30-day month.",
+    "- Measurement status: **lower bound only**. `do_alarm_duration` is written after a completed `alarm()` invocation; a Durable Object evicted mid-alarm can accrue billed time without producing this point.",
+    "- Required before acting on an S0.3 branch: cross-check the observation window against Cloudflare's billed Durable Object duration (or interruption-safe per-cycle accounting), record the result, then apply the decision rule manually.",
     `- Baseline: ${DO_MONTHLY_PROJECTION_GB_SECONDS.toLocaleString()} GB-s/client/month (design-spec §4.2, S0.3).`,
     "",
-    "| Client | Observed GB-s | Projected monthly GB-s | Ratio | Decision |",
+    "| Client | Observed GB-s lower bound | Projected monthly GB-s lower bound | Ratio lower bound | Decision |",
     "| --- | ---: | ---: | ---: | --- |",
   ];
-  if (summary.length === 0) lines.push("| _No observed clients_ | 0.00 | 0.00 | 0.00× | INCONCLUSIVE — collect a full observation window | ");
+  if (summary.length === 0) lines.push("| _No observed clients_ | 0.00 | 0.00 | 0.00× | INCONCLUSIVE — collect a full observation window and billed-duration cross-check | ");
   for (const item of summary) {
     lines.push(`| ${item.clientId} | ${item.observedGbSeconds.toFixed(2)} | ${item.monthlyGbSeconds.toFixed(2)} | ${item.ratio.toFixed(2)}× | ${item.decision} |`);
   }
