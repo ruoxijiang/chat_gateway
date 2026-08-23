@@ -841,6 +841,29 @@ describe("staged credential re-wrap (T12.1)", () => {
     expect((await getClient(env.DB, clientId))?.key_id).toBe("v2");
     expect((await getAttachment(env.DB, attachmentId))?.key_id).toBe("v2");
   });
+
+  it("fails visibly when an attachment has inconsistent encryption columns", async () => {
+    await seedClient({ credential_blob: null, key_id: null });
+    const attachmentId = crypto.randomUUID();
+    await insertAttachment(env.DB, {
+      id: attachmentId,
+      client_id: clientId,
+      r2_key: `${clientId}/${attachmentId}`,
+      content_type: "text/plain",
+      size_bytes: 1,
+      platform_ref_blob: null,
+      key_id: "v1",
+      created_at: Date.now(),
+    });
+    const stub = stubFor(clientId);
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => instance.setMediaKeyRingForTesting({
+      v1: generateMasterKeyMaterial(), v2: generateMasterKeyMaterial(),
+    }));
+    await expect(runInDurableObject<ClientSessionDO, unknown>(
+      stub,
+      (instance) => instance.rotateEncryptedBlobs({ clientId, targetKeyId: "v2" }),
+    )).rejects.toThrow(/inconsistent attachment encryption columns/);
+  });
 });
 
 describe("WeChat reauthentication health transition (T5.6)", () => {

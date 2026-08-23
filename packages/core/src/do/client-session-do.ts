@@ -1934,10 +1934,10 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     }
 
     const attachments = await this.env.DB.prepare(
-      "SELECT id, platform_ref_blob, key_id FROM attachments WHERE client_id = ? AND platform_ref_blob IS NOT NULL",
-    ).bind(args.clientId).all<{ id: string; platform_ref_blob: ArrayBuffer; key_id: string | null }>();
-    if (attachments.results.some((attachment) => attachment.key_id === null)) {
-      throw new Error(`client ${args.clientId} has an attachment reference without a key_id`);
+      "SELECT id, platform_ref_blob, key_id FROM attachments WHERE client_id = ? AND (platform_ref_blob IS NOT NULL OR key_id IS NOT NULL)",
+    ).bind(args.clientId).all<{ id: string; platform_ref_blob: ArrayBuffer | null; key_id: string | null }>();
+    if (attachments.results.some((attachment) => (attachment.platform_ref_blob === null) !== (attachment.key_id === null))) {
+      throw new Error(`client ${args.clientId} has inconsistent attachment encryption columns`);
     }
 
     const writes: D1PreparedStatement[] = [];
@@ -1952,10 +1952,11 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
 
     let attachmentReferencesRotated = 0;
     for (const attachment of attachments.results) {
+      if (!attachment.platform_ref_blob || !attachment.key_id) continue;
       if (attachment.key_id === args.targetKeyId) continue;
       const rotated = await rotateCredentialKey(
         new Uint8Array(attachment.platform_ref_blob),
-        attachment.key_id!,
+        attachment.key_id,
         args.targetKeyId,
         keyRing,
       );
