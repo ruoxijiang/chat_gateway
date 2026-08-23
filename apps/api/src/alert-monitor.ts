@@ -41,6 +41,15 @@ interface AnalyticsResponse {
   data?: Array<{ client_id?: string; duration_ms?: number }>;
 }
 
+function analyticsDatasetIdentifier(dataset: string): string {
+  // Analytics Engine accepts an unquoted table identifier. Keep the deployment
+  // value within that grammar rather than emitting unsupported backtick quotes.
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(dataset)) {
+    throw new Error("ALERT_METRICS_DATASET must be an Analytics Engine identifier");
+  }
+  return dataset;
+}
+
 function requireMetricsConfig(env: AlertMonitorEnv): { accountId: string; token: string } | undefined {
   if (!env.ALERT_METRICS_ACCOUNT_ID || !env.ALERT_METRICS_API_TOKEN) {
     SafeLogger.info("Alert monitor: external metrics disabled until its account ID and API-token secret are configured", {
@@ -89,17 +98,24 @@ export function cloudflareMetricSource(
       }));
     },
     async doDurationMs() {
-      // Dataset identifiers are configured by this project, never received
-      // from a request, so quoting is enough to retain a valid SQL identifier.
-      const dataset = env.ALERT_METRICS_DATASET.replace(/`/g, "");
-      const query = `SELECT index1 AS client_id, SUM(_sample_interval * double1) AS duration_ms FROM \`${dataset}\` WHERE timestamp > NOW() - INTERVAL '1' HOUR AND blob1 = 'do_alarm_duration' GROUP BY index1`;
+      const dataset = analyticsDatasetIdentifier(env.ALERT_METRICS_DATASET);
+      const query = `SELECT index1 AS client_id, SUM(_sample_interval * double1) AS duration_ms FROM ${dataset} WHERE timestamp > NOW() - INTERVAL '1' HOUR AND blob1 = 'do_alarm_duration' GROUP BY index1`;
       const response = await fetchImpl(`${base}/analytics_engine/sql`, {
         method: "POST",
         headers,
         body: query,
       });
-      const body = await response.json() as AnalyticsResponse;
-      if (!response.ok || !Array.isArray(body.data)) throw new Error("Cloudflare Analytics Engine query failed");
+      const responseText = await response.text();
+      if (!response.ok) {
+        throw new Error(`Cloudflare Analytics Engine query failed (HTTP ${response.status}): ${responseText.slice(0, 500)}`);
+      }
+      let body: AnalyticsResponse;
+      try {
+        body = JSON.parse(responseText) as AnalyticsResponse;
+      } catch {
+        throw new Error(`Cloudflare Analytics Engine query returned non-JSON data (HTTP ${response.status}): ${responseText.slice(0, 500)}`);
+      }
+      if (!Array.isArray(body.data)) throw new Error("Cloudflare Analytics Engine query returned no data array");
       return body.data
         .filter((row): row is { client_id: string; duration_ms: number } => typeof row.client_id === "string" && typeof row.duration_ms === "number")
         .map((row) => ({ clientId: row.client_id, durationMs: row.duration_ms }));

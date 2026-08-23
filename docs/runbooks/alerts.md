@@ -6,8 +6,8 @@ For each deployment environment, verify the following before deploying the
 T11.3 monitor:
 
 1. In Cloudflare **Compute → Email Service → Email Sending**, onboard the
-   `lazycakestudios.net` domain and wait for its DNS authentication records to
-   become active. `watchdog@lazycakestudios.net` is the configured sender.
+   `worker.gtkrab.com` domain and wait for its DNS authentication records to
+   become active. `watchdog@worker.gtkrab.com` is the configured sender.
 2. Verify `rjiang@lazycakestudios.net` as an Email Service destination. The
    `ALERT_EMAIL` binding restricts both addresses in `apps/api/wrangler.jsonc`;
    update its matching `ALERT_FROM`/`ALERT_TO` variables and restriction lists
@@ -27,6 +27,14 @@ T11.3 monitor:
 The monitor is scheduled every five minutes. It sends an unchanged condition
 at most once every six hours; successful Email Service message IDs are stored
 in D1's `alert_deliveries` table for that deduplication.
+
+### Staging verification — 2026-08-23
+
+With the least-privilege metrics secret installed, the 12:55 UTC scheduled run
+queried the staging Analytics Engine dataset and Cloudflare accepted its
+`dlq_depth` alert email from `watchdog@worker.gtkrab.com`. This verifies the
+binding, sender-domain configuration, Queue monitoring, and Analytics Engine
+query path; it does not replace checking the recipient inbox during a release.
 
 ## Client failures
 

@@ -26,8 +26,11 @@ on 2026-08-23; T12.4 remains pending.
   and the pairing disclosure process before onboarding users.
 - T12.1's actual staging key-rotation drill completed with one `v2` client,
   clean encryption parity, and a post-rotation inbound-poll smoke check; see
-  `docs/runbooks/key-rotation.md`. T12.4 still requires the planned 25-client
-  soak/failure injection and is not inferred from the unit suite.
-- Alert email configuration is code-complete, but Queue/Analytics monitoring
-  remains inactive until the least-privilege `ALERT_METRICS_API_TOKEN` Worker
-  secret is installed as documented in `docs/runbooks/alerts.md`.
+  `docs/runbooks/key-rotation.md`. T12.4 is now explicitly constrained to a
+  one-client scaled soak because only one staging account is available; it
+  cannot establish the original 25-client capacity target.
+- The least-privilege `ALERT_METRICS_API_TOKEN` is installed in staging. The
+  2026-08-23 12:55 UTC scheduled run successfully queried Queue and Analytics
+  Engine metrics and Cloudflare accepted the `dlq_depth` email; see
+  `docs/runbooks/alerts.md`. Recipients must still verify inbox delivery for a
+  release.

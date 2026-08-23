@@ -75,14 +75,21 @@ export async function run({
   if (!accountId || !token || !dataset) throw new Error("Set ALERT_METRICS_ACCOUNT_ID, ALERT_METRICS_API_TOKEN, and ALERT_METRICS_DATASET");
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(dataset)) throw new Error("ALERT_METRICS_DATASET must be an Analytics Engine identifier");
   if (!Number.isInteger(hours) || hours <= 0) throw new Error("--hours must be a positive integer");
-  const query = `SELECT index1 AS client_id, SUM(_sample_interval * double1) AS duration_ms FROM \`${dataset}\` WHERE timestamp > NOW() - INTERVAL '${hours}' HOUR AND blob1 = 'do_alarm_duration' GROUP BY index1`;
+  const query = `SELECT index1 AS client_id, SUM(_sample_interval * double1) AS duration_ms FROM ${dataset} WHERE timestamp > NOW() - INTERVAL '${hours}' HOUR AND blob1 = 'do_alarm_duration' GROUP BY index1`;
   const response = await fetchImpl(`https://api.cloudflare.com/client/v4/accounts/${accountId}/analytics_engine/sql`, {
     method: "POST",
     headers: { authorization: `Bearer ${token}` },
     body: query,
   });
-  const body = await response.json();
-  if (!response.ok || !Array.isArray(body.data)) throw new Error("Cloudflare Analytics Engine cost query failed");
+  const responseText = await response.text();
+  if (!response.ok) throw new Error(`Cloudflare Analytics Engine cost query failed (HTTP ${response.status}): ${responseText.slice(0, 500)}`);
+  let body;
+  try {
+    body = JSON.parse(responseText);
+  } catch {
+    throw new Error(`Cloudflare Analytics Engine cost query returned non-JSON data (HTTP ${response.status}): ${responseText.slice(0, 500)}`);
+  }
+  if (!Array.isArray(body.data)) throw new Error("Cloudflare Analytics Engine cost query returned no data array");
   const rows = body.data
     .filter((row) => typeof row.client_id === "string" && typeof row.duration_ms === "number")
     .map((row) => ({ clientId: row.client_id, durationMs: row.duration_ms }));

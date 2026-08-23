@@ -24,7 +24,7 @@ function monitorEnv(): AlertMonitorEnv {
         return { messageId: `mail-${sent.length}` };
       },
     },
-    ALERT_FROM: "watchdog@lazycakestudios.net",
+    ALERT_FROM: "watchdog@worker.gtkrab.com",
     ALERT_TO: "rjiang@lazycakestudios.net",
     ALERT_ENVIRONMENT: "dev",
     ALERT_METRICS_DATASET: "chat_gateway_observability_dev",
@@ -55,7 +55,7 @@ describe("T11.3 scheduled alert monitor", () => {
       "[Chat Gateway] do_duration",
     ]));
     for (const message of sent) {
-      expect(message.from).toBe("watchdog@lazycakestudios.net");
+      expect(message.from).toBe("watchdog@worker.gtkrab.com");
       expect(message.to).toBe("rjiang@lazycakestudios.net");
       expect(message.text).toContain("Runbook: docs/runbooks/alerts.md#");
     }
@@ -137,7 +137,16 @@ describe("T11.3 scheduled alert monitor", () => {
       return Response.json({ data: [{ client_id: "duration-client", duration_ms: 1234 }] });
     });
     await expect(source!.doDurationMs()).resolves.toEqual([{ clientId: "duration-client", durationMs: 1234 }]);
-    expect(query).toContain("`chat_gateway_observability_dev`");
+    expect(query).toContain("FROM chat_gateway_observability_dev");
     expect(query).toContain("blob1 = 'do_alarm_duration'");
+  });
+
+  it("reports a non-JSON Analytics Engine error without masking its cause", async () => {
+    const source = cloudflareMetricSource({
+      ...monitorEnv(),
+      ALERT_METRICS_ACCOUNT_ID: "account-id",
+      ALERT_METRICS_API_TOKEN: "token",
+    }, async () => new Response("Input was rejected by the SQL parser", { status: 400 }));
+    await expect(source!.doDurationMs()).rejects.toThrow("HTTP 400): Input was rejected by the SQL parser");
   });
 });

@@ -31,7 +31,7 @@
       // them independently for dev/staging/prod without a code edit.
       "vars": {
         "ILINK_APP_ID": "bot",
-        "ALERT_FROM": "watchdog@lazycakestudios.net",
+        "ALERT_FROM": "watchdog@worker.gtkrab.com",
         "ALERT_TO": "rjiang@lazycakestudios.net",
         "ALERT_ENVIRONMENT": "dev",
         "ALERT_METRICS_DATASET": "chat_gateway_observability_dev",
@@ -39,7 +39,7 @@
       },
       "send_email": [{
         "name": "ALERT_EMAIL",
-        "allowed_sender_addresses": ["watchdog@lazycakestudios.net"],
+        "allowed_sender_addresses": ["watchdog@worker.gtkrab.com"],
         "allowed_destination_addresses": ["rjiang@lazycakestudios.net"]
       }],
       "analytics_engine_datasets": [{ "binding": "OBSERVABILITY", "dataset": "chat_gateway_observability_dev" }],
@@ -123,7 +123,7 @@
       "name": "chat-gateway-api-staging",
       "vars": {
         "ILINK_APP_ID": "bot",
-        "ALERT_FROM": "watchdog@lazycakestudios.net",
+        "ALERT_FROM": "watchdog@worker.gtkrab.com",
         "ALERT_TO": "rjiang@lazycakestudios.net",
         "ALERT_ENVIRONMENT": "staging",
         "ALERT_METRICS_DATASET": "chat_gateway_observability_staging",
@@ -131,7 +131,7 @@
       },
       "send_email": [{
         "name": "ALERT_EMAIL",
-        "allowed_sender_addresses": ["watchdog@lazycakestudios.net"],
+        "allowed_sender_addresses": ["watchdog@worker.gtkrab.com"],
         "allowed_destination_addresses": ["rjiang@lazycakestudios.net"]
       }],
       "analytics_engine_datasets": [{ "binding": "OBSERVABILITY", "dataset": "chat_gateway_observability_staging" }],
@@ -196,7 +196,7 @@
       "name": "chat-gateway-api-prod",
       "vars": {
         "ILINK_APP_ID": "bot",
-        "ALERT_FROM": "watchdog@lazycakestudios.net",
+        "ALERT_FROM": "watchdog@worker.gtkrab.com",
         "ALERT_TO": "rjiang@lazycakestudios.net",
         "ALERT_ENVIRONMENT": "prod",
         "ALERT_METRICS_DATASET": "chat_gateway_observability_prod",
@@ -204,7 +204,7 @@
       },
       "send_email": [{
         "name": "ALERT_EMAIL",
-        "allowed_sender_addresses": ["watchdog@lazycakestudios.net"],
+        "allowed_sender_addresses": ["watchdog@worker.gtkrab.com"],
         "allowed_destination_addresses": ["rjiang@lazycakestudios.net"]
       }],
       "analytics_engine_datasets": [{ "binding": "OBSERVABILITY", "dataset": "chat_gateway_observability_prod" }],

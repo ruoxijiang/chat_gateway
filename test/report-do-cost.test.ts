@@ -37,7 +37,7 @@ describe("T11.4 Durable Object cost report", () => {
         return Response.json({ data: [{ client_id: "client-a", duration_ms: 3_600_000 }] });
       },
     });
-    expect(requestBody).toContain("`chat_gateway_observability_prod`");
+    expect(requestBody).toContain("FROM chat_gateway_observability_prod");
     expect(report).toContain("client-a");
     expect(report).toContain("cross-check actual billed duration");
     expect(report).not.toContain("do-not-print-me");
