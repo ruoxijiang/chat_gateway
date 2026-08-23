@@ -1570,9 +1570,11 @@ needs a dedicated owner and grows by ~2 weeks (S0.5).
 - **Implements contract**: **C1.6**.
 - **Tests first**: an L1 test that the handler serves `initialize`/`tools/list`
   matching C1.6 schemas exactly.
-- **Implementation**: `createMcpHandler` from `agents/mcp/server` with an SDK-v2
-  factory (`@modelcontextprotocol/server`) — **not** `McpAgent`, which is
-  deprecated and feature-frozen, matching §4's note.
+- **Implementation**: the SDK-v2 `createMcpHandler` and `McpServer` factory from
+  `@modelcontextprotocol/server`, mounted directly as a Worker `fetch` handler.
+  Do **not** add Cloudflare's broad `agents` package solely for its thin HTTP
+  wrapper, and do **not** use `McpAgent`, which is deprecated and feature-frozen,
+  matching §4's note.
 - **Depends on**: C1.6, T7.3 (tokens), T8.1.
 
 ### T9.2 [BUILD] Tool wrappers + REST parity

@@ -179,10 +179,12 @@ Key structural decision: **the MCP Worker contains no business logic.**
 Every MCP tool call is a direct, typed translation to an API Worker REST
 call using the caller's own OAuth token. This keeps exactly one
 implementation of every rule (permissions, non-goals, validation) and
-avoids the two surfaces drifting apart. (Cloudflare's current guidance
-is to build MCP servers as stateless HTTP handlers — `createMcpHandler`
-— rather than the older stateful `McpAgent` class, which is now
-feature-frozen; this fits a proxy-only MCP layer well.)
+avoids the two surfaces drifting apart. The MCP Worker uses the official
+SDK-v2 `createMcpHandler` and `McpServer` factory directly as a stateless
+HTTP handler. This retains the protocol implementation upstream without
+adding Cloudflare's broad `agents` package merely for its thin Worker wrapper.
+It does not use the older stateful `McpAgent` class, which is feature-frozen;
+the stateless model fits a proxy-only MCP layer well.
 
 **Why Durable Objects for client sessions:** each connected platform
 client (a logged-in WeChat/WhatsApp/Telegram session) is exactly the
