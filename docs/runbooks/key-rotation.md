@@ -59,6 +59,7 @@ re-wraps each encrypted client credential and attachment platform reference.
 
 ## Current deployment status
 
-As of 2026-08-23, the staging API Worker has not been created, so this runbook
-is prepared but the live drill remains pending. The local regression suite
+As of 2026-08-23, the staging API and UI Workers are deployed and the staging
+D1 migrations are applied. No master-key secrets or paired staging clients are
+present yet, so the live drill remains pending. The local regression suite
 proves the re-wrap operation; it is not a substitute for the staging result.
