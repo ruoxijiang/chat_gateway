@@ -14,12 +14,12 @@
   "assets": {
     "directory": "./public",
     "not_found_handling": "single-page-application",
-    // §11's pairing SSE stream, and T7.1/T7.2's session routes (§7 auth
+    // §11's pairing SSE stream, T10.1's session-owned dashboard bridge, and T7.1/T7.2's session routes (§7 auth
     // layer 1 — hosted by this Worker per openapi.yaml's /login, /logout,
     // /admin/bootstrap, /account/password `servers:` overrides, not the
     // API Worker). Everything else serves as a plain cached static asset
     // (design-spec.md §4 DEVIATION).
-    "run_worker_first": ["/api/pairing-events", "/login", "/logout", "/admin/bootstrap", "/account/password", "/consent"]
+    "run_worker_first": ["/api/pairing-events", "/api/clients", "/login", "/logout", "/admin/bootstrap", "/account/password", "/consent"]
   },
 
   // T7.1: SESSIONS KV is the SAME per-environment namespace chat-gateway-api

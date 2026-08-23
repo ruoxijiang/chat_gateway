@@ -27,10 +27,23 @@ export default defineConfig({
           // Local tests do not boot a second API Worker. Model the one
           // browser-visible contract the UI route depends on: forwarding a
           // missing session to the API consent boundary returns its normal
-          // JSON 401, rather than a router-placeholder 501. Exact forwarded
-          // request shape is exercised separately with an explicit fake.
+          // JSON 401, rather than a router-placeholder 501. T10.1 adds the
+          // session-owned C1.2-shaped client list; neither response boots a
+          // second API Worker, so UI rendering tests stay fixture-driven.
           serviceBindings: {
-            API: async () => Response.json({ error: { code: "unauthenticated" } }, { status: 401 }),
+            API: async (request: Request) => {
+              if (new URL(request.url).pathname === "/_internal/ui/clients" && request.headers.get("cookie") === "cg_session=fixture-session") {
+                return Response.json({
+                  data: [{
+                    id: "b1c1f2f1-2e3a-4a0d-a6cb-9e4ebd0d45d4", user_id: "2a61cdf7-3575-4d51-b503-a3fa1feb73a0", platform: "wechat", status: "connected", label: "Fixture WeChat",
+                    ilink_bot_id: null, ilink_user_id: null, allow_from: [], last_successful_poll_at: 1_775_680_000_000, consecutive_failures: 0, last_error_code: null,
+                    health_updated_at: 1_775_680_010_000, poll_tier: "warm", capabilities: { roster: false, history: false, typing: true }, pairing_session_id: null,
+                    created_at: 1_775_670_000_000, updated_at: 1_775_680_010_000,
+                  }], has_more: false, next_cursor: null,
+                });
+              }
+              return Response.json({ error: { code: "unauthenticated" } }, { status: 401 });
+            },
           },
         },
       };

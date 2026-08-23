@@ -3,6 +3,7 @@ import { handleOutboundQueueBatch, isOutboundQueueBatch } from "./outbound-queue
 import { handleClientEventsQueueBatch, isClientEventsQueueBatch } from "./client-events-queue-consumer.js";
 import { dispatchOAuthProtocolRequest, isOAuthProtocolRequest } from "./oauth-provider.js";
 import { handleConsentInternal } from "./consent-handler.js";
+import { handleUiSessionClients } from "./ui-session-handler.js";
 import { applyEdgeProtections } from "./edge-protection.js";
 import { handleAuthorizedRequest, handleRequest } from "./router.js";
 // T4.2: side-effect import — this is what actually calls registerHandler()
@@ -64,13 +65,14 @@ export default {
     const edge = await applyEdgeProtections(request, { token: env.EDGE_TOKEN_LIMIT, ip: env.EDGE_IP_LIMIT });
     if (edge.response) return edge.response;
     request = edge.request;
-    if (new URL(request.url).pathname === "/_internal/consent") return handleConsentInternal(request, env);
+    const path = new URL(request.url).pathname;
+    if (path === "/_internal/consent") return handleConsentInternal(request, env);
+    if (path === "/_internal/ui/clients") return handleUiSessionClients(request, env);
     if (isOAuthProtocolRequest(request)) {
       const serializedExchange = await authCodeExchangeStub(request, env, ctx);
       if (serializedExchange) return serializedExchange;
       return dispatchOAuthProtocolRequest(request, env, ctx);
     }
-    const path = new URL(request.url).pathname;
     // A missing bearer token is rendered through the public C1.2 error
     // envelope (and the pairing event stream may instead use its UI session).
     // Every bearer request still goes through OAuthProvider's protected

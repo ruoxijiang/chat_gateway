@@ -1,3 +1,5 @@
+import { dashboardRequestPath, dashboardView } from "/dashboard.js";
+
 /* The deliberately small UI for the Phase-7 session and consent routes.
  * Dynamic values always use textContent (not HTML interpolation): OAuth
  * client metadata, labels, and IDs must remain text even if a registrant
@@ -38,6 +40,63 @@ async function json(response) {
 function showError(target, message) {
   target.textContent = message;
   target.className = "error";
+}
+
+function dashboardClient(client) {
+  const card = make("article"); card.className = "client-card";
+  card.append(make("h2", client.label));
+  const status = make("p", client.status); status.className = "status";
+  const health = make("p", client.health); health.className = "muted";
+  const tier = make("p", client.pollTier); tier.className = "muted";
+  card.append(status, health, tier);
+  return card;
+}
+
+async function fetchDashboardPage(cursor) {
+  const response = await fetch(dashboardRequestPath(cursor), { headers: { accept: "application/json" } });
+  if (response.status === 401) { location.assign("/login?return_to=%2F"); return null; }
+  return json(response);
+}
+
+async function renderDashboard() {
+  app.replaceChildren(make("p", "Loading your clients…"));
+  let page;
+  try {
+    page = await fetchDashboardPage(null);
+    if (!page) return;
+  } catch (cause) {
+    app.replaceChildren(make("p", cause instanceof Error ? cause.message : "Your clients could not be loaded.")); return;
+  }
+  const view = dashboardView(page);
+  const panel = make("section"); panel.className = "panel";
+  panel.append(make("h1", view.heading));
+  if (view.emptyMessage) panel.append(make("p", view.emptyMessage));
+  else {
+    const clients = make("div"); clients.className = "client-list";
+    for (const client of view.clients) clients.append(dashboardClient(client));
+    panel.append(clients);
+    let nextCursor = view.nextCursor;
+    if (nextCursor) {
+      const more = make("button", "Load more clients"); more.type = "button";
+      more.addEventListener("click", async () => {
+        more.disabled = true;
+        try {
+          const nextPage = await fetchDashboardPage(nextCursor);
+          if (!nextPage) return;
+          const nextView = dashboardView(nextPage);
+          for (const client of nextView.clients) clients.append(dashboardClient(client));
+          nextCursor = nextView.nextCursor;
+          if (!nextCursor) more.remove();
+          else more.disabled = false;
+        } catch (cause) {
+          more.disabled = false;
+          app.append(make("p", cause instanceof Error ? cause.message : "More clients could not be loaded."));
+        }
+      });
+      panel.append(more);
+    }
+  }
+  app.replaceChildren(panel);
 }
 
 function renderLogin() {
@@ -129,4 +188,4 @@ async function renderConsent() {
 
 if (location.pathname === "/login") renderLogin();
 else if (location.pathname === "/consent") renderConsent();
-else app.replaceChildren(make("p", "Chat Gateway"));
+else renderDashboard();

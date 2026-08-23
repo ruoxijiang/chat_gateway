@@ -166,8 +166,9 @@ assumed), and §11's pairing flow needs a live SSE endpoint (§11's pairing
 state machine), which is a natural `fetch` handler on the same Worker that
 serves the built SPA (`assets.directory` in `wrangler.jsonc`,
 `not_found_handling: "single-page-application"` for client-side routing,
-`run_worker_first` scoped to just the pairing-events route so everything
-else still serves as a plain cached static asset). Practical effect: one
+`run_worker_first` scoped only to the small set of UI dynamic endpoints
+(session routes, pairing events, and the session-owned client-list bridge),
+so everything else still serves as a plain cached static asset). Practical effect: one
 more Worker alongside `chat-gateway-api` and `chat-gateway-mcp`, deployed
 the same way, not a separately-shaped product. Traded away: Pages' git-
 triggered CI/CD with automatic per-branch preview URLs (Workers has an
@@ -396,6 +397,23 @@ Two distinct auth layers — do not conflate them:
    the `chat-gateway-ui` Worker to manage their own clients. Standard session auth
    (e.g. email/password or an upstream IdP — TBD, not blocking for this
    spec).
+
+   **Correction (T10.1, 2026-08-23):** the earlier wording established that
+   humans manage their own clients through the UI, but did not define how a
+   host-only UI session reaches the API Worker to obtain the initial client
+   list and health status. Public `/v1/clients` deliberately remains OAuth
+   grant-only: applying a browser cookie there would erase the distinction
+   between a user's complete ownership set and a third-party grant's explicit
+   client enumeration. The UI therefore exposes a same-origin read-only
+   `/api/clients` bridge. It forwards only `cg_session` over its API service
+   binding to the API Worker's private `/_internal/ui/clients` endpoint; the
+   API validates the session and returns only rows owned by that session's
+   user, using the same C1.2 `ClientPage`/`Client` representation as the
+   public list route. This is not a new public API surface and is never
+   bearer-authenticated. Pairing SSE keeps its separately documented
+   `oauth2-or-session` exception because `EventSource` cannot send a bearer
+   header. Future UI mutations follow the same private-bridge model and still
+   require the existing CSRF protection.
 
    **Correction from an earlier draft (T7.1, 2026-08-20):** this section had
    nothing to say about CSRF once a session cookie exists, and the gap

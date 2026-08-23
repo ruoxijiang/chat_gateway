@@ -8,6 +8,7 @@
 import type { Session } from "@chat-gateway/contracts/auth";
 import { buildApiError } from "@chat-gateway/core/errors";
 import { KvSessionProvider, bootstrapAdmin } from "@chat-gateway/core/auth";
+import { proxyDashboardClients } from "./dashboard.js";
 
 const SESSION_COOKIE = "cg_session";
 const CSRF_COOKIE = "cg_csrf";
@@ -28,7 +29,7 @@ const APP_SHELL = `<!doctype html>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Chat Gateway</title>
     <link rel="stylesheet" href="/app.css">
-    <script defer src="/app.js"></script>
+    <script type="module" src="/app.js"></script>
   </head>
   <body><main id="app" aria-live="polite"></main></body>
 </html>`;
@@ -356,6 +357,9 @@ export default {
     }
     if (url.pathname === "/api/pairing-events") {
       return proxyPairingEvents(request, env);
+    }
+    if (url.pathname === "/api/clients" && request.method === "GET") {
+      return proxyDashboardClients(request, env);
     }
     return new Response("not found", { status: 404 });
   },
