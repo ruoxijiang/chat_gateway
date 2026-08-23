@@ -27,8 +27,9 @@ re-wraps each encrypted client credential and attachment platform reference.
 3. Inspect the Worker logs for `master key rotation failed for client`. Resolve
    any failure before proceeding; the target-key secret makes the next cron
    retry unresolved rows.
-4. Query staging D1 without selecting blob values. Both checks must contain no
-   non-`v2` rows before the key switch:
+4. Query staging D1 without selecting blob values. The first two checks must
+   contain no non-`v2` rows, and both parity checks must return `0`, before the
+   key switch:
 
    ```sql
    SELECT key_id, COUNT(*) FROM clients
@@ -38,6 +39,12 @@ re-wraps each encrypted client credential and attachment platform reference.
    SELECT key_id, COUNT(*) FROM attachments
    WHERE platform_ref_blob IS NOT NULL
    GROUP BY key_id;
+
+   SELECT COUNT(*) AS inconsistent_client_encryption FROM clients
+   WHERE (credential_blob IS NULL) != (key_id IS NULL);
+
+   SELECT COUNT(*) AS inconsistent_attachment_encryption FROM attachments
+   WHERE (platform_ref_blob IS NULL) != (key_id IS NULL);
    ```
 
 5. Remove `MASTER_KEY_ROTATION_TARGET_KEY_ID`, then set
