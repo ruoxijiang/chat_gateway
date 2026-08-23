@@ -8,6 +8,7 @@ import { handleUiVerifyCode } from "./ui-pairing-handler.js";
 import { handleUiWechatPairingDisclosure } from "./ui-disclosure-handler.js";
 import { handleUiDeleteClient, handleUiRepairClient } from "./ui-client-management-handler.js";
 import { handleUiClientConversations, handleUiConversationMessages } from "./ui-inbox-handler.js";
+import { handleUiAdminRequest } from "./ui-admin-handler.js";
 import { buildApiError } from "@chat-gateway/core";
 import { applyEdgeProtections } from "./edge-protection.js";
 import { handleAuthorizedRequest, handleRequest, jsonError } from "./router.js";
@@ -83,6 +84,26 @@ export default {
     const uiMessages = /^\/_internal\/ui\/conversations\/([^/]+)\/messages$/.exec(path);
     if (uiMessages) {
       try { return handleUiConversationMessages(request, env, decodeURIComponent(uiMessages[1]!)); } catch {
+        return jsonError(404, buildApiError("not_found", {}).body);
+      }
+    }
+    const uiAdminUsers = path === "/_internal/ui/admin/users";
+    if (uiAdminUsers) return handleUiAdminRequest(request, env, "/v1/admin/users", "admin:metadata");
+    const uiAdminClients = /^\/_internal\/ui\/admin\/users\/([^/]+)\/clients$/.exec(path);
+    if (uiAdminClients) {
+      try { return handleUiAdminRequest(request, env, `/v1/admin/users/${encodeURIComponent(decodeURIComponent(uiAdminClients[1]!))}/clients`, "admin:metadata"); } catch {
+        return jsonError(404, buildApiError("not_found", {}).body);
+      }
+    }
+    const uiAdminConversations = /^\/_internal\/ui\/admin\/users\/([^/]+)\/clients\/([^/]+)\/conversations$/.exec(path);
+    if (uiAdminConversations) {
+      try { return handleUiAdminRequest(request, env, `/v1/admin/users/${encodeURIComponent(decodeURIComponent(uiAdminConversations[1]!))}/clients/${encodeURIComponent(decodeURIComponent(uiAdminConversations[2]!))}/conversations`, "admin:content"); } catch {
+        return jsonError(404, buildApiError("not_found", {}).body);
+      }
+    }
+    const uiAdminMessages = /^\/_internal\/ui\/admin\/users\/([^/]+)\/clients\/([^/]+)\/conversations\/([^/]+)\/messages$/.exec(path);
+    if (uiAdminMessages) {
+      try { return handleUiAdminRequest(request, env, `/v1/admin/users/${encodeURIComponent(decodeURIComponent(uiAdminMessages[1]!))}/clients/${encodeURIComponent(decodeURIComponent(uiAdminMessages[2]!))}/conversations/${encodeURIComponent(decodeURIComponent(uiAdminMessages[3]!))}/messages`, "admin:content"); } catch {
         return jsonError(404, buildApiError("not_found", {}).body);
       }
     }

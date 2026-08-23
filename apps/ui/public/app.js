@@ -1,6 +1,7 @@
 import { dashboardRequestPath, dashboardView } from "/dashboard.js";
 import { pairingView } from "/pairing.js";
 import { openPairingEventStream } from "/pairing-stream.js";
+import { collectAdminPages } from "/admin-pagination.js";
 
 /* The deliberately small UI for the Phase-7 session and consent routes.
  * Dynamic values always use textContent (not HTML interpolation): OAuth
@@ -228,6 +229,58 @@ async function renderInbox() {
   } catch (cause) { panel.append(make("p", cause instanceof Error ? cause.message : "The inbox could not be loaded.")); }
 }
 
+async function renderAdmin() {
+  const panel = make("section"); panel.className = "panel";
+  panel.append(make("h1", "Administration"), make("p", "Metadata is available by default. Conversation and message content require a separate, audit-logged action."));
+  app.replaceChildren(panel);
+  try {
+    async function all(path) {
+      return collectAdminPages(async (cursor) => json(await fetch(`${path}${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`)));
+    }
+    const users = await all("/api/admin/users");
+    if (!users.length) { panel.append(make("p", "No users found.")); return; }
+    for (const user of users) {
+      const card = make("article"); card.className = "client-card";
+      card.append(make("h2", user.email));
+      const clients = make("button", "View client metadata"); clients.type = "button";
+      clients.addEventListener("click", async () => {
+        clients.disabled = true;
+        try {
+          const page = await all(`/api/admin/users/${encodeURIComponent(user.id)}/clients`);
+          const list = make("div");
+          for (const client of page) {
+            const clientCard = make("section"); clientCard.append(make("h3", client.label || `${client.platform} client`), make("p", client.status));
+            const conversations = make("button", "View conversations (audited)"); conversations.type = "button";
+            conversations.addEventListener("click", async () => {
+              conversations.disabled = true;
+              try {
+                const conversationPage = await all(`/api/admin/users/${encodeURIComponent(user.id)}/clients/${encodeURIComponent(client.id)}/conversations`);
+                const conversationList = make("div");
+                for (const conversation of conversationPage) {
+                  const row = make("section"); row.append(make("p", conversation.display_name || conversation.external_id));
+                  const messages = make("button", "View message bodies (audited)"); messages.type = "button";
+                  messages.addEventListener("click", async () => {
+                    messages.disabled = true;
+                    try {
+                      const messagePage = await all(`/api/admin/users/${encodeURIComponent(user.id)}/clients/${encodeURIComponent(client.id)}/conversations/${encodeURIComponent(conversation.id)}/messages`);
+                      const body = make("div"); for (const message of messagePage) body.append(make("p", `${message.direction}: ${message.body || `[${message.content_type}]`}`)); row.append(body);
+                    } catch (cause) { messages.disabled = false; row.append(make("p", cause instanceof Error ? cause.message : "Message content could not be loaded.")); }
+                  });
+                  row.append(messages); conversationList.append(row);
+                }
+                clientCard.append(conversationList);
+              } catch (cause) { conversations.disabled = false; clientCard.append(make("p", cause instanceof Error ? cause.message : "Conversations could not be loaded.")); }
+            });
+            clientCard.append(conversations); list.append(clientCard);
+          }
+          card.append(list);
+        } catch (cause) { clients.disabled = false; card.append(make("p", cause instanceof Error ? cause.message : "Client metadata could not be loaded.")); }
+      });
+      card.append(clients); panel.append(card);
+    }
+  } catch (cause) { panel.append(make("p", cause instanceof Error ? cause.message : "Administration is unavailable.")); }
+}
+
 function renderLogin() {
   const query = new URL(location.href).searchParams;
   const returnTo = safeReturnTo(query.get("return_to"));
@@ -319,4 +372,5 @@ if (location.pathname === "/login") renderLogin();
 else if (location.pathname === "/consent") renderConsent();
 else if (new URL(location.href).searchParams.has("pairing_client_id")) renderPairing();
 else if (new URL(location.href).searchParams.has("inbox_client_id")) renderInbox();
+else if (new URL(location.href).searchParams.has("admin")) renderAdmin();
 else renderDashboard();

@@ -438,6 +438,21 @@ export default {
         return jsonError(404, buildApiError("not_found", {}).body);
       }
     }
+    if (url.pathname === "/api/admin/users" && request.method === "GET") {
+      return proxyUiRead(request, env, "/_internal/ui/admin/users");
+    }
+    const adminClients = /^\/api\/admin\/users\/([^/]+)\/clients$/.exec(url.pathname);
+    if (adminClients && request.method === "GET") {
+      try { return proxyUiRead(request, env, `/_internal/ui/admin/users/${encodeURIComponent(decodeURIComponent(adminClients[1]!))}/clients`); } catch { return new Response("not found", { status: 404 }); }
+    }
+    const adminConversations = /^\/api\/admin\/users\/([^/]+)\/clients\/([^/]+)\/conversations$/.exec(url.pathname);
+    if (adminConversations && request.method === "GET") {
+      try { return proxyUiRead(request, env, `/_internal/ui/admin/users/${encodeURIComponent(decodeURIComponent(adminConversations[1]!))}/clients/${encodeURIComponent(decodeURIComponent(adminConversations[2]!))}/conversations`); } catch { return new Response("not found", { status: 404 }); }
+    }
+    const adminMessages = /^\/api\/admin\/users\/([^/]+)\/clients\/([^/]+)\/conversations\/([^/]+)\/messages$/.exec(url.pathname);
+    if (adminMessages && request.method === "GET") {
+      try { return proxyUiRead(request, env, `/_internal/ui/admin/users/${encodeURIComponent(decodeURIComponent(adminMessages[1]!))}/clients/${encodeURIComponent(decodeURIComponent(adminMessages[2]!))}/conversations/${encodeURIComponent(decodeURIComponent(adminMessages[3]!))}/messages`); } catch { return new Response("not found", { status: 404 }); }
+    }
     return new Response("not found", { status: 404 });
   },
 } satisfies ExportedHandler<Env>;

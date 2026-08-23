@@ -640,7 +640,14 @@ what's allowed.
 - **Admin UI**: everything in the user UI, plus a cross-user client
   browser (uses the admin-scoped API, not a separate backend; splits
   `admin:metadata` views from the separate `admin:content` action per
-  §7).
+  §7). The browser reaches those same API-Worker operations through narrow,
+  session-authenticated private bridges because its host-only UI session is
+  not an OAuth bearer token. The bridge verifies `users.is_admin` on every
+  request, exposes metadata and content on distinct routes, and creates no
+  standing content capability: viewing conversations or message bodies is a
+  deliberate action that takes the `admin:content` path and writes the normal
+  append-only audit row. Public `/v1/admin/*` remains OAuth-scoped for
+  programmatic callers; the bridge is not a second admin backend.
 
 **WeChat pairing state machine.** "Re-pair" above is not a single call —
 it's a multi-step, interactive flow the client DO has to drive (§14):

@@ -19,7 +19,7 @@
     // /admin/bootstrap, /account/password `servers:` overrides, not the
     // API Worker). Everything else serves as a plain cached static asset
     // (design-spec.md §4 DEVIATION).
-    "run_worker_first": ["/api/pairing-events", "/api/clients", "/api/clients/*", "/api/conversations/*/messages", "/api/disclosures/wechat-pairing-risk", "/login", "/logout", "/admin/bootstrap", "/account/password", "/consent"]
+    "run_worker_first": ["/api/pairing-events", "/api/clients", "/api/clients/*", "/api/conversations/*/messages", "/api/disclosures/wechat-pairing-risk", "/api/admin/*", "/login", "/logout", "/admin/bootstrap", "/account/password", "/consent"]
   },
 
   // T7.1: SESSIONS KV is the SAME per-environment namespace chat-gateway-api
