@@ -14,6 +14,29 @@ export type InboundParseResult =
  * the only values it can emit. */
 const USER_CONTENT_TYPES = new Set([1, 2, 3, 4, 5]);
 
+/** A URL alone is not a downloadable WeChat attachment. The decryptor also
+ * needs the encrypted-query parameter, AES key, and encryption mode. Reject
+ * incomplete platform items here, before they reach the persistence boundary
+ * and turn an unsupported attachment into a retrying poll failure. */
+function isInboundCdnMedia(value: unknown): value is {
+  full_url: string;
+  encrypt_query_param: string;
+  aes_key: string;
+  encrypt_type: 1;
+} {
+  if (!value || typeof value !== "object") return false;
+  const media = value as {
+    full_url?: unknown;
+    encrypt_query_param?: unknown;
+    aes_key?: unknown;
+    encrypt_type?: unknown;
+  };
+  return typeof media.full_url === "string" &&
+    typeof media.encrypt_query_param === "string" &&
+    typeof media.aes_key === "string" &&
+    media.encrypt_type === 1;
+}
+
 function contentTypeFor(itemType: number): AttachmentContent["type"] | undefined {
   switch (itemType) {
     case 2: return "image";
@@ -58,7 +81,7 @@ export function parseInboundMessage(raw: WeixinInboundMessage, receivedAt: numbe
   const contentType = contentTypeFor(item.type);
   const media = item.type === 2 ? item.image_item?.media : item.file_item?.media;
   const size = item.type === 2 ? item.image_item?.mid_size : item.file_item?.len;
-  if (!contentType || !media?.full_url) return { kind: "ignored", reason: "unsupported_content" };
+  if (!contentType || !isInboundCdnMedia(media)) return { kind: "ignored", reason: "unsupported_content" };
   return {
     kind: "message",
     message: {
