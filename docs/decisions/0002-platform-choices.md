@@ -58,9 +58,13 @@ pnpm --filter @chat-gateway/mcp exec wrangler secret put MCP_ALLOWED_HOSTNAMES -
 
 The MCP endpoint is intended for native MCP clients (agents and IDEs), which do
 not send an `Origin` header. Keep `MCP_ALLOWED_ORIGIN_HOSTNAMES` unset to reject
-all browser-originated requests. If browser-based MCP clients are deliberately
-supported later, set the secret to their comma-separated origin hostnames and
-verify an allow/reject request against the deployed environment:
+all browser-originated requests. `MCP_ALLOWED_ORIGIN_HOSTNAMES` is an inbound
+request guard, not browser support: this Worker deliberately emits no CORS
+headers and does not handle browser preflight. Before browser-based MCP clients
+can be supported, a separately reviewed change must define an exact
+origin/method/header policy and prove a real preflight plus authenticated
+request. Only then may the secret be set to the approved comma-separated origin
+hostnames:
 
 ```sh
 pnpm --filter @chat-gateway/mcp exec wrangler secret put MCP_ALLOWED_ORIGIN_HOSTNAMES --env <environment>

@@ -13,6 +13,7 @@ interface McpEnv {
   // Empty/missing is fail-closed for Host validation.
   MCP_ALLOWED_HOSTNAMES?: string;
   // Browser origins are opt-in; a missing value rejects every Origin header.
+  // This is an inbound guard only — it does not add CORS response headers.
   MCP_ALLOWED_ORIGIN_HOSTNAMES?: string;
 }
 

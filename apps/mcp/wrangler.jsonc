@@ -9,10 +9,10 @@
   // No bindings yet — this Worker holds no business logic and no storage
   // access (design-spec.md §4, CLAUDE.md §6); T9.2 adds the API Worker service
   // binding. Before deploying any environment, set MCP_ALLOWED_HOSTNAMES as a
-  // comma-separated Worker secret. Set MCP_ALLOWED_ORIGIN_HOSTNAMES only for
-  // browser origins deliberately supported by the MCP endpoint; omitting it
-  // rejects every Origin header. The T9.1 request guard fails closed until
-  // those intended policy values are supplied. Named environments remain for
+  // comma-separated Worker secret. Set MCP_ALLOWED_ORIGIN_HOSTNAMES only to
+  // constrain an origin after explicit browser CORS support has landed;
+  // omitting it rejects every Origin header. The T9.1 request guard fails
+  // closed until those intended policy values are supplied. Named environments remain for
   // deploy-naming consistency
   // with the other two Workers (docs/decisions/0002 environments).
   "env": {
