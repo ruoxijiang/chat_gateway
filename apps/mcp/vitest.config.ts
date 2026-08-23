@@ -14,6 +14,18 @@ export default defineConfig({
           MCP_ALLOWED_HOSTNAMES: "example.com",
           MCP_ALLOWED_ORIGIN_HOSTNAMES: "console.example.test",
         },
+        // Deployment uses the real API Worker service binding from
+        // wrangler.jsonc. Miniflare cannot resolve that deployed Worker by
+        // name, so this local service seam provides the same Fetcher shape.
+        serviceBindings: {
+          API: async (request: Request) => {
+            const url = new URL(request.url);
+            if (request.method === "GET" && url.pathname === "/v1/clients") {
+              return Response.json({ data: [], next_cursor: null, has_more: false });
+            }
+            return Response.json({ error: { code: "not_found" } }, { status: 404 });
+          },
+        },
       },
     })),
   ],

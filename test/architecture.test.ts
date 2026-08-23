@@ -1,4 +1,5 @@
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { cruise, type IFlattenedRuleSet } from "dependency-cruiser";
 import { beforeAll, describe, expect, it } from "vitest";
 import { architectureRuleSet } from "./architecture-rules.mjs";
@@ -39,6 +40,13 @@ async function violationsIn(dirs: string[]) {
   );
   const output = typeof result.output === "string" ? JSON.parse(result.output) : result.output;
   return output.summary.violations as Array<{ rule: { name: string }; from: string; to: string }>;
+}
+
+function sourceTextRecursively(dir: string): string {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name);
+    return entry.isDirectory() ? [sourceTextRecursively(path)] : entry.name.endsWith(".ts") ? [readFileSync(path, "utf8")] : [];
+  }).join("\n");
 }
 
 describe("workspace import boundaries (fixtures — the red)", () => {
@@ -87,5 +95,15 @@ describe("workspace import boundaries (real workspace — the green)", () => {
     // write.
     const violations = await violationsIn(["apps", "packages", "contracts", "migrations"]);
     expect(violations).toEqual([]);
+  });
+
+  it("keeps MCP scope-blind and limited to typed REST proxy dependencies", () => {
+    const source = sourceTextRecursively("apps/mcp/src");
+    // `TOOLS` carries contract metadata, including a scope annotation for
+    // documentation. The Worker may register it, but must never import the
+    // auth table or use scope helpers to interpret that metadata: API owns
+    // all authorization decisions (design-spec.md §4/§9, CLAUDE.md §6).
+    expect(source).not.toMatch(/@chat-gateway\/core|@chat-gateway\/contracts\/auth/);
+    expect(source).not.toMatch(/ROUTE_SCOPE_TABLE|routeScopeEntry|scopeFor|ALL_SCOPES|scopesFromToken|getRequestGrant/);
   });
 });

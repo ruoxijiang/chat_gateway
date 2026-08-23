@@ -50,6 +50,19 @@ describe("wrangler bindings-check (real apps — the green)", () => {
       expect(effectiveVars(config, env).ILINK_APP_ID).toBeTruthy();
     }
   });
+
+  it("apps/mcp: exposes only its API Worker service binding in every environment", () => {
+    const config = loadWranglerConfig("apps/mcp/wrangler.jsonc");
+    for (const env of environmentNames(config)) {
+      // Service bindings are intentionally separate from the resource-binding
+      // categories bindingNamesFor() audits above. MCP must have neither D1,
+      // KV, R2, Queue, nor DO access.
+      expect(bindingNamesFor(config.env[env])).toEqual([]);
+      expect(config.env[env].services).toEqual([
+        { binding: "API", service: `chat-gateway-api-${env}` },
+      ]);
+    }
+  });
 });
 
 describe("wrangler bindings-check (fixtures — the red)", () => {

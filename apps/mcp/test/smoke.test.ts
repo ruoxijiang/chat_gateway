@@ -91,4 +91,23 @@ describe("chat-gateway MCP server (T9.1)", () => {
       expect(tool).not.toHaveProperty("scope");
     }
   });
+
+  it("dispatches a tool through the API service binding with the caller's bearer token", async () => {
+    const response = await SELF.fetch(
+      mcpRequest("tools/call", {
+        name: "list_clients",
+        arguments: { limit: 2 },
+      }, { headers: { Authorization: "Bearer opaque-token" } }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(await readMcpResponse(response)).toMatchObject({
+      jsonrpc: "2.0",
+      id: 1,
+      result: {
+        content: [{ type: "text", text: JSON.stringify({ data: [], next_cursor: null, has_more: false }) }],
+        structuredContent: { data: [], next_cursor: null, has_more: false },
+      },
+    });
+  });
 });

@@ -9,6 +9,9 @@ import {
 import { TOOLS, type JsonSchemaObject } from "@chat-gateway/contracts/mcp-tools";
 
 interface McpEnv {
+  // The sole operational binding. The API Worker owns authentication,
+  // authorization, validation, persistence, and every business rule.
+  API: Fetcher;
   // Comma-separated hostnames, provisioned per deployment as Worker secrets.
   // Empty/missing is fail-closed for Host validation.
   MCP_ALLOWED_HOSTNAMES?: string;
@@ -29,20 +32,96 @@ function toSdkJsonSchema(schema: JsonSchemaObject): JsonSchemaType {
   return schema as JsonSchemaType;
 }
 
-function notImplementedToolCall() {
-  return {
-    isError: true,
-    content: [{ type: "text" as const, text: "Tool execution is not available until T9.2." }],
+type ToolName = (typeof TOOLS)[number]["name"];
+type ToolArguments = Record<string, unknown>;
+
+const API_ORIGIN = "https://chat-gateway-api.internal";
+
+/**
+ * The MCP transport's one intentional translation boundary. It changes only
+ * where HTTP transport information lives: MCP arguments become REST path,
+ * query, JSON, header, or multipart fields. It never interprets a token,
+ * checks a scope, or decides whether a request is allowed.
+ */
+export function restRequestForTool(
+  name: ToolName,
+  args: ToolArguments,
+  authorization: string | null,
+): Request {
+  const headers = new Headers({ Accept: "application/json" });
+  if (authorization !== null) headers.set("Authorization", authorization);
+
+  const query = (path: string, keys: readonly string[]) => {
+    const url = new URL(path, API_ORIGIN);
+    for (const key of keys) {
+      const value = args[key];
+      if (value !== undefined) url.searchParams.set(key, String(value));
+    }
+    return url;
   };
+  const id = encodeURIComponent(String(args.id));
+
+  switch (name) {
+    case "list_clients":
+      return new Request(query("/v1/clients", ["cursor", "limit"]), { headers });
+    case "list_conversations":
+      return new Request(query(`/v1/clients/${id}/conversations`, ["cursor", "limit", "refresh"]), { headers });
+    case "list_messages":
+      return new Request(query(`/v1/conversations/${id}/messages`, ["cursor", "limit"]), { headers });
+    case "list_contacts":
+      return new Request(query(`/v1/conversations/${id}/contacts`, ["cursor", "limit"]), { headers });
+    case "send_message": {
+      headers.set("Content-Type", "application/json");
+      headers.set("Idempotency-Key", String(args.idempotency_key));
+      return new Request(new URL(`/v1/conversations/${id}/messages`, API_ORIGIN), {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ content: args.content }),
+      });
+    }
+    case "upload_media": {
+      const bytes = Uint8Array.from(atob(String(args.file)), (character) => character.charCodeAt(0));
+      const form = new FormData();
+      form.set("client_id", String(args.client_id));
+      form.set(
+        "file",
+        new Blob([bytes], { type: typeof args.content_type === "string" ? args.content_type : "application/octet-stream" }),
+        "upload",
+      );
+      return new Request(new URL("/v1/media", API_ORIGIN), { method: "POST", headers, body: form });
+    }
+  }
 }
 
-function createServer(): McpServer {
+/** Calls the REST endpoint and projects its exact JSON body into MCP result
+ * content. API failures remain API failures; MCP adds only `isError` because
+ * its tool-result envelope has no HTTP status field. */
+export async function executeTool(
+  env: Pick<McpEnv, "API">,
+  name: ToolName,
+  args: ToolArguments,
+  authorization: string | null,
+) {
+  const response = await env.API.fetch(restRequestForTool(name, args, authorization));
+  const text = await response.text();
+  let body: unknown;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    // The API contract specifies JSON for every response. Preserve a broken
+    // upstream body rather than inventing an MCP-specific error vocabulary.
+    body = text;
+  }
+  const content = [{ type: "text" as const, text: typeof body === "string" ? body : JSON.stringify(body) }];
+  return response.ok ? { content, structuredContent: body } : { isError: true, content };
+}
+
+function createServer(env: McpEnv, request: Request | undefined): McpServer {
   const server = new McpServer({ name: "chat-gateway-mcp", version: "0.0.0" });
 
   // Each request receives a new server from createMcpHandler, so this Worker
   // remains stateless. Registering the contract schemas directly makes the
-  // SDK's tools/list response the C1.6 wire projection. T9.2 replaces these
-  // placeholders with one-to-one REST proxies that forward bearer tokens.
+  // SDK's tools/list response the C1.6 wire projection.
   for (const tool of TOOLS) {
     server.registerTool(
       tool.name,
@@ -51,14 +130,28 @@ function createServer(): McpServer {
         inputSchema: fromJsonSchema(toSdkJsonSchema(tool.inputSchema)),
         outputSchema: fromJsonSchema(toSdkJsonSchema(tool.outputSchema)),
       },
-      notImplementedToolCall,
+      (args) => executeTool(
+        env,
+        tool.name,
+        args as ToolArguments,
+        request?.headers.get("authorization") ?? null,
+      ),
     );
   }
 
   return server;
 }
 
-const handler = createMcpHandler(createServer);
+const handlers = new WeakMap<McpEnv, ReturnType<typeof createMcpHandler>>();
+
+function handlerFor(env: McpEnv) {
+  let handler = handlers.get(env);
+  if (!handler) {
+    handler = createMcpHandler(({ requestInfo }) => createServer(env, requestInfo));
+    handlers.set(env, handler);
+  }
+  return handler;
+}
 
 export default {
   fetch(request: Request, env: McpEnv): Promise<Response> {
@@ -66,6 +159,6 @@ export default {
       hostHeaderValidationResponse(request, configuredHostnames(env.MCP_ALLOWED_HOSTNAMES)) ??
       originValidationResponse(request, configuredHostnames(env.MCP_ALLOWED_ORIGIN_HOSTNAMES));
     if (rejected) return Promise.resolve(rejected);
-    return handler.fetch(request);
+    return handlerFor(env).fetch(request);
   },
 } satisfies ExportedHandler<McpEnv>;
