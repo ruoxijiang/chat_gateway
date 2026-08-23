@@ -42,6 +42,19 @@ previous visible-decay window. The WeChat chat-header subtitle did not return
 and no re-pair was needed. This is a live confirmation of the independent
 presence refresh; persisted poll health remains the operational authority.
 
+### Four-hour observation — 2026-08-23 16:58 UTC
+
+- The client remained `connected`, with zero consecutive failures and no last
+  error; its successful-poll and health timestamps advanced to 16:58 UTC.
+- Inbound persistence remained five rows with five distinct non-null platform
+  message identifiers, so no duplicate persisted delivery is present in the
+  observed history. No new inbound record arrived after the completed R2
+  recovery drill.
+- The alert-delivery record remains the pre-existing `dlq_depth` baseline.
+  Scheduled monitor logs continued to suppress that duplicate condition; no
+  additional alert delivery or Worker/DO exception was observed in the
+  inspected interval.
+
 ## Observation protocol
 
 Every four hours during the 24-hour window, record only these non-sensitive
@@ -72,9 +85,6 @@ are not substituted for the 24-hour observation:
   structured error was recorded, no platform message was sent, and the next
   alarm completed under the normal deployment with the client still
   `connected`, zero consecutive failures, and no recorded platform error.
-- The analogous staging-only R2 inbound-media write check is still pending.
-  It fails before any R2 write and relies on the next poll to retry the same
-  harmless inbound image; it does not remove or disable the bucket.
 - At 14:51 UTC, an operator-supplied attachment included a URL but not the
   complete encrypted CDN descriptor required by WeChat media decryption. The
   old parser accepted it too far and produced two transient poll failures;
