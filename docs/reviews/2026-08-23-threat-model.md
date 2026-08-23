@@ -5,7 +5,8 @@
 
 This is the written T12.2 review. It maps each §12 security claim to a
 specific, currently passing automated check. It does not claim that an
-unreviewed production deployment has occurred; live drills remain T12.1/T12.4.
+unreviewed production deployment has occurred. T12.1's staging drill completed
+on 2026-08-23; T12.4 remains pending.
 
 | §12 claim | Evidence | Result |
 | --- | --- | --- |
@@ -23,10 +24,10 @@ unreviewed production deployment has occurred; live drills remain T12.1/T12.4.
 - The WeChat ToS/app-ID viability ruling and the real-account ban risk remain
   operational, not test-solvable. Follow `docs/decisions/0001-ilink-viability.md`
   and the pairing disclosure process before onboarding users.
-- T12.1 must run an actual staging key-rotation drill, and T12.4 must run the
-  planned 25-client soak/failure injection. Neither is inferred from the unit
-  suite.
+- T12.1's actual staging key-rotation drill completed with one `v2` client,
+  clean encryption parity, and a post-rotation inbound-poll smoke check; see
+  `docs/runbooks/key-rotation.md`. T12.4 still requires the planned 25-client
+  soak/failure injection and is not inferred from the unit suite.
 - Alert email configuration is code-complete, but Queue/Analytics monitoring
   remains inactive until the least-privilege `ALERT_METRICS_API_TOKEN` Worker
   secret is installed as documented in `docs/runbooks/alerts.md`.
-
