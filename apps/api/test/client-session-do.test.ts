@@ -1439,6 +1439,15 @@ describe("eviction survival (discard the instance via evictDurableObject, re-ent
     expect(result.ok).toBe(false);
     if (result.ok) throw new Error("unreachable");
     expect(result.error.code).toBe("pairing_session_not_found");
+
+    // The original live session is intentionally heap-only, but its
+    // serialised snapshot must not make the user wait out the old five-minute
+    // TTL before starting a replacement attempt after eviction.
+    await injectMockAdapter(stub, { pairingOutcome: "success" });
+    const replacement = await stub.beginPairing({ clientId, initiatedByUserId: userId });
+    expect(replacement.ok).toBe(true);
+    if (!replacement.ok) throw new Error("unreachable");
+    expect(replacement.pairingSessionId).not.toBe(begin.pairingSessionId);
   });
 });
 

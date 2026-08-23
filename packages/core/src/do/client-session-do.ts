@@ -264,6 +264,11 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
   // Heap-only state (design-spec/wire.ts: cannot survive eviction, and this
   // is deliberate, not a gap — see pairing-registry.ts's header).
   private readonly pairingRegistry = new InMemoryPairingRegistry();
+  /** A synchronous beginPairing reservation exists before adapter.beginPairing
+   * can yield a live PairingSession into the registry. It is heap-only on
+   * purpose: its absence after eviction is what distinguishes an orphaned
+   * persisted snapshot (safe to replace) from a concurrent live start. */
+  private pairingStartInFlight: string | undefined;
   private latestPairingEvent: PairingEvent | undefined;
   private readonly pairingSubscribers = new Set<(event: PairingEvent) => void>();
   /** Several RPC continuations can observe an expired snapshot while
@@ -1716,28 +1721,39 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     // treated as abandoned — no terminal event ever arrived to clean it up
     // (T5.2's job, not this skeleton's) — and is superseded so a fresh
     // attempt can start.
-    if (this.pairingSnapshot && this.pairingSnapshot.expiresAt > Date.now()) {
+    const activePairingSession = this.pairingSnapshot
+      ? this.pairingRegistry.get(this.pairingSnapshot.pairingSessionId)
+      : undefined;
+    if (
+      this.pairingSnapshot
+      && this.pairingSnapshot.expiresAt > Date.now()
+      && (activePairingSession || this.pairingStartInFlight === this.pairingSnapshot.pairingSessionId)
+    ) {
       return errResult(
         "client_wrong_state",
         false,
         "a pairing attempt is already in progress for this client",
       );
     }
+    // PairingSession is deliberately heap-only. After a DO eviction its
+    // serialisable snapshot remains, but its registry entry does not; treat
+    // that snapshot as abandoned so the owner can re-pair immediately instead
+    // of being locked out until the old five-minute TTL elapses.
     const abandonedSnapshot = this.pairingSnapshot;
     const pairingSessionId = crypto.randomUUID();
     const expiresAt = Date.now() + PAIRING_TTL_MS;
     this.pairingSnapshot = { pairingSessionId, expiresAt, initiatedByUserId: args.initiatedByUserId };
+    this.pairingStartInFlight = pairingSessionId;
     // --- everything above this line is synchronous; the reservation is now
     // visible to any concurrent beginPairing() call before this one's first
     // `await` below. ---
 
     if (abandonedSnapshot) {
-      const abandonedSession = this.pairingRegistry.get(abandonedSnapshot.pairingSessionId);
       this.pairingRegistry.delete(abandonedSnapshot.pairingSessionId);
-      // The snapshot can only be abandoned after its TTL. Do not leave its
-      // single-pass iterator waiting on a verify-code promise while the new
-      // attempt is active.
-      void abandonedSession?.abort();
+      // An expired snapshot or an eviction-orphaned live session must not
+      // leave its single-pass iterator waiting while the replacement attempt
+      // is active.
+      void activePairingSession?.abort();
     }
     await this.ctx.storage.put("pairingSnapshot", this.pairingSnapshot);
 
@@ -1750,10 +1766,12 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
       // block retries.
       this.pairingSnapshot = undefined;
       await this.ctx.storage.delete("pairingSnapshot");
+      if (this.pairingStartInFlight === pairingSessionId) this.pairingStartInFlight = undefined;
       return errResult("platform_rejected", true, detailFromError(e));
     }
 
     this.pairingRegistry.set(pairingSessionId, session);
+    if (this.pairingStartInFlight === pairingSessionId) this.pairingStartInFlight = undefined;
 
     // Pull the first event ourselves before returning, so latestPairingEvent
     // (subscribePairing()'s snapshot source) is never undefined for a
