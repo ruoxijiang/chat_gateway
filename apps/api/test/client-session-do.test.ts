@@ -1083,6 +1083,32 @@ describe("beginPairing / submitVerifyCode / subscribePairing", () => {
     expect(health.health.status).toBe("connected");
   });
 
+  it("allows re-pairing to replace an unreadable prior credential", async () => {
+    await seedClient({ key_id: "retired-key" });
+    const stub = stubFor(clientId);
+    const firstAdapter = Object.assign(new MockAdapter({ pairingOutcome: "success" }), {
+      restoreStoredCredentials: async () => { throw new Error("old credential must not be restored for pairing"); },
+    });
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => {
+      instance.configureAdapterFactory(() => firstAdapter);
+    });
+    // Establish the DO identity with an existing pairing attempt, then
+    // simulate its eviction. This is the state from which the dashboard
+    // reads health before offering a replacement pairing attempt.
+    await expect(stub.beginPairing({ clientId, initiatedByUserId: userId })).resolves.toMatchObject({ ok: true });
+    await evictDurableObject(stub);
+    const resumedAdapter = Object.assign(new MockAdapter({ pairingOutcome: "success" }), {
+      restoreStoredCredentials: async () => { throw new Error("health and pairing must not restore the old credential"); },
+    });
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => {
+      instance.configureAdapterFactory(() => resumedAdapter);
+    });
+    // The UI reads health before showing its Re-pair action; this must not
+    // try to decrypt the very credential the user is replacing.
+    await expect(stub.getHealth({ clientId })).resolves.toMatchObject({ ok: true });
+    await expect(stub.beginPairing({ clientId, initiatedByUserId: userId })).resolves.toMatchObject({ ok: true });
+  });
+
   it("closes a reconnect immediately when its snapshot is already terminal", async () => {
     await seedClient();
     const stub = stubFor(clientId);
@@ -1823,6 +1849,83 @@ describe("alarm() — demand-scaled poll loop (T3.3, design-spec §4.1/§4.2)", 
     expect(after.incarnation).toBe(2);
 
     expect(delivered).toEqual(cycles.map((_, i) => `wx-msg-alarm-${i}`));
+  });
+
+  it("restores encrypted platform credentials before an alarm poll after eviction", async () => {
+    const keyRing = { v1: generateMasterKeyMaterial() };
+    const credential = await encryptCredential("restored-bot-token", keyRing, "v1");
+    await seedClient({
+      credential_blob: Uint8Array.from(credential.blob).buffer,
+      key_id: credential.keyId,
+      base_url: "https://restored.ilink.example",
+      allow_from: JSON.stringify(["owner-1"]),
+    });
+    const stub = stubFor(clientId);
+    const initialAdapter = new MockAdapter();
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => {
+      instance.configureAdapterFactory(() => initialAdapter);
+      instance.setMediaKeyRingForTesting(keyRing);
+    });
+    await expect(stub.connectClient({ clientId, reason: "user_request" })).resolves.toMatchObject({ ok: true });
+    await evictDurableObject(stub);
+
+    const restored: Array<{ secret: string; baseUrl?: string; allowFrom?: string[] }> = [];
+    const resumedAdapter = Object.assign(new MockAdapter(), {
+      restoreStoredCredentials: async (credentials: { secret: string; baseUrl?: string; allowFrom?: string[] }) => {
+        restored.push(credentials);
+      },
+    });
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => {
+      instance.configureAdapterFactory(() => resumedAdapter);
+      instance.setMediaKeyRingForTesting(keyRing);
+    });
+
+    await expect(runDurableObjectAlarm(stub)).resolves.toBe(true);
+    expect(restored).toEqual([{ secret: "restored-bot-token", baseUrl: "https://restored.ilink.example", allowFrom: ["owner-1"] }]);
+  });
+
+  it("waits for an in-flight old-token restore before beginning a replacement pairing", async () => {
+    const keyRing = { v1: generateMasterKeyMaterial() };
+    const credential = await encryptCredential("old-bot-token", keyRing, "v1");
+    await seedClient({ credential_blob: Uint8Array.from(credential.blob).buffer, key_id: credential.keyId });
+    const stub = stubFor(clientId);
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => {
+      instance.configureAdapterFactory(() => new MockAdapter());
+      instance.setMediaKeyRingForTesting(keyRing);
+    });
+    await expect(stub.connectClient({ clientId, reason: "user_request" })).resolves.toMatchObject({ ok: true });
+    await evictDurableObject(stub);
+
+    let restoreStarted!: () => void;
+    const restoringStarted = new Promise<void>((resolve) => { restoreStarted = resolve; });
+    let releaseRestore!: () => void;
+    const restoreGate = new Promise<void>((resolve) => { releaseRestore = resolve; });
+    const resumedAdapter = Object.assign(new MockAdapter({ pairingOutcome: "success" }), {
+      restoreStoredCredentials: async () => {
+        restoreStarted();
+        await restoreGate;
+      },
+    });
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => {
+      instance.configureAdapterFactory(() => resumedAdapter);
+      instance.setMediaKeyRingForTesting(keyRing);
+    });
+
+    await runInDurableObject<ClientSessionDO, void>(stub, async (instance) => {
+      const alarm = instance.alarm();
+      await restoringStarted;
+      let rePairSettled = false;
+      const rePair = instance.beginPairing({ clientId, initiatedByUserId: userId }).then((result) => {
+        rePairSettled = true;
+        return result;
+      });
+      await Promise.resolve();
+      expect(rePairSettled).toBe(false);
+
+      releaseRestore();
+      await expect(alarm).resolves.toBeUndefined();
+      await expect(rePair).resolves.toMatchObject({ ok: true });
+    });
   });
 
   it("registerInterest() landing mid-firing is not clobbered by that firing's own end-of-loop re-arm (round-1 review regression)", async () => {

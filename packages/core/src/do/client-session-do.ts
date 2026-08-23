@@ -26,7 +26,6 @@ import type {
   OutboundContent,
   Platform,
   PlatformAdapter,
-  StoredAdapterCredentials,
 } from "@chat-gateway/contracts/adapter";
 import type { PairingEvent } from "@chat-gateway/contracts/pairing-events";
 import type {
@@ -81,6 +80,7 @@ import {
   updateClientStatus,
   updateAttachmentPlatformRef,
 } from "../db/repository.js";
+import type { ClientRow } from "../db/schema-types.js";
 import { decrypt, rotateCredentialKey } from "../crypto/decrypt.js";
 import { encryptCredential } from "../crypto/encrypt.js";
 import { currentKeyIdFromWorkerSecrets, keyRingFromWorkerSecrets, type KeyRing } from "../crypto/key-ring.js";
@@ -284,6 +284,15 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
    * single-flight so subscribers never receive duplicate `failed` events. */
   private pairingExpiryInFlight: Promise<boolean> | undefined;
   private adapter: PlatformAdapter | undefined;
+  /** A capability/health read may create an adapter without decrypting an
+   * unhealthy credential so the owner can re-pair. Authenticated operations
+   * hydrate it lazily before use. */
+  private adapterCredentialsRestored = false;
+  /** A credential restore can decrypt asynchronously. A re-pair waits for a
+   * pre-existing restore before it installs a replacement token, preventing
+   * an older restore from winning that race afterward. */
+  private adapterCredentialRestoreInFlight: Promise<void> | undefined;
+  private adapterCredentialGeneration = 0;
   /** Async platform selection reads D1. Keep that whole creation path
    * single-flight so concurrent RPC continuations never subscribe two
    * adapters to the same client session. */
@@ -395,6 +404,9 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
   configureAdapterFactory(factory: (platform: Platform) => PlatformAdapter): void {
     this.adapterFactory = factory;
     this.adapter = undefined;
+    this.adapterCredentialsRestored = false;
+    this.adapterCredentialRestoreInFlight = undefined;
+    this.adapterCredentialGeneration += 1;
     this.adapterInitialization = undefined;
   }
 
@@ -621,17 +633,23 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
   /** Select from the client row's persisted platform, never from a route
    * parameter or a default. This is the composition boundary that prevents a
    * future platform row from silently speaking WeChat's protocol. */
-  private async getOrCreateAdapter(): Promise<PlatformAdapter> {
-    if (this.adapter) return this.adapter;
-    if (this.adapterInitialization) return this.adapterInitialization;
-
-    const initializing = this.initializeAdapter();
-    this.adapterInitialization = initializing;
-    try {
-      return await initializing;
-    } finally {
-      if (this.adapterInitialization === initializing) this.adapterInitialization = undefined;
+  private async getOrCreateAdapter(options: { restoreCredentials?: boolean } = {}): Promise<PlatformAdapter> {
+    let adapter: PlatformAdapter;
+    if (this.adapter) {
+      adapter = this.adapter;
+    } else if (this.adapterInitialization) {
+      adapter = await this.adapterInitialization;
+    } else {
+      const initializing = this.initializeAdapter();
+      this.adapterInitialization = initializing;
+      try {
+        adapter = await initializing;
+      } finally {
+        if (this.adapterInitialization === initializing) this.adapterInitialization = undefined;
+      }
     }
+    if (options.restoreCredentials ?? true) await this.ensureAdapterCredentialsRestored(adapter);
+    return adapter;
   }
 
   private async initializeAdapter(): Promise<PlatformAdapter> {
@@ -661,6 +679,59 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
       });
     });
     return adapter;
+  }
+
+  private async ensureAdapterCredentialsRestored(adapter: PlatformAdapter): Promise<void> {
+    if (this.adapterCredentialsRestored) return;
+    if (this.adapterCredentialRestoreInFlight) return this.adapterCredentialRestoreInFlight;
+    if (!this.clientId) throw new Error("adapter credential restore requested before a client id was established");
+    const generation = this.adapterCredentialGeneration;
+    const restoring = (async () => {
+      const client = await getClient(this.env.DB, this.clientId!);
+      if (!client) throw new Error("adapter credential restore requested for an unknown client");
+      // A new pairing has no persisted token until confirmation. Leave the
+      // flag clear so the first authenticated operation after confirmation
+      // reads the fresh durable token instead of assuming this empty state.
+      if (!client.credential_blob || !client.key_id) return;
+      const restored = await this.restoreAdapterCredentials(adapter, client, generation);
+      if (restored && generation === this.adapterCredentialGeneration) this.adapterCredentialsRestored = true;
+    })();
+    this.adapterCredentialRestoreInFlight = restoring;
+    try {
+      await restoring;
+    } finally {
+      if (this.adapterCredentialRestoreInFlight === restoring) this.adapterCredentialRestoreInFlight = undefined;
+    }
+  }
+
+  private async restoreAdapterCredentials(
+    adapter: PlatformAdapter,
+    client: ClientRow,
+    generation: number,
+  ): Promise<boolean> {
+    if (!adapter.restoreStoredCredentials) return true;
+    if (!client.credential_blob || !client.key_id) return false;
+    const blob: EncryptedBlob = { ciphertext: new Uint8Array(client.credential_blob), keyId: client.key_id };
+    const secret = await decrypt(blob.ciphertext, blob.keyId, this.mediaKeyRing());
+    if (generation !== this.adapterCredentialGeneration) return false;
+    let allowFrom: string[] = [];
+    try {
+      const parsed: unknown = JSON.parse(client.allow_from);
+      if (Array.isArray(parsed)) allowFrom = parsed.filter((value): value is string => typeof value === "string");
+    } catch {
+      throw new Error("client allow_from is malformed");
+    }
+    await adapter.restoreStoredCredentials({ secret, baseUrl: client.base_url ?? undefined, allowFrom });
+    return generation === this.adapterCredentialGeneration;
+  }
+
+  private async invalidateAdapterCredentialRestoreForPairing(): Promise<void> {
+    this.adapterCredentialsRestored = false;
+    this.adapterCredentialGeneration += 1;
+    // Re-pair is a recovery path. A failed old-key restore must not block it,
+    // but a successful one must finish before pairing can put a new token in
+    // this adapter's transport.
+    await this.adapterCredentialRestoreInFlight?.catch(() => undefined);
   }
 
   /** T3.4: `InboundEventEnvelope.userId` is denormalised onto every
@@ -1093,22 +1164,10 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
       await this.ctx.storage.put("userId", row.user_id);
     }
 
-    const adapter = await this.getOrCreateAdapter();
     const blob: EncryptedBlob = { ciphertext: new Uint8Array(row.credential_blob), keyId: row.key_id };
     let status: ClientStatus;
     try {
-      if (adapter.restoreStoredCredentials) {
-        const secret = await decrypt(blob.ciphertext, blob.keyId, this.mediaKeyRing());
-        let allowFrom: string[] = [];
-        try {
-          const parsed: unknown = JSON.parse(row.allow_from);
-          if (Array.isArray(parsed)) allowFrom = parsed.filter((value): value is string => typeof value === "string");
-        } catch {
-          throw new Error("client allow_from is malformed");
-        }
-        const credentials: StoredAdapterCredentials = { secret, baseUrl: row.base_url ?? undefined, allowFrom };
-        await adapter.restoreStoredCredentials(credentials);
-      }
+      const adapter = await this.getOrCreateAdapter();
       status = await adapter.connect(blob);
     } catch (e) {
       return errResult("platform_rejected", true, detailFromError(e));
@@ -1487,7 +1546,10 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
       // cached — a capability set is a property of the platform+adapter,
       // not connection state (openapi.yaml's ClientCapabilities: "Not a D1
       // column — read from the adapter at request time").
-      capabilities: (await this.getOrCreateAdapter()).capabilities,
+      // Health is deliberately readable while a credential is stale or
+      // unavailable: the dashboard needs this response to expose Re-pair.
+      // Capability inspection itself performs no authenticated platform I/O.
+      capabilities: (await this.getOrCreateAdapter({ restoreCredentials: false })).capabilities,
       // Correction (T4.2, wire.ts): the DO's own live pairing-attempt
       // handle, cleared (undefined) once a terminal event lands
       // (consumePairingEvents' finally block) — null on the wire whenever
@@ -1717,6 +1779,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     const conflict = this.clientIdConflict<BeginPairingOk>(args.clientId);
     if (conflict) return conflict;
     await this.establishClientId(args.clientId);
+    await this.invalidateAdapterCredentialRestoreForPairing();
 
     // Clear a prior attempt through the same terminal path an alarm uses.
     // This await is safe: after it settles the synchronous reservation below
@@ -1779,7 +1842,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     await this.ctx.storage.delete("pairingLatestEvent");
     await this.ctx.storage.put("pairingSnapshot", this.pairingSnapshot);
 
-    const adapter = await this.getOrCreateAdapter();
+    const adapter = await this.getOrCreateAdapter({ restoreCredentials: false });
     let session;
     try {
       session = await adapter.beginPairing();
