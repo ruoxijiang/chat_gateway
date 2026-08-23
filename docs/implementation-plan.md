@@ -1665,11 +1665,16 @@ needs a dedicated owner and grows by ~2 weeks (S0.5).
 - **Depends on**: T11.1, T11.2, T6.1.
 
 ### T11.4 [OPS] Cost dashboard and validation
-- **Deliverable**: measured GB-s per active client reported weekly against S0.3's
-  projection, with the pre-committed decision rule (S0.3's 2x / 10x / 0.1x
-  branches) triggering a cadence-ladder or architecture revisit before onboarding
-  more clients. **Not a `[BUILD]` task** — it is a measurement with a decision
-  rule, and v1 mislabelled it; loop-exempt, the written report is the review.
+- **Deliverable**: measured **billed** GB-s per active client reported weekly
+  against S0.3's projection, with the pre-committed decision rule (S0.3's 2x /
+  10x / 0.1x branches) triggering a cadence-ladder or architecture revisit
+  before onboarding more clients. Completed-alarm duration telemetry is useful
+  only as a lower-bound signal: it must be cross-checked against Cloudflare's
+  billed-duration source (or interruption-safe per-cycle accounting) for the
+  same window, with that comparison recorded in the weekly report, before an
+  S0.3 branch can be selected. **Not a `[BUILD]` task** — it is a measurement
+  with a decision rule, and v1 mislabelled it; loop-exempt, the written report
+  is the review.
 - **Implements**: §4.2.
 - **Depends on**: T11.3, T3.3.
 
