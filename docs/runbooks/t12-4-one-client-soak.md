@@ -35,6 +35,13 @@ recorded in this file.
   message identifiers: no duplicate delivery was observed.
 - The operator confirmed receipt of the alert email accepted at 12:55 UTC.
 
+### Presence-refresh smoke — 2026-08-23 14:25 UTC
+
+After the staged T5.6 deployment, the operator left the channel idle past the
+previous visible-decay window. The WeChat chat-header subtitle did not return
+and no re-pair was needed. This is a live confirmation of the independent
+presence refresh; persisted poll health remains the operational authority.
+
 ## Observation protocol
 
 Every four hours during the 24-hour window, record only these non-sensitive
