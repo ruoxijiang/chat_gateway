@@ -67,10 +67,14 @@ are not substituted for the 24-hour observation:
   connected with a successful poll at 12:55:13 UTC.
 - A real iLink `-14` re-authentication state was previously recovered by
   re-pairing, followed by a successful poll and one persisted inbound message.
-- D1 and R2 fault paths have deterministic automated coverage. They are **not
-  yet live-injected** in this one-client run, because a production-only fault
-  switch does not exist and taking D1/R2 away from the sole real client would
-  risk its data. This remains a limitation, not a passing result.
+- At 14:36 UTC, the staging-only, one-shot D1 health-write fault was injected
+  after the ClientSessionDO had safely persisted its own state. The expected
+  structured error was recorded, no platform message was sent, and the next
+  alarm completed under the normal deployment with the client still
+  `connected`, zero consecutive failures, and no recorded platform error.
+- The analogous staging-only R2 inbound-media write check is still pending.
+  It fails before any R2 write and relies on the next poll to retry the same
+  harmless inbound image; it does not remove or disable the bucket.
 
 ## Completion rule
 
@@ -81,7 +85,8 @@ claim separately:
 - observed inbound deduplication;
 - DLQ non-growth relative to its documented nonzero baseline;
 - observed eviction recovery; and
-- unavailable claims (25-client capacity and live D1/R2 fault injection).
+- unavailable claims (25-client capacity and live R2 fault injection, if it
+  has not completed by the end of the observation window).
 
 Do not label the one-client soak as capacity proof. The original 25-client
 exercise is accepted as a **production-expansion gate**: complete it before
