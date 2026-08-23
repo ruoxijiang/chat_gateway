@@ -1,0 +1,72 @@
+# T12.4 — one-client scaled staging soak
+
+## Scope and limitation
+
+This is the maximum live validation currently possible with the single staging
+WeChat account. It exercises one real paired client for 24 hours, but **does
+not** demonstrate the implementation plan's original 25-client capacity
+target. That target remains open until 25 independently paired staging clients
+are available.
+
+No credentials, WeChat identifiers, cursor values, or message contents are
+recorded in this file.
+
+## Start baseline
+
+- **Started:** 2026-08-23 13:01 UTC.
+- **Client population:** one real staging WeChat client.
+- **Health at start:** `connected`; zero consecutive failures; no last error;
+  most recent successful poll at 12:55:13 UTC.
+- **Inbound persistence at start:** one inbound row, one distinct non-null
+  platform message identifier, and therefore no duplicate persisted delivery
+  in the observed history.
+- **Alert-monitor baseline:** the scheduled run at 12:55 UTC successfully
+  queried Queue and Analytics Engine metrics and Cloudflare accepted its alert
+  email. A pre-existing `dlq_depth` alert is tracked as a baseline condition;
+  this soak must not claim an empty DLQ until the specific queued item has been
+  inspected and resolved.
+
+## Observation protocol
+
+Every four hours during the 24-hour window, record only these non-sensitive
+facts from the staging database and logs:
+
+1. client health (`status`, last successful poll time, consecutive failures,
+   and last error code);
+2. inbound-row count versus distinct non-null platform message identifiers;
+3. whether alert-monitor Queue/Analytics collection or email delivery failed;
+4. whether any new Worker/DO exception occurred; and
+5. whether the existing DLQ alert changed or additional DLQ alerts appeared.
+
+The recurring T12.4 observation is attached to this task. A change is an
+incident candidate; it is not silently normalized into the next baseline.
+
+## Fault and eviction evidence
+
+The already-observed staging recovery checks remain part of the evidence but
+are not substituted for the 24-hour observation:
+
+- A Worker deployment reset a live ClientSessionDO at 12:54 UTC; the next
+  alarm completed under the new deployment and the persisted client remained
+  connected with a successful poll at 12:55:13 UTC.
+- A real iLink `-14` re-authentication state was previously recovered by
+  re-pairing, followed by a successful poll and one persisted inbound message.
+- D1 and R2 fault paths have deterministic automated coverage. They are **not
+  yet live-injected** in this one-client run, because a production-only fault
+  switch does not exist and taking D1/R2 away from the sole real client would
+  risk its data. This remains a limitation, not a passing result.
+
+## Completion rule
+
+At 2026-08-24 13:01 UTC, summarize the observation table and classify each
+claim separately:
+
+- one-client health/poll continuity;
+- observed inbound deduplication;
+- DLQ non-growth relative to its documented nonzero baseline;
+- observed eviction recovery; and
+- unavailable claims (25-client capacity and live D1/R2 fault injection).
+
+Do not label T12.4 complete overall unless the original capacity and failure
+injection evidence is supplied later. This document records the constrained
+one-client result truthfully.
