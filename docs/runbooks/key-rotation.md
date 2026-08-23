@@ -59,7 +59,17 @@ re-wraps each encrypted client credential and attachment platform reference.
 
 ## Current deployment status
 
-As of 2026-08-23, the staging API and UI Workers are deployed and the staging
-D1 migrations are applied. No master-key secrets or paired staging clients are
-present yet, so the live drill remains pending. The local regression suite
-proves the re-wrap operation; it is not a substitute for the staging result.
+The staging drill completed on **2026-08-23 at 11:24 UTC**.
+
+- The staging ring retained both `v1` and `v2`; the temporary rotation target
+  was removed after the coordinator completed, and the active key ID is `v2`.
+- Affected client credentials: `v2 = 1`; no encrypted attachment references
+  were present.
+- Encryption-column parity checks: client inconsistencies `0`; attachment
+  inconsistencies `0`.
+- Post-switch smoke result: the re-paired WeChat client remained `connected`,
+  completed a successful poll with zero failures, and persisted an inbound text
+  message under `v2` without a schema migration.
+
+Keep `v1` in the ring through the planned staging observation period. Its
+removal remains a separate, deliberate retirement decision.
