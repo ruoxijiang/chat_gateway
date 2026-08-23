@@ -63,6 +63,11 @@ describe("wrangler bindings-check (real apps — the green)", () => {
         allowed_sender_addresses: [vars.ALERT_FROM],
         allowed_destination_addresses: [vars.ALERT_TO],
       }]);
+      expect(config.env[env].analytics_engine_datasets).toEqual([{
+        binding: "OBSERVABILITY",
+        dataset: vars.ALERT_METRICS_DATASET,
+      }]);
+      expect(config.env[env].triggers).toEqual({ crons: ["*/5 * * * *"] });
     }
   });
 

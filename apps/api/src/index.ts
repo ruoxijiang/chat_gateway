@@ -9,6 +9,7 @@ import { handleUiWechatPairingDisclosure } from "./ui-disclosure-handler.js";
 import { handleUiDeleteClient, handleUiRepairClient } from "./ui-client-management-handler.js";
 import { handleUiClientConversations, handleUiConversationMessages } from "./ui-inbox-handler.js";
 import { handleUiAdminRequest } from "./ui-admin-handler.js";
+import { runAlertMonitor } from "./alert-monitor.js";
 import { buildApiError } from "@chat-gateway/core";
 import { applyEdgeProtections } from "./edge-protection.js";
 import { handleAuthorizedRequest, handleRequest, jsonError } from "./router.js";
@@ -166,5 +167,12 @@ export default {
       return;
     }
     await handleInboundQueueBatch(batch as MessageBatch<string>, env);
+  },
+  async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    // T11.3: the monitoring API token is a Wrangler secret and is deliberately
+    // not represented in the generated Env type. The monitor fails closed for
+    // external metrics until that secret is installed, while D1-backed client
+    // failure alerts remain active.
+    ctx.waitUntil(runAlertMonitor(env as unknown as import("./alert-monitor.js").AlertMonitorEnv));
   },
 } satisfies ExportedHandler<Env>;

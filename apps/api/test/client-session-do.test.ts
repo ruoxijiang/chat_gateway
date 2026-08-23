@@ -181,6 +181,25 @@ describe("connectClient", () => {
   });
 });
 
+describe("T11.3 DO duration telemetry", () => {
+  it("writes an alarm-wall-time sample keyed by the persisted client ID", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    const samples: AnalyticsEngineDataPoint[] = [];
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => {
+      instance.configureAdapterFactory(() => new MockAdapter());
+      instance.setObservabilityForTesting({ writeDataPoint: (sample) => samples.push(sample ?? {}) });
+    });
+    await stub.connectClient({ clientId, reason: "user_request" });
+    await runDurableObjectAlarm(stub);
+    expect(samples).toEqual([expect.objectContaining({
+      indexes: [clientId],
+      blobs: ["do_alarm_duration"],
+      doubles: [expect.any(Number)],
+    })]);
+  });
+});
+
 describe("disconnect", () => {
   it("user_removed transitions status to disconnected", async () => {
     await seedClient();

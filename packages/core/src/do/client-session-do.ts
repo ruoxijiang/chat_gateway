@@ -136,6 +136,10 @@ declare global {
       CLIENT_EVENTS_DLQ: Queue<string>;
       /** Absolute origin for T6.1 lifecycle-webhook deep links. */
       UI_ORIGIN: string;
+      /** T11.3: compact, queryable alarm-wall-time telemetry. The scheduled
+       * monitor queries it to estimate the §4.2 duration trend; it contains
+       * only a gateway client ID, a fixed event name, and a duration. */
+      OBSERVABILITY: AnalyticsEngineDataset;
       /** The owning DO reads a persisted attachment only when a platform
        * requires recipient-bound media preparation immediately before send.
        * The API worker still owns the initial upload/R2 write. */
@@ -329,6 +333,8 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
    * only add an unchecked string key for no benefit. */
   private outboundQueueOverride: Pick<Queue<string>, "send"> | undefined;
   private clientEventsQueueOverride: Pick<Queue<string>, "send"> | undefined;
+  /** Test seam for T11.3's compact DO-duration telemetry. */
+  private observabilityOverride: Pick<AnalyticsEngineDataset, "writeDataPoint"> | undefined;
   /** Test seam for encrypted attachment-reference assertions. Production uses
    * the Worker secret exclusively; tests must not need to mutate `env`. */
   private mediaKeyRingOverride: KeyRing | undefined;
@@ -1538,6 +1544,32 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
    * *next* firing, not this one, is what actually backs off.
    */
   async alarm(): Promise<void> {
+    const startedAt = Date.now();
+    try {
+      await this.runAlarm();
+    } finally {
+      this.recordAlarmDuration(Date.now() - startedAt);
+    }
+  }
+
+  private recordAlarmDuration(durationMs: number): void {
+    // A pairing expiry can fire before the DO has a persisted client identity.
+    // It is not a client polling cost signal, so omit it rather than placing
+    // it in a shared "unknown" bucket that would make the alert un-actionable.
+    if (!this.clientId || durationMs < 0) return;
+    (this.observabilityOverride ?? this.env.OBSERVABILITY).writeDataPoint({
+      indexes: [this.clientId],
+      blobs: ["do_alarm_duration"],
+      doubles: [durationMs],
+    });
+  }
+
+  /** Test-only sink injection; production always writes to the Worker binding. */
+  setObservabilityForTesting(sink: Pick<AnalyticsEngineDataset, "writeDataPoint">): void {
+    this.observabilityOverride = sink;
+  }
+
+  private async runAlarm(): Promise<void> {
     await this.ready;
     if (await this.expirePairingIfDue()) return;
     if (this.pendingReauthEvents.length > 0) {

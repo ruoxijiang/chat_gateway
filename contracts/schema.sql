@@ -32,6 +32,19 @@
 PRAGMA foreign_keys = ON;
 
 -- ============================================================================
+-- alert_deliveries — operator-facing alert delivery deduplication (T11.3)
+-- ============================================================================
+
+CREATE TABLE alert_deliveries (
+  dedupe_key       TEXT PRIMARY KEY,
+  signal           TEXT NOT NULL,
+  last_sent_at     INTEGER NOT NULL,
+  last_message_id  TEXT NOT NULL,
+  claim_token      TEXT,
+  claim_expires_at INTEGER
+);
+
+-- ============================================================================
 -- users
 -- ============================================================================
 

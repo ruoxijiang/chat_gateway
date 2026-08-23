@@ -20,6 +20,7 @@ const BINDING_CATEGORIES = [
   { path: ["kv_namespaces"], nameKey: "binding" },
   { path: ["queues", "producers"], nameKey: "binding" },
   { path: ["send_email"], nameKey: "name" },
+  { path: ["analytics_engine_datasets"], nameKey: "binding" },
 ];
 
 function get(obj, path) {
