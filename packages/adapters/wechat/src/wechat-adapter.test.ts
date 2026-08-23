@@ -90,6 +90,40 @@ describe("WechatAdapter", () => {
     expect(transport.getUpdates).not.toHaveBeenCalled();
   });
 
+  it("injects the staging R2 write fault before an inbound object is persisted", async () => {
+    const transport = makeTransport();
+    (transport.getUpdates as ReturnType<typeof vi.fn>).mockResolvedValue({
+      ret: 0,
+      msgs: [{
+        message_id: 1,
+        from_user_id: "owner",
+        to_user_id: "bot",
+        message_type: 1,
+        message_state: 2,
+        item_list: [{
+          type: 2,
+          image_item: { media: {
+            encrypt_query_param: "query",
+            aes_key: "key",
+            encrypt_type: 1,
+            full_url: "https://cdn.example/download",
+          } },
+        }],
+      }],
+    });
+    const put = vi.fn();
+    const adapter = new WechatAdapter({
+      clientId: "client",
+      transport,
+      inbound: { getAllowFrom: () => new Set(["owner"]), onUnauthorizedDrop: () => undefined, persistCursor: async () => undefined },
+      inboundMedia: { bucket: { put } as unknown as R2Bucket, injectWriteFailureOnce: true },
+      cache: { listConversations: async () => [], listContacts: async () => [] },
+    });
+
+    await expect(adapter.pollOnce(null)).rejects.toThrow("T12.4 injected R2 inbound-media write failure");
+    expect(put).not.toHaveBeenCalled();
+  });
+
   it("uses the injected durable cache for roster reads without touching iLink", async () => {
     const transport = makeTransport();
     const conversations = [{ externalId: "conversation", type: "direct" as const, participantExternalIds: ["owner"] }];
