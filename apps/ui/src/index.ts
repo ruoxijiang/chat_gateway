@@ -121,6 +121,20 @@ export async function proxyConsent(request: Request, env: Pick<Env, "API">): Pro
   }));
 }
 
+export async function proxyVerifyCode(request: Request, env: Pick<Env, "API">, clientId: string): Promise<Response> {
+  const cookies = parseCookies(request);
+  const csrf = checkCsrf(request, cookies);
+  if (!csrf.ok) return csrf.response;
+  const headers = new Headers({ "content-type": "application/json" });
+  const rawSessionCookie = request.headers.get("cookie")?.split(";").map((part) => part.trim()).find((part) => part.startsWith(`${SESSION_COOKIE}=`));
+  if (rawSessionCookie) headers.set("cookie", rawSessionCookie);
+  const csrfHeader = request.headers.get(CSRF_HEADER);
+  if (csrfHeader) headers.set(CSRF_HEADER, csrfHeader);
+  return env.API.fetch(new Request(`https://chat-gateway-api.internal/_internal/ui/clients/${encodeURIComponent(clientId)}/verify-code`, {
+    method: "POST", headers, body: request.body,
+  }));
+}
+
 /** A browser reaches `/consent` from the API Worker's `/authorize` redirect.
  * The UI is the only origin that can see its host-only session cookie, so it
  * owns the unauthenticated hand-off to the login SPA. `return_to` is built
@@ -360,6 +374,14 @@ export default {
     }
     if (url.pathname === "/api/clients" && request.method === "GET") {
       return proxyDashboardClients(request, env);
+    }
+    const verifyMatch = /^\/api\/clients\/([^/]+)\/verify-code$/.exec(url.pathname);
+    if (verifyMatch && request.method === "POST") {
+      try {
+        return proxyVerifyCode(request, env, decodeURIComponent(verifyMatch[1]!));
+      } catch {
+        return new Response("not found", { status: 404 });
+      }
     }
     return new Response("not found", { status: 404 });
   },

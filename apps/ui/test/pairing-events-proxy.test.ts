@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { proxyConsent, proxyPairingEvents } from "../src/index.js";
+import { proxyConsent, proxyPairingEvents, proxyVerifyCode } from "../src/index.js";
 
 describe("UI pairing-events session bridge", () => {
   it("forwards the UI session and resume cursor only through the API service binding", async () => {
@@ -48,5 +48,29 @@ describe("UI pairing-events session bridge", () => {
     expect(forwarded?.headers.get("x-csrf-token")).toBe("browser-readable");
     expect(forwarded?.headers.get("authorization")).toBeNull();
     expect(await forwarded?.json()).toEqual({ consent_id: "opaque-id", approved: true, client_ids: ["client-a"] });
+  });
+
+  it("requires CSRF and forwards only the session/verification payload to the private pairing endpoint", async () => {
+    let forwarded: Request | undefined;
+    const response = await proxyVerifyCode(
+      new Request("https://chat-gateway-ui.example.test/api/clients/client/a/verify-code", {
+        method: "POST", headers: { cookie: "cg_session=opaque; cg_csrf=proof; other=no", "x-csrf-token": "proof" },
+        body: JSON.stringify({ code: "123456", pairing_session_id: "pairing-id" }),
+      }),
+      { API: { fetch: async (request: Request) => { forwarded = request; return new Response(null, { status: 202 }); } } } as unknown as Pick<Env, "API">,
+      "client/a",
+    );
+    expect(response.status).toBe(202);
+    expect(forwarded?.url).toBe("https://chat-gateway-api.internal/_internal/ui/clients/client%2Fa/verify-code");
+    expect(forwarded?.headers.get("cookie")).toBe("cg_session=opaque");
+    expect(forwarded?.headers.get("authorization")).toBeNull();
+    expect(await forwarded?.json()).toEqual({ code: "123456", pairing_session_id: "pairing-id" });
+  });
+
+  it("rejects a verify-code bridge request with a session but no CSRF proof before forwarding", async () => {
+    let called = false;
+    const response = await proxyVerifyCode(new Request("https://ui.test/api/clients/a/verify-code", { method: "POST", headers: { cookie: "cg_session=opaque; cg_csrf=proof" } }), { API: { fetch: async () => { called = true; return new Response(); } } } as unknown as Pick<Env, "API">, "a");
+    expect(response.status).toBe(400);
+    expect(called).toBe(false);
   });
 });

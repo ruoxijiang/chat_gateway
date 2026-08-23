@@ -244,8 +244,9 @@ describe("T7.4 production scope boundary", () => {
     const response = await SELF.fetch(`https://example.com/v1/clients/${clientId}/pairing/events`, {
       headers: { cookie: session.cookie },
     });
-    // T10 owns the streaming handler. Its current per-route placeholder is
-    // proof this reached dispatch only after the session was validated.
+    // This file intentionally clears all handler registrations between its
+    // router-unit cases, so the placeholder is proof auth/ownership reached
+    // dispatch; T10.2's dedicated route test covers the registered stream.
     expect(response.status).toBe(501);
   });
 

@@ -410,10 +410,14 @@ Two distinct auth layers — do not conflate them:
    API validates the session and returns only rows owned by that session's
    user, using the same C1.2 `ClientPage`/`Client` representation as the
    public list route. This is not a new public API surface and is never
-   bearer-authenticated. Pairing SSE keeps its separately documented
-   `oauth2-or-session` exception because `EventSource` cannot send a bearer
-   header. Future UI mutations follow the same private-bridge model and still
-   require the existing CSRF protection.
+   bearer-authenticated. The same rule applies to the browser's private
+   pairing-code bridge (`POST /api/clients/{id}/verify-code` to
+   `/_internal/ui/clients/{id}/verify-code`): it forwards the session and
+   double-submit CSRF proof, and the API validates both ownership and the
+   live pairing handle before it reaches the DO. Pairing SSE keeps its
+   separately documented `oauth2-or-session` exception because `EventSource`
+   cannot send a bearer header. Future UI mutations follow the same
+   private-bridge model and still require the existing CSRF protection.
 
    **Correction from an earlier draft (T7.1, 2026-08-20):** this section had
    nothing to say about CSRF once a session cookie exists, and the gap

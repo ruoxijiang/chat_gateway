@@ -159,7 +159,10 @@ const matrix: ClientGrantCase[] = [
     operationId: "streamPairingEvents",
     inGrant: () => request(`/v1/clients/${grantedClientId}/pairing/events`, { headers: devAuthHeaders(userId, [grantedClientId], ["clients:read"]) }),
     outGrant: () => request(`/v1/clients/${omittedClientId}/pairing/events`, { headers: devAuthHeaders(userId, [], ["clients:read"]) }),
-    inStatus: 501,
+    // The grant is valid but this fixture deliberately has no active
+    // pairing attempt, so the implemented stream route reaches its normal
+    // C1.2 lifecycle error rather than the old T10 placeholder.
+    inStatus: 409,
   },
 ];
 

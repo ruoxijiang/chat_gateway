@@ -23,6 +23,7 @@ import {
   type ClientRow,
 } from "@chat-gateway/core";
 import type { components } from "@chat-gateway/contracts/openapi-types";
+import type { PairingEvent } from "@chat-gateway/contracts/pairing-events";
 import { grantIncludesClient } from "@chat-gateway/core/auth";
 import { buildClientWire, type ClientWire } from "../client-view.js";
 import { getRequestGrant } from "../request-auth.js";
@@ -36,6 +37,52 @@ import {
 import { decodeCursor, encodeCursor } from "../pagination.js";
 import { clientSessionStub, jsonError, registerHandler } from "../router.js";
 import { syncWebhookInterestForUser } from "../webhook-subscriptions.js";
+
+const SSE_ENCODER = new TextEncoder();
+
+function pairingSseFrame(type: PairingEvent["type"], data: string): Uint8Array {
+  return SSE_ENCODER.encode(`event: ${type}\ndata: ${data}\n\n`);
+}
+
+/** C1.5b makes the DO's RPC stream NDJSON so it can cross Workers RPC; the
+ * public streaming contract is SSE. Reframe the same JSON without mapping
+ * its fields, so the C1.5b union remains the one browser-visible shape. */
+function pairingSseStream(snapshot: PairingEvent, events: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> {
+  const reader = events.getReader();
+  const decoder = new TextDecoder();
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(pairingSseFrame(snapshot.type, JSON.stringify(snapshot)));
+      void (async () => {
+        let buffered = "";
+        try {
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buffered += decoder.decode(value, { stream: true });
+            let newline: number;
+            while ((newline = buffered.indexOf("\n")) !== -1) {
+              const line = buffered.slice(0, newline);
+              buffered = buffered.slice(newline + 1);
+              if (line) {
+                // The DO deliberately frames C1.5b events as NDJSON. Read
+                // only the discriminator needed by SSE and preserve the
+                // original JSON bytes for `data:` rather than normalising
+                // timestamps, key order, or future union members.
+                const event = JSON.parse(line) as PairingEvent;
+                controller.enqueue(pairingSseFrame(event.type, line));
+              }
+            }
+          }
+          controller.close();
+        } catch (error) {
+          controller.error(error);
+        }
+      })();
+    },
+    cancel() { return reader.cancel(); },
+  });
+}
 
 registerHandler("listClients", async (request, env) => {
   const auth = getRequestGrant(request);
@@ -215,4 +262,24 @@ registerHandler("submitVerifyCode", async (request, env, params, body) => {
   // openapi.yaml: "202 once the code has been handed to the platform — not
   // the pairing outcome." No response body is specified for this status.
   return new Response(null, { status: 202 });
+});
+
+registerHandler("streamPairingEvents", async (_request, env, params) => {
+  const clientId = params.id!;
+  const stub = clientSessionStub(env, clientId);
+  const health = await stub.getHealth({ clientId });
+  if (!health.ok) return wireErrorResponse(health.error);
+  if (!health.health.pairingSessionId) {
+    const err = buildApiError("no_pairing_in_progress", {});
+    return jsonError(err.status, err.body);
+  }
+  const subscription = await stub.subscribePairing({ clientId, pairingSessionId: health.health.pairingSessionId });
+  if (!subscription.ok) return wireErrorResponse(subscription.error);
+  return new Response(pairingSseStream(subscription.snapshot, subscription.events), {
+    headers: {
+      "content-type": "text/event-stream; charset=utf-8",
+      "cache-control": "no-store",
+      "x-accel-buffering": "no",
+    },
+  });
 });

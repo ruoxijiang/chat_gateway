@@ -1,4 +1,6 @@
 import { dashboardRequestPath, dashboardView } from "/dashboard.js";
+import { pairingView } from "/pairing.js";
+import { openPairingEventStream } from "/pairing-stream.js";
 
 /* The deliberately small UI for the Phase-7 session and consent routes.
  * Dynamic values always use textContent (not HTML interpolation): OAuth
@@ -99,6 +101,46 @@ async function renderDashboard() {
   app.replaceChildren(panel);
 }
 
+function renderPairing() {
+  const params = new URL(location.href).searchParams;
+  const clientId = params.get("pairing_client_id");
+  const pairingSessionId = params.get("pairing_session_id");
+  if (!clientId || !pairingSessionId) { app.replaceChildren(make("p", "This pairing attempt is missing its identifier.")); return; }
+  const panel = make("section"); panel.className = "panel";
+  const title = make("h1", "Preparing pairing");
+  const detail = make("p", "Connecting to WeChat…");
+  const content = make("div");
+  panel.append(title, detail, content); app.replaceChildren(panel);
+  let stream;
+  function render(event) {
+    const view = pairingView(event);
+    title.textContent = view.title; detail.textContent = view.detail; content.replaceChildren();
+    if (view.qrCodeUrl) {
+      // design-spec §11: qrcode_img_content is the QR image URL. Render it
+      // in the pairing view (the link remains an accessible fallback for a
+      // browser that cannot load a cross-origin image).
+      const image = make("img"); image.src = view.qrCodeUrl; image.alt = "WeChat pairing QR code"; image.referrerPolicy = "no-referrer";
+      const link = make("a", "Open pairing QR code"); link.href = view.qrCodeUrl; link.target = "_blank"; link.rel = "noreferrer";
+      content.append(image, link);
+    }
+    if (view.verifyCode) {
+      const form = make("form"); const label = make("label", "Verification code");
+      const input = make("input"); input.name = "code"; input.required = true; input.autocomplete = "one-time-code"; label.append(input);
+      const submit = make("button", "Submit code"); submit.type = "submit"; form.append(label, submit);
+      form.addEventListener("submit", async (e) => { e.preventDefault(); submit.disabled = true; try {
+        await json(await fetch(`/api/clients/${encodeURIComponent(clientId)}/verify-code`, { method: "POST", headers: { "content-type": "application/json", "x-csrf-token": cookie("cg_csrf") || "" }, body: JSON.stringify({ code: input.value, pairing_session_id: pairingSessionId }) }));
+      } catch (cause) { content.append(make("p", cause instanceof Error ? cause.message : "The code could not be submitted.")); submit.disabled = false; } });
+      content.append(form);
+    }
+    if (view.terminal) stream?.close();
+  }
+  stream = openPairingEventStream(clientId, {
+    onEvent: render,
+    onMalformedEvent: () => { detail.textContent = "Pairing data could not be read."; },
+    onReconnect: () => { detail.textContent = "Reconnecting to pairing…"; },
+  });
+}
+
 function renderLogin() {
   const query = new URL(location.href).searchParams;
   const returnTo = safeReturnTo(query.get("return_to"));
@@ -188,4 +230,5 @@ async function renderConsent() {
 
 if (location.pathname === "/login") renderLogin();
 else if (location.pathname === "/consent") renderConsent();
+else if (new URL(location.href).searchParams.has("pairing_client_id")) renderPairing();
 else renderDashboard();

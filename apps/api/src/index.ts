@@ -4,8 +4,10 @@ import { handleClientEventsQueueBatch, isClientEventsQueueBatch } from "./client
 import { dispatchOAuthProtocolRequest, isOAuthProtocolRequest } from "./oauth-provider.js";
 import { handleConsentInternal } from "./consent-handler.js";
 import { handleUiSessionClients } from "./ui-session-handler.js";
+import { handleUiVerifyCode } from "./ui-pairing-handler.js";
+import { buildApiError } from "@chat-gateway/core";
 import { applyEdgeProtections } from "./edge-protection.js";
-import { handleAuthorizedRequest, handleRequest } from "./router.js";
+import { handleAuthorizedRequest, handleRequest, jsonError } from "./router.js";
 // T4.2: side-effect import — this is what actually calls registerHandler()
 // for listClients/createClient/getClient/deleteClient/submitVerifyCode.
 // router.ts stays handler-agnostic (T4.1: "real handlers land … via
@@ -68,6 +70,15 @@ export default {
     const path = new URL(request.url).pathname;
     if (path === "/_internal/consent") return handleConsentInternal(request, env);
     if (path === "/_internal/ui/clients") return handleUiSessionClients(request, env);
+    const uiVerify = /^\/_internal\/ui\/clients\/([^/]+)\/verify-code$/.exec(path);
+    if (uiVerify) {
+      try {
+        return handleUiVerifyCode(request, env, decodeURIComponent(uiVerify[1]!));
+      } catch {
+        const err = buildApiError("not_found", { message: "No such route." });
+        return jsonError(err.status, err.body);
+      }
+    }
     if (isOAuthProtocolRequest(request)) {
       const serializedExchange = await authCodeExchangeStub(request, env, ctx);
       if (serializedExchange) return serializedExchange;

@@ -262,6 +262,10 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
   private readonly pairingRegistry = new InMemoryPairingRegistry();
   private latestPairingEvent: PairingEvent | undefined;
   private readonly pairingSubscribers = new Set<(event: PairingEvent) => void>();
+  /** Several RPC continuations can observe an expired snapshot while
+   * `session.abort()` is awaiting. Make the terminal timeout transition
+   * single-flight so subscribers never receive duplicate `failed` events. */
+  private pairingExpiryInFlight: Promise<boolean> | undefined;
   private adapter: PlatformAdapter | undefined;
   /** Async platform selection reads D1. Keep that whole creation path
    * single-flight so concurrent RPC continuations never subscribe two
@@ -445,6 +449,14 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     await this.ready;
     this.pairingSnapshot = snapshot;
     await this.ctx.storage.put("pairingSnapshot", snapshot);
+  }
+
+  /** Places the DO in the narrow terminal-observed/cleanup-pending window
+   * so the reconnect contract can be tested without pausing a real DO RPC
+   * midway through its status transition. */
+  async setLatestPairingEventForTesting(event: PairingEvent): Promise<void> {
+    await this.ready;
+    this.latestPairingEvent = event;
   }
 
   async recordHealthEventForTesting(event: { success: boolean; errorCode?: string }): Promise<void> {
@@ -941,8 +953,11 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
       for (;;) {
         const { value, done } = await iterator.next();
         if (done) break;
-        this.latestPairingEvent = value;
-        for (const subscriber of this.pairingSubscribers) subscriber(value);
+        // A stale iterator can finish after a later attempt replaced an
+        // abandoned snapshot. Its events must never leak into the newer
+        // attempt's SSE subscribers or alter its status.
+        if (this.pairingSnapshot?.pairingSessionId !== pairingSessionId) break;
+        this.publishPairingEvent(value);
         if (value.type === "confirmed") {
           await this.setStatus("connected");
         } else if (value.type === "failed") {
@@ -955,8 +970,73 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
       });
     } finally {
       this.pairingRegistry.delete(pairingSessionId);
-      this.pairingSnapshot = undefined;
-      await this.ctx.storage.delete("pairingSnapshot");
+      // Do not erase a newer attempt if this iterator belonged to an expired
+      // one that was superseded while it was still unwinding.
+      if (this.pairingSnapshot?.pairingSessionId === pairingSessionId) {
+        this.pairingSnapshot = undefined;
+        await this.ctx.storage.delete("pairingSnapshot");
+        // A platform stream ending without a terminal event must not leave a
+        // client in pairing forever. Terminal paths have already selected
+        // connected/disconnected above, so this only covers abnormal ends.
+        if (this.status === "pairing") await this.setStatus("disconnected");
+        // A terminal failure begins from `pairing`, not `connected`, so
+        // setStatus() intentionally has no previous polling alarm to cancel.
+        // Remove the pairing-TTL alarm here once there is no notification
+        // retry that legitimately needs the shared DO alarm.
+        if (this.status !== "connected" && this.pendingReauthEvents.length === 0) {
+          await this.ctx.storage.deleteAlarm();
+        }
+      }
+    }
+  }
+
+  /** Fan out a state transition from the single adapter consumer. Callers
+   * must first establish that it belongs to the current pairing snapshot. */
+  private publishPairingEvent(event: PairingEvent): void {
+    this.latestPairingEvent = event;
+    for (const subscriber of this.pairingSubscribers) subscriber(event);
+  }
+
+  /**
+   * Pairing is deliberately short-lived. The Durable Object alarm is the
+   * authoritative expiry mechanism: it survives a quiet browser, aborts the
+   * heap-only adapter session, sends a terminal event to every current SSE
+   * subscriber, and removes the live handle. This is intentionally owned by
+   * the DO rather than a browser timer or an adapter-specific callback.
+   */
+  private async expirePairingIfDue(): Promise<boolean> {
+    if (this.pairingExpiryInFlight) return this.pairingExpiryInFlight;
+    const snapshot = this.pairingSnapshot;
+    if (!snapshot || snapshot.expiresAt > Date.now()) return false;
+
+    const expiry = (async () => {
+      const session = this.pairingRegistry.get(snapshot.pairingSessionId);
+      // `abort()` intentionally does not require every adapter to manufacture
+      // a synthetic event. The DO supplies the platform-neutral timeout event
+      // so the public lifecycle has one reliable terminal outcome. Do this
+      // before best-effort adapter cleanup: C1.5b's five-minute bound is a
+      // server-side deadline, not something a slow transport/storage abort
+      // is allowed to extend.
+      this.publishPairingEvent({ type: "failed", reason: "timeout" });
+      this.pairingRegistry.delete(snapshot.pairingSessionId);
+      if (this.pairingSnapshot?.pairingSessionId === snapshot.pairingSessionId) {
+        this.pairingSnapshot = undefined;
+        await this.ctx.storage.delete("pairingSnapshot");
+      }
+      await this.setStatus("disconnected");
+      if (this.pendingReauthEvents.length === 0) await this.ctx.storage.deleteAlarm();
+      if (session) {
+        void session.abort().catch((error: unknown) => {
+          SafeLogger.warn("ClientSessionDO: failed to abort expired pairing session", { detail: detailFromError(error) });
+        });
+      }
+      return true;
+    })();
+    this.pairingExpiryInFlight = expiry;
+    try {
+      return await expiry;
+    } finally {
+      if (this.pairingExpiryInFlight === expiry) this.pairingExpiryInFlight = undefined;
     }
   }
 
@@ -1459,12 +1539,26 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
    */
   async alarm(): Promise<void> {
     await this.ready;
+    if (await this.expirePairingIfDue()) return;
     if (this.pendingReauthEvents.length > 0) {
       await this.flushNeedsReauthEvent();
       if (this.pendingReauthEvents.length > 0 && this.status !== "connected") {
-        await this.ctx.storage.setAlarm(Date.now() + 60_000);
+        // One DO has one alarm. Retrying a durable notification must not
+        // postpone pairing expiry, and pairing expiry must not postpone the
+        // retry: wake for whichever deadline arrives first.
+        const retryAt = Date.now() + 60_000;
+        await this.ctx.storage.setAlarm(this.pairingSnapshot
+          ? Math.min(this.pairingSnapshot.expiresAt, retryAt)
+          : retryAt);
         return;
       }
+    }
+    // A pairing attempt arms its own durable expiry alarm. It does not poll
+    // the platform through the normal connected-client loop, so preserve
+    // that alarm when a stale polling alarm happens to fire before expiry.
+    if (this.pairingSnapshot && this.status !== "connected") {
+      await this.ctx.storage.setAlarm(this.pairingSnapshot.expiresAt);
+      return;
     }
     if (this.status === "needs_reauth") {
       return;
@@ -1571,6 +1665,11 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     if (conflict) return conflict;
     await this.establishClientId(args.clientId);
 
+    // Clear a prior attempt through the same terminal path an alarm uses.
+    // This await is safe: after it settles the synchronous reservation below
+    // still gives concurrent beginPairing() calls exactly one winner.
+    await this.expirePairingIfDue();
+
     // pairing-events.ts: pairing is "a short-lived (≤5 min),
     // single-attempt-at-a-time flow per client" — enforce it. This check
     // AND the reservation write below it must happen with NO `await`
@@ -1600,7 +1699,14 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     // visible to any concurrent beginPairing() call before this one's first
     // `await` below. ---
 
-    if (abandonedSnapshot) this.pairingRegistry.delete(abandonedSnapshot.pairingSessionId);
+    if (abandonedSnapshot) {
+      const abandonedSession = this.pairingRegistry.get(abandonedSnapshot.pairingSessionId);
+      this.pairingRegistry.delete(abandonedSnapshot.pairingSessionId);
+      // The snapshot can only be abandoned after its TTL. Do not leave its
+      // single-pass iterator waiting on a verify-code promise while the new
+      // attempt is active.
+      void abandonedSession?.abort();
+    }
     await this.ctx.storage.put("pairingSnapshot", this.pairingSnapshot);
 
     const adapter = await this.getOrCreateAdapter();
@@ -1636,6 +1742,12 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     void this.consumePairingEvents(pairingSessionId, iterator);
 
     await this.setStatus("pairing");
+    // The alarm is the expiry backstop even when nobody has an SSE stream
+    // open. The adapter may also schedule this timestamp; setting the same
+    // one here makes the DO-level lifecycle contract explicit and generic.
+    await this.ctx.storage.setAlarm(this.pendingReauthEvents.length > 0
+      ? Math.min(expiresAt, Date.now() + 60_000)
+      : expiresAt);
 
     return { ok: true, pairingSessionId, expiresAt };
   }
@@ -1655,11 +1767,6 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
    * iterable from the start — consumePairingEvents() is this DO's one
    * durable reader, and every subscriber gets the latest observed event as
    * an immediate snapshot plus a live feed of whatever comes after.
-   *
-   * NOT implemented here (T5.2's job, the pairing reducer, not this
-   * skeleton): TTL-driven auto-close independent of a terminal event
-   * (C1.5b's "or at the pairing TTL, whichever is first" close condition).
-   * This stream closes on `confirmed`/`failed` only.
    *
    * NOT implemented here either (review round 1, T3.2 — flagged, not fixed,
    * pending T5.2): no explicit signal to a live subscriber when the DO
@@ -1682,6 +1789,14 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     let unsubscribe: (() => void) | undefined;
     const events = new ReadableStream<Uint8Array>({
       start: (controller) => {
+        // A reconnect can land in the narrow interval after the consumer has
+        // observed a terminal event but before it has removed the heap-only
+        // handle. The snapshot already tells the browser the outcome; leave
+        // no dangling stream or subscriber behind.
+        if (snapshot.type === "confirmed" || snapshot.type === "failed") {
+          controller.close();
+          return;
+        }
         const onEvent = (event: PairingEvent) => {
           controller.enqueue(encodePairingStreamLine(event));
           if (event.type === "confirmed" || event.type === "failed") {

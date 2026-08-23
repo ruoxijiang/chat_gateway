@@ -4,7 +4,7 @@ import { generateMasterKeyMaterial, getAttachment, insertAttachment, insertClien
 import { MockAdapter } from "@chat-gateway/adapter-mock";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { ClientSessionDO } from "@chat-gateway/core";
-import type { AttachmentRef, InboundMessage, OutboundContent, ReplyTarget } from "@chat-gateway/contracts/adapter";
+import type { AttachmentRef, InboundMessage, OutboundContent, PairingSession, ReplyTarget } from "@chat-gateway/contracts/adapter";
 import type { InboundEventEnvelope, OutboundSendEnvelope } from "@chat-gateway/contracts/wire";
 
 type DebugState = Awaited<ReturnType<ClientSessionDO["getDebugStateForTesting"]>>;
@@ -957,6 +957,15 @@ describe("beginPairing / submitVerifyCode / subscribePairing", () => {
     // guaranteed.
     expect(sub1.snapshot).toBeDefined();
 
+    // Simulate a dropped browser connection. A fresh subscription receives
+    // the current snapshot from the same live attempt; it does not create a
+    // new pairing session or need a byte-offset cursor.
+    await sub1.events.cancel();
+    const sub2 = await stub.subscribePairing({ clientId, pairingSessionId: begin.pairingSessionId });
+    expect(sub2.ok).toBe(true);
+    if (!sub2.ok) throw new Error("unreachable");
+    expect(sub2.snapshot.type).toBeTruthy();
+
     // Drain the live stream in the background while driving the code
     // submission — the DO's own consumePairingEvents() is what advances
     // the session forward regardless of whether anyone reads this stream.
@@ -965,7 +974,7 @@ describe("beginPairing / submitVerifyCode / subscribePairing", () => {
     // so this buffers and splits on '\n' rather than assuming 1 read = 1 line.
     let buffered = "";
     const lines: string[] = [];
-    const reader = sub1.events.getReader();
+    const reader = sub2.events.getReader();
     const decoder = new TextDecoder();
     const drain = (async () => {
       for (;;) {
@@ -997,6 +1006,133 @@ describe("beginPairing / submitVerifyCode / subscribePairing", () => {
     expect(health.ok).toBe(true);
     if (!health.ok) throw new Error("unreachable");
     expect(health.health.status).toBe("connected");
+  });
+
+  it("closes a reconnect immediately when its snapshot is already terminal", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    await injectMockAdapter(stub, { pairingOutcome: "success" });
+
+    const begin = await stub.beginPairing({ clientId, initiatedByUserId: userId });
+    expect(begin.ok).toBe(true);
+    if (!begin.ok) throw new Error("unreachable");
+
+    // This is the short real window after consumePairingEvents has observed
+    // `failed` but before its asynchronous cleanup removes the live handle.
+    // A test seam is necessary because Workers test RPC cannot issue a
+    // second request while deliberately suspending the first in that window.
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => {
+      return instance.setLatestPairingEventForTesting({ type: "failed", reason: "verify_code_blocked" });
+    });
+
+    const resumed = await stub.subscribePairing({ clientId, pairingSessionId: begin.pairingSessionId });
+    expect(resumed.ok).toBe(true);
+    if (!resumed.ok) throw new Error("unreachable");
+    expect(resumed.snapshot).toEqual({ type: "failed", reason: "verify_code_blocked" });
+    expect((await resumed.events.getReader().read()).done).toBe(true);
+  });
+
+  it("cancels the pairing expiry alarm after a normal terminal failure", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    await injectMockAdapter(stub, { pairingOutcome: "failure" });
+    const begin = await stub.beginPairing({ clientId, initiatedByUserId: userId });
+    expect(begin.ok).toBe(true);
+    if (!begin.ok) throw new Error("unreachable");
+    const sub = await stub.subscribePairing({ clientId, pairingSessionId: begin.pairingSessionId });
+    expect(sub.ok).toBe(true);
+    if (!sub.ok) throw new Error("unreachable");
+
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const submitted = await stub.submitVerifyCode({ clientId, pairingSessionId: begin.pairingSessionId, code: "wrong-code" });
+    expect(submitted.ok).toBe(true);
+    const reader = sub.events.getReader();
+    for (;;) {
+      const next = await reader.read();
+      if (next.done) break;
+    }
+    // The subscriber closes as soon as it sees `failed`; allow the owning
+    // consumer to finish its durable state/alarm cleanup before inspecting
+    // the scheduled alarm itself.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(await runDurableObjectAlarm(stub)).toBe(false);
+  });
+
+  it("expires an inactive pairing at the durable alarm and closes every subscriber", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    await injectMockAdapter(stub, { pairingOutcome: "success" });
+
+    const begin = await stub.beginPairing({ clientId, initiatedByUserId: userId });
+    expect(begin.ok).toBe(true);
+    if (!begin.ok) throw new Error("unreachable");
+    const sub = await stub.subscribePairing({ clientId, pairingSessionId: begin.pairingSessionId });
+    expect(sub.ok).toBe(true);
+    if (!sub.ok) throw new Error("unreachable");
+
+    await runInDurableObject<ClientSessionDO, void>(stub, async (instance) => {
+      await instance.setPairingSnapshotForTesting({
+        pairingSessionId: begin.pairingSessionId,
+        expiresAt: Date.now() - 1,
+        initiatedByUserId: userId,
+      });
+      // Alarm delivery and a retry/start RPC can overlap at an await. Two
+      // expirers still produce one terminal event for this one attempt.
+      await Promise.all([instance.alarm(), instance.alarm()]);
+    });
+
+    const reader = sub.events.getReader();
+    const first = await reader.read();
+    expect(JSON.parse(new TextDecoder().decode(first.value!))).toEqual({ type: "failed", reason: "timeout" });
+    expect((await reader.read()).done).toBe(true);
+    const health = await stub.getHealth({ clientId });
+    expect(health).toMatchObject({ ok: true, health: { status: "disconnected", pairingSessionId: null } });
+  });
+
+  it("delivers the timeout deadline even when adapter abort cleanup never resolves", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    let abortStarted = false;
+    const stalledSession: PairingSession = {
+      id: "stalled-pairing-session",
+      events: (async function* () {
+        yield { type: "qr_issued", qrcodeUrl: "https://liteapp.weixin.qq.com/q/stalled", expiresAt: Date.now() + 5 * 60_000 };
+        await new Promise<void>(() => undefined);
+      })(),
+      submitVerifyCode: async () => undefined,
+      abort: () => {
+        abortStarted = true;
+        return new Promise<void>(() => undefined);
+      },
+    };
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => {
+      instance.configureAdapterFactory(() => {
+        const adapter = new MockAdapter();
+        adapter.beginPairing = () => Promise.resolve(stalledSession);
+        return adapter;
+      });
+    });
+
+    const begin = await stub.beginPairing({ clientId, initiatedByUserId: userId });
+    expect(begin.ok).toBe(true);
+    if (!begin.ok) throw new Error("unreachable");
+    const sub = await stub.subscribePairing({ clientId, pairingSessionId: begin.pairingSessionId });
+    expect(sub.ok).toBe(true);
+    if (!sub.ok) throw new Error("unreachable");
+
+    await runInDurableObject<ClientSessionDO, void>(stub, async (instance) => {
+      await instance.setPairingSnapshotForTesting({
+        pairingSessionId: begin.pairingSessionId,
+        expiresAt: Date.now() - 1,
+        initiatedByUserId: userId,
+      });
+      await instance.alarm();
+    });
+
+    const reader = sub.events.getReader();
+    expect(JSON.parse(new TextDecoder().decode((await reader.read()).value!))).toEqual({ type: "failed", reason: "timeout" });
+    expect((await reader.read()).done).toBe(true);
+    expect(abortStarted).toBe(true);
   });
 
   it("submitVerifyCode is pairing_session_not_found for an unknown handle", async () => {
