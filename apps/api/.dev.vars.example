@@ -13,6 +13,9 @@ MASTER_KEY=
 # has been re-wrapped and verified; never commit real material.
 # MASTER_KEY_RING_JSON={"v1":"old-base64-key","v2":"new-base64-key"}
 # MASTER_KEY_CURRENT_ID=v2
+# Temporary during a staged re-wrap only; remove after every encrypted client
+# credential and attachment reference reports the new key ID.
+# MASTER_KEY_ROTATION_TARGET_KEY_ID=v2
 
 # T6.1 — absolute origin of the UI deployment. Lifecycle webhooks use this
 # to send subscribers a self-contained re-pair deep link. Production values

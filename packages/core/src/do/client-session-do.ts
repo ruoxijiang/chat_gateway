@@ -81,7 +81,7 @@ import {
   updateClientStatus,
   updateAttachmentPlatformRef,
 } from "../db/repository.js";
-import { decrypt } from "../crypto/decrypt.js";
+import { decrypt, rotateCredentialKey } from "../crypto/decrypt.js";
 import { encryptCredential } from "../crypto/encrypt.js";
 import { currentKeyIdFromWorkerSecrets, keyRingFromWorkerSecrets, type KeyRing } from "../crypto/key-ring.js";
 import { redactString } from "../redact/redact.js";
@@ -1908,6 +1908,64 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     } catch (e) {
       return errResult("platform_rejected", true, detailFromError(e));
     }
+  }
+
+  /**
+   * T12.1's operational-only RPC. It is intentionally absent from C1.5 and
+   * has no HTTP route: the scheduled rotation coordinator is its sole caller.
+   * The owning DO retains the decrypt capability, while the API Worker only
+   * chooses which client DO to invoke. Retaining both key generations before
+   * calling this makes row-by-row progress safe with no downtime.
+   */
+  async rotateEncryptedBlobs(args: {
+    clientId: string;
+    targetKeyId: string;
+  }): Promise<{ clientCredentialRotated: boolean; attachmentReferencesRotated: number }> {
+    await this.ready;
+    const keyRing = this.mediaKeyRing();
+    if (!keyRing[args.targetKeyId]) throw new Error(`target key_id ${args.targetKeyId} is not present in the configured key ring`);
+
+    const client = await this.env.DB.prepare(
+      "SELECT credential_blob, key_id FROM clients WHERE id = ?",
+    ).bind(args.clientId).first<{ credential_blob: ArrayBuffer | null; key_id: string | null }>();
+    if (!client) throw new Error(`cannot rotate unknown client ${args.clientId}`);
+    if ((client.credential_blob === null) !== (client.key_id === null)) {
+      throw new Error(`client ${args.clientId} has inconsistent credential encryption columns`);
+    }
+
+    const attachments = await this.env.DB.prepare(
+      "SELECT id, platform_ref_blob, key_id FROM attachments WHERE client_id = ? AND platform_ref_blob IS NOT NULL",
+    ).bind(args.clientId).all<{ id: string; platform_ref_blob: ArrayBuffer; key_id: string | null }>();
+    if (attachments.results.some((attachment) => attachment.key_id === null)) {
+      throw new Error(`client ${args.clientId} has an attachment reference without a key_id`);
+    }
+
+    const writes: D1PreparedStatement[] = [];
+    let clientCredentialRotated = false;
+    if (client.credential_blob && client.key_id && client.key_id !== args.targetKeyId) {
+      const rotated = await rotateCredentialKey(new Uint8Array(client.credential_blob), client.key_id, args.targetKeyId, keyRing);
+      writes.push(this.env.DB.prepare(
+        "UPDATE clients SET credential_blob = ?, key_id = ?, updated_at = ? WHERE id = ? AND key_id = ?",
+      ).bind(Uint8Array.from(rotated.blob).buffer, rotated.keyId, Date.now(), args.clientId, client.key_id));
+      clientCredentialRotated = true;
+    }
+
+    let attachmentReferencesRotated = 0;
+    for (const attachment of attachments.results) {
+      if (attachment.key_id === args.targetKeyId) continue;
+      const rotated = await rotateCredentialKey(
+        new Uint8Array(attachment.platform_ref_blob),
+        attachment.key_id!,
+        args.targetKeyId,
+        keyRing,
+      );
+      writes.push(this.env.DB.prepare(
+        "UPDATE attachments SET platform_ref_blob = ?, key_id = ? WHERE id = ? AND client_id = ? AND key_id = ?",
+      ).bind(Uint8Array.from(rotated.blob).buffer, rotated.keyId, attachment.id, args.clientId, attachment.key_id));
+      attachmentReferencesRotated += 1;
+    }
+    if (writes.length > 0) await this.env.DB.batch(writes);
+    return { clientCredentialRotated, attachmentReferencesRotated };
   }
 
   private mediaKeyRing(): KeyRing {

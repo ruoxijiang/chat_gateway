@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
-import { generateMasterKeyMaterial, getAttachment, insertAttachment, insertClient, insertConversation, insertUser } from "@chat-gateway/core";
+import { encryptCredential, generateMasterKeyMaterial, getAttachment, getClient, insertAttachment, insertClient, insertConversation, insertUser } from "@chat-gateway/core";
 import { MockAdapter } from "@chat-gateway/adapter-mock";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { ClientSessionDO } from "@chat-gateway/core";
@@ -807,6 +807,39 @@ describe("recipient-bound attachment preparation (T5.5)", () => {
     expect(adapter.sent[2]?.type).toBe("file");
     if (adapter.sent[2]?.type !== "file") throw new Error("unreachable");
     expect(adapter.sent[2].attachment.platformRef).toContain("cdn-query-wechat-user-2");
+  });
+});
+
+describe("staged credential re-wrap (T12.1)", () => {
+  it("re-wraps the owning client credential and its encrypted attachment references without schema changes", async () => {
+    await seedClient();
+    const keyRing = { v1: generateMasterKeyMaterial(), v2: generateMasterKeyMaterial() };
+    const credential = await encryptCredential("staging-token", keyRing, "v1");
+    await env.DB.prepare("UPDATE clients SET credential_blob = ?, key_id = ? WHERE id = ?")
+      .bind(Uint8Array.from(credential.blob).buffer, credential.keyId, clientId).run();
+
+    const attachmentId = crypto.randomUUID();
+    const reference = await encryptCredential("staging-cdn-reference", keyRing, "v1");
+    await insertAttachment(env.DB, {
+      id: attachmentId,
+      client_id: clientId,
+      r2_key: `${clientId}/${attachmentId}`,
+      content_type: "text/plain",
+      size_bytes: 1,
+      platform_ref_blob: Uint8Array.from(reference.blob).buffer,
+      key_id: reference.keyId,
+      created_at: Date.now(),
+    });
+
+    const stub = stubFor(clientId);
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => instance.setMediaKeyRingForTesting(keyRing));
+    await expect(stub.rotateEncryptedBlobs({ clientId, targetKeyId: "v2" })).resolves.toEqual({
+      clientCredentialRotated: true,
+      attachmentReferencesRotated: 1,
+    });
+
+    expect((await getClient(env.DB, clientId))?.key_id).toBe("v2");
+    expect((await getAttachment(env.DB, attachmentId))?.key_id).toBe("v2");
   });
 });
 

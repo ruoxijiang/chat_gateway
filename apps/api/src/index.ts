@@ -10,6 +10,7 @@ import { handleUiDeleteClient, handleUiRepairClient } from "./ui-client-manageme
 import { handleUiClientConversations, handleUiConversationMessages } from "./ui-inbox-handler.js";
 import { handleUiAdminRequest } from "./ui-admin-handler.js";
 import { runAlertMonitor } from "./alert-monitor.js";
+import { runMasterKeyRotation } from "./master-key-rotation.js";
 import { buildApiError } from "@chat-gateway/core";
 import { applyEdgeProtections } from "./edge-protection.js";
 import { handleAuthorizedRequest, handleRequest, jsonError } from "./router.js";
@@ -174,5 +175,10 @@ export default {
     // external metrics until that secret is installed, while D1-backed client
     // failure alerts remain active.
     ctx.waitUntil(runAlertMonitor(env as unknown as import("./alert-monitor.js").AlertMonitorEnv));
+    // T12.1: no rotation starts in a normal deployment. An operator first
+    // installs a ring containing old+new keys, then installs this temporary
+    // target-key secret to run bounded DO-local re-wrap batches, and removes
+    // it after validation.
+    ctx.waitUntil(runMasterKeyRotation(env as unknown as import("./master-key-rotation.js").RotationCoordinatorEnv));
   },
 } satisfies ExportedHandler<Env>;
