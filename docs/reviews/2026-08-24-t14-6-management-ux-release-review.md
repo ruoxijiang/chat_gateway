@@ -64,7 +64,9 @@ On 2026-08-24, the reviewed Workers were deployed to staging only:
 - `0010_management_user_lifecycle.sql` applied successfully to
   `chat-gateway-staging`; a subsequent remote migration check reported no
   pending migrations;
-- the staging UI root returned HTTP 200.
+- the staging UI root returned HTTP 200, its served bundle contains the Phase
+  14 navigation/media code, and unauthenticated `GET /api/me` correctly
+  returned the standard HTTP 401 envelope.
 
 The authenticated browser portion remains pending the existing staging
 administrator session: create a normal user → deactivate → reactivate; revoke
