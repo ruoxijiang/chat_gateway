@@ -129,8 +129,9 @@ export async function proxyVerifyCode(request: Request, env: Pick<Env, "API">, c
   const csrf = checkCsrf(request, cookies);
   if (!csrf.ok) return csrf.response;
   const headers = new Headers({ "content-type": "application/json" });
-  const rawSessionCookie = request.headers.get("cookie")?.split(";").map((part) => part.trim()).find((part) => part.startsWith(`${SESSION_COOKIE}=`));
-  if (rawSessionCookie) headers.set("cookie", rawSessionCookie);
+  const authCookies = request.headers.get("cookie")?.split(";").map((part) => part.trim())
+    .filter((part) => part.startsWith(`${SESSION_COOKIE}=`) || part.startsWith(`${CSRF_COOKIE}=`)) ?? [];
+  if (authCookies.length) headers.set("cookie", authCookies.join("; "));
   const csrfHeader = request.headers.get(CSRF_HEADER);
   if (csrfHeader) headers.set(CSRF_HEADER, csrfHeader);
   return env.API.fetch(new Request(`https://chat-gateway-api.internal/_internal/ui/clients/${encodeURIComponent(clientId)}/verify-code`, {

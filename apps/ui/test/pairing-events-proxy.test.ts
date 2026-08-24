@@ -62,7 +62,7 @@ describe("UI pairing-events session bridge", () => {
     );
     expect(response.status).toBe(202);
     expect(forwarded?.url).toBe("https://chat-gateway-api.internal/_internal/ui/clients/client%2Fa/verify-code");
-    expect(forwarded?.headers.get("cookie")).toBe("cg_session=opaque");
+    expect(forwarded?.headers.get("cookie")).toBe("cg_session=opaque; cg_csrf=proof");
     expect(forwarded?.headers.get("authorization")).toBeNull();
     expect(await forwarded?.json()).toEqual({ code: "123456", pairing_session_id: "pairing-id" });
   });
