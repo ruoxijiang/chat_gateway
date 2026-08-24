@@ -10,7 +10,7 @@ rules govern all implementation work in this repo. They are not advisory.
   (§4.1 alarm loop), WeChat iLink protocol reference (§14). If code and this
   document disagree about *what the system is*, this document wins until it is
   amended.
-- `docs/implementation-plan.md` — **task-sequencing source of truth.** Phases 0–13,
+- `docs/implementation-plan.md` — **task-sequencing source of truth.** Phases 0–14,
   task IDs (`S0.x` spikes, `T<phase>.<n>` builds), dependencies, per-task
   "Done when" acceptance criteria, the open-question register (§1), and gate G1.
   If work order or acceptance is in question, this document wins.
@@ -116,7 +116,7 @@ found must be resolved by **either** updating the docs (with reasoning, per §4)
 
 Run a drift check **only** at these checkpoints:
 
-- **End of each phase** in `docs/implementation-plan.md` (Phase 0, 1, 2, … 13) —
+- **End of each phase** in `docs/implementation-plan.md` (Phase 0, 1, 2, … 14) —
   the primary cadence.
 - **Before opening gate G1** / before Phase 5 starts, since the WeChat adapter
   depends on §14 being accurate.
