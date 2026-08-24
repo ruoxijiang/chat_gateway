@@ -1,6 +1,6 @@
 import { SELF, env } from "cloudflare:test";
 import { hashPassword, KvSessionProvider } from "@chat-gateway/core/auth";
-import { insertClient } from "@chat-gateway/core";
+import { insertAttachment, insertClient, insertOAuthClient, insertOAuthGrant } from "@chat-gateway/core";
 import { afterEach, describe, expect, it } from "vitest";
 
 async function userSession(admin: boolean) {
@@ -40,5 +40,23 @@ describe("T14.3 private management routes", () => {
     expect(await env.DB.prepare("SELECT disabled FROM users WHERE id = ?").bind(target.id).first()).toEqual({ disabled: 1 });
     expect(await env.DB.prepare("SELECT status, credential_blob FROM clients WHERE id = ?").bind(clientId).first()).toEqual({ status: "disconnected", credential_blob: null });
     expect((await SELF.fetch(`https://example.com/_internal/ui/users/${target.id}/reactivate`, { method: "POST", headers: { cookie: admin.cookie, "x-csrf-token": admin.csrf } })).status).toBe(204);
+  });
+
+  it("lists/revokes only the owner's grant and streams only the owner's attachment safely", async () => {
+    const owner = await userSession(false), other = await userSession(false), now = Date.now(), clientId = crypto.randomUUID(), attachmentId = crypto.randomUUID(), grantId = crypto.randomUUID(), appId = `https://mcp.example/${crypto.randomUUID()}`;
+    await insertClient(env.DB, { id: clientId, user_id: owner.id, platform: "wechat", status: "disconnected", label: null, credential_blob: null, key_id: null, ilink_bot_id: null, ilink_user_id: null, base_url: null, get_updates_buf: null, allow_from: "[]", last_successful_poll_at: null, consecutive_failures: 0, last_error_code: null, health_updated_at: null, created_at: now, updated_at: now });
+    await insertAttachment(env.DB, { id: attachmentId, client_id: clientId, r2_key: `${clientId}/${attachmentId}`, content_type: "image/png", size_bytes: 3, platform_ref_blob: null, key_id: null, created_at: now });
+    await env.MEDIA.put(`${clientId}/${attachmentId}`, new Uint8Array([1, 2, 3]));
+    await insertOAuthClient(env.DB, { id: appId, name: "MCP test", redirect_uris: "[]", created_at: now });
+    await insertOAuthGrant(env.DB, { id: grantId, oauth_client_id: appId, user_id: owner.id, session_version: 1, scopes: '["clients:read"]', created_at: now, revoked_at: null });
+    const grants = await SELF.fetch("https://example.com/_internal/ui/mcp-grants", { headers: { cookie: owner.cookie } });
+    expect(await grants.json()).toEqual([expect.objectContaining({ grantId, application: { id: appId, name: "MCP test" } })]);
+    expect((await SELF.fetch(`https://example.com/_internal/ui/mcp-grants/${grantId}`, { method: "DELETE", headers: { cookie: other.cookie, "x-csrf-token": other.csrf } })).status).toBe(404);
+    expect((await SELF.fetch(`https://example.com/_internal/ui/mcp-grants/${grantId}`, { method: "DELETE", headers: { cookie: owner.cookie, "x-csrf-token": owner.csrf } })).status).toBe(204);
+    const media = await SELF.fetch(`https://example.com/_internal/ui/inbox/attachments/${attachmentId}`, { headers: { cookie: owner.cookie } });
+    expect(media.headers.get("cache-control")).toBe("private, no-store");
+    expect(media.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(media.headers.get("content-disposition")).toBe("inline");
+    expect((await SELF.fetch(`https://example.com/_internal/ui/inbox/attachments/${attachmentId}`, { headers: { cookie: other.cookie } })).status).toBe(404);
   });
 });
