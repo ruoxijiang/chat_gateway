@@ -1,0 +1,12 @@
+import { describe, expect, it } from "vitest";
+import { inboxMessageView } from "../public/inbox-view.js";
+
+describe("T14.5 inbox presentation", () => {
+  it("preserves direction, delivery status, exact timestamp, caption, and only safe media affordances", () => {
+    const base = { direction: "inbound", status: "delivered", sentAt: 1_775_680_000_000, body: null, caption: "A picture", attachmentId: "attachment-1" } as const;
+    expect(inboxMessageView({ ...base, contentType: "image" })).toMatchObject({ direction: "Received", dateTime: new Date(base.sentAt).toISOString(), media: "image", caption: "A picture" });
+    expect(inboxMessageView({ ...base, contentType: "voice" }).media).toBe("audio");
+    expect(inboxMessageView({ ...base, contentType: "video" }).media).toBe("video");
+    expect(inboxMessageView({ ...base, contentType: "file" }).media).toBe("download");
+  });
+});

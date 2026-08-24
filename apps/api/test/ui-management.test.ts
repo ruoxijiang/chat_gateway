@@ -1,6 +1,6 @@
 import { SELF, env } from "cloudflare:test";
 import { hashPassword, KvSessionProvider } from "@chat-gateway/core/auth";
-import { insertAttachment, insertClient, insertOAuthClient, insertOAuthGrant, insertOAuthGrantClient } from "@chat-gateway/core";
+import { insertAttachment, insertClient, insertConversation, insertMessage, insertOAuthClient, insertOAuthGrant, insertOAuthGrantClient } from "@chat-gateway/core";
 import { afterEach, describe, expect, it } from "vitest";
 
 async function userSession(admin: boolean) {
@@ -63,5 +63,16 @@ describe("T14.3 private management routes", () => {
     await env.MEDIA.put(`${clientId}/${fileId}`, new Uint8Array([1]));
     expect((await SELF.fetch(`https://example.com/_internal/ui/inbox/attachments/${fileId}`, { headers: { cookie: owner.cookie } })).headers.get("content-disposition")).toBe("attachment");
     expect((await SELF.fetch(`https://example.com/_internal/ui/inbox/attachments/${attachmentId}`, { headers: { cookie: other.cookie } })).status).toBe(404);
+  });
+
+  it("returns attachment captions only through the deliberate owner inbox projection", async () => {
+    const owner = await userSession(false), other = await userSession(false), now = Date.now(), clientId = crypto.randomUUID(), conversationId = crypto.randomUUID(), attachmentId = crypto.randomUUID();
+    await insertClient(env.DB, { id: clientId, user_id: owner.id, platform: "wechat", status: "disconnected", label: null, credential_blob: null, key_id: null, ilink_bot_id: null, ilink_user_id: null, base_url: null, get_updates_buf: null, allow_from: "[]", last_successful_poll_at: null, consecutive_failures: 0, last_error_code: null, health_updated_at: null, created_at: now, updated_at: now });
+    await insertConversation(env.DB, { id: conversationId, client_id: clientId, type: "direct", external_id: "peer", reply_to_user_id: "peer", context_token: null, display_name: null, participants: "[]", created_at: now, updated_at: now });
+    await insertAttachment(env.DB, { id: attachmentId, client_id: clientId, r2_key: `${clientId}/${attachmentId}`, content_type: "image/png", size_bytes: 3, platform_ref_blob: null, key_id: null, created_at: now });
+    await insertMessage(env.DB, { id: crypto.randomUUID(), conversation_id: conversationId, client_id: clientId, direction: "inbound", content_type: "image", body: "a private caption", attachment_id: attachmentId, caption: null, external_id: "platform-message", idempotency_key: null, sent_at: now, status: "delivered", created_at: now });
+    const messages = await SELF.fetch(`https://example.com/_internal/ui/conversations/${conversationId}/messages`, { headers: { cookie: owner.cookie } });
+    expect(await messages.json()).toMatchObject({ data: [expect.objectContaining({ attachmentId, body: null, caption: "a private caption", sentAt: now, status: "delivered" })] });
+    expect((await SELF.fetch(`https://example.com/_internal/ui/conversations/${conversationId}/messages`, { headers: { cookie: other.cookie } })).status).toBe(404);
   });
 });

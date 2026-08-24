@@ -129,6 +129,22 @@ export interface InboxAttachmentProjection {
   disposition: "inline" | "attachment";
 }
 
+/** Owner-only inbox projection. This retains the public message fields while
+ * deliberately adding the caption stored for attachment messages; it never
+ * exposes R2 keys or encrypted platform references. */
+export interface PrivateInboxMessage {
+  id: string;
+  conversationId: string;
+  clientId: string;
+  direction: "inbound" | "outbound";
+  contentType: "text" | "image" | "file" | "video" | "voice";
+  body: string | null;
+  attachmentId: string | null;
+  caption: string | null;
+  sentAt: number;
+  status: "queued" | "sent" | "delivered" | "failed";
+}
+
 /** Immutable response policy for every private attachment stream. Handlers
  * derive disposition from the stored content type; request input never picks
  * it. All other types download as an attachment. */

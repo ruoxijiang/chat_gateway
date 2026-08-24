@@ -1,7 +1,27 @@
 import { buildApiError, getClient, getConversation, listConversationsForClient, listMessagesForConversation } from "@chat-gateway/core";
-import { buildConversationWire, buildMessageWire } from "./conversation-view.js";
+import { buildConversationWire } from "./conversation-view.js";
 import { decodeCursor, encodeCursor } from "./pagination.js";
 import { jsonError, resolveSessionOwner } from "./router.js";
+import type { MessageRow } from "@chat-gateway/core";
+
+/** This is intentionally a private projection rather than a change to the
+ * public Message wire. `messages.body` holds inbound attachment captions in
+ * legacy/inbound rows while `caption` is used on outbound rows. */
+function buildPrivateInboxMessage(row: MessageRow) {
+  const attachment = row.content_type !== "text";
+  return {
+    id: row.id,
+    conversationId: row.conversation_id,
+    clientId: row.client_id,
+    direction: row.direction,
+    contentType: row.content_type,
+    body: attachment ? null : row.body,
+    attachmentId: row.attachment_id,
+    caption: attachment ? row.caption ?? row.body : null,
+    sentAt: row.sent_at,
+    status: row.status,
+  };
+}
 
 async function owner(request: Request, env: Env) {
   const session = await resolveSessionOwner(request, env);
@@ -64,7 +84,7 @@ export async function handleUiConversationMessages(request: Request, env: Env, c
   const rows = fetched.slice(0, page.limit);
   const last = rows.at(-1);
   return Response.json({
-    data: rows.map(buildMessageWire),
+    data: rows.map(buildPrivateInboxMessage),
     has_more: hasMore,
     next_cursor: hasMore && last ? encodeCursor({ createdAt: last.sent_at, id: last.id }) : null,
     history_complete: false,

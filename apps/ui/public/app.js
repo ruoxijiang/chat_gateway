@@ -4,6 +4,7 @@ import { openPairingEventStream } from "/pairing-stream.js";
 import { pairingPageUrl } from "/pairing-navigation.js";
 import { collectAdminPages } from "/admin-pagination.js";
 import { navigationItems } from "/navigation.js";
+import { inboxMessageView } from "/inbox-view.js";
 
 /* The deliberately small UI for the Phase-7 session and consent routes.
  * Dynamic values always use textContent (not HTML interpolation): OAuth
@@ -251,10 +252,27 @@ async function renderInbox() {
   try {
     const conversationsContainer = make("div");
     let firstPage = true;
+    function messageView(message) {
+      const view = inboxMessageView(message);
+      const row = make("article"); row.className = "message";
+      const heading = make("p", `${view.direction} · ${view.status}`);
+      const when = make("time", new Date(message.sentAt).toLocaleString()); when.dateTime = view.dateTime;
+      row.append(heading, when);
+      if (view.body) row.append(make("p", view.body));
+      if (view.attachmentId) {
+        const url = `/api/inbox/attachments/${encodeURIComponent(view.attachmentId)}`;
+        if (view.media === "image") { const image = make("img"); image.src = url; image.alt = view.caption || "Received image"; row.append(image); }
+        else if (view.media === "audio") { const audio = make("audio"); audio.src = url; audio.controls = true; row.append(audio); }
+        else if (view.media === "video") { const video = make("video"); video.src = url; video.controls = true; row.append(video); }
+        else { const download = make("a", "Download attachment"); download.href = url; row.append(download); }
+        if (view.caption) row.append(make("p", view.caption));
+      }
+      return row;
+    }
     async function appendMessages(conversation, container, cursor) {
       const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
       const messages = await json(await fetch(`/api/conversations/${encodeURIComponent(conversation.id)}/messages${query}`));
-      for (const message of messages.data) container.append(make("p", `${message.direction}: ${message.body || `[${message.content_type}]`}`));
+      for (const message of messages.data) container.append(messageView(message));
       if (messages.has_more && messages.next_cursor) {
         const more = make("button", "Load older messages"); more.type = "button";
         more.addEventListener("click", async () => {
@@ -296,6 +314,53 @@ async function renderAdmin() {
   const panel = make("section"); panel.className = "panel";
   panel.append(navigation("admin"), make("h1", "Administration"), make("p", "Metadata is available by default. Conversation and message content require a separate, audit-logged action."));
   app.replaceChildren(panel);
+  const management = make("section"); management.className = "panel";
+  management.append(make("h2", "User management"), make("p", "Deactivating a user retains their data but ends access and requires a fresh platform pairing after reactivation."));
+  const createForm = make("form");
+  const emailLabel = make("label", "Email"); const email = make("input"); email.type = "email"; email.required = true; email.autocomplete = "off"; emailLabel.append(email);
+  const passwordLabel = make("label", "Initial password"); const initialPassword = make("input"); initialPassword.type = "password"; initialPassword.minLength = 8; initialPassword.required = true; initialPassword.autocomplete = "new-password"; passwordLabel.append(initialPassword);
+  const create = make("button", "Add user"); create.type = "submit";
+  const result = make("p"); createForm.append(emailLabel, passwordLabel, create, result); management.append(createForm);
+  const users = make("div"); management.append(users); panel.append(management);
+  async function loadUsers() {
+    users.replaceChildren(make("p", "Loading users…"));
+    try {
+      const rows = await json(await fetch("/api/users", { headers: { accept: "application/json" } }));
+      users.replaceChildren();
+      if (!rows.length) users.append(make("p", "No ordinary users yet."));
+      for (const user of rows) {
+        const card = make("article"); card.className = "client-card";
+        card.append(make("h3", user.email), make("p", user.disabled ? "Deactivated" : "Active"));
+        const actions = make("div"); actions.className = "actions";
+        const reset = make("button", "Reset password"); reset.type = "button";
+        reset.addEventListener("click", async () => {
+          const newPassword = prompt(`Set a new password for ${user.email} (8+ characters)`);
+          if (!newPassword) return;
+          reset.disabled = true;
+          try { await json(await fetch(`/api/users/${encodeURIComponent(user.id)}/password`, { method: "POST", headers: { "content-type": "application/json", "x-csrf-token": cookie("cg_csrf") || "" }, body: JSON.stringify({ newPassword }) })); card.append(make("p", "Password reset.")); }
+          catch (cause) { card.append(make("p", cause instanceof Error ? cause.message : "Password could not be reset.")); }
+          finally { reset.disabled = false; }
+        });
+        const lifecycle = make("button", user.disabled ? "Reactivate" : "Deactivate"); lifecycle.type = "button";
+        lifecycle.addEventListener("click", async () => {
+          if (!user.disabled && !confirm(`Deactivate ${user.email}? Their saved data will remain.`)) return;
+          lifecycle.disabled = true;
+          try { await json(await fetch(`/api/users/${encodeURIComponent(user.id)}/${user.disabled ? "reactivate" : "deactivate"}`, { method: "POST", headers: { "x-csrf-token": cookie("cg_csrf") || "" } })); await loadUsers(); }
+          catch (cause) { lifecycle.disabled = false; card.append(make("p", cause instanceof Error ? cause.message : "User status could not be changed.")); }
+        });
+        actions.append(reset, lifecycle); card.append(actions); users.append(card);
+      }
+    } catch (cause) { users.replaceChildren(make("p", cause instanceof Error ? cause.message : "User management is unavailable.")); }
+  }
+  createForm.addEventListener("submit", async (event) => {
+    event.preventDefault(); create.disabled = true; result.textContent = "";
+    try {
+      await json(await fetch("/api/users", { method: "POST", headers: { "content-type": "application/json", "x-csrf-token": cookie("cg_csrf") || "" }, body: JSON.stringify({ email: email.value, initialPassword: initialPassword.value }) }));
+      email.value = ""; initialPassword.value = ""; result.textContent = "User created. Share the initial password out of band."; await loadUsers();
+    } catch (cause) { result.textContent = cause instanceof Error ? cause.message : "User could not be created."; }
+    finally { create.disabled = false; }
+  });
+  await loadUsers();
   try {
     async function all(path) {
       return collectAdminPages(async (cursor) => json(await fetch(`${path}${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`)));
