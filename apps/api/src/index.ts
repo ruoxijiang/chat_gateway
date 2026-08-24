@@ -80,7 +80,7 @@ export default {
     if (path === "/_internal/consent") return handleConsentInternal(request, env);
     if (path === "/_internal/ui/disclosures/wechat-pairing-risk") return handleUiWechatPairingDisclosure(request, env);
     if (path === "/_internal/ui/clients") return handleUiSessionClients(request, env);
-    if (path === "/_internal/ui/me" || path === "/_internal/ui/users" || /^\/_internal\/ui\/users\/[^/]+\/(password|deactivate|reactivate)$/.test(path)) return handleUiManagement(request, env, path);
+    if (path === "/_internal/ui/me" || path === "/_internal/ui/users" || path === "/_internal/ui/mcp-grants" || /^\/_internal\/ui\/(users\/[^/]+\/(password|deactivate|reactivate)|mcp-grants\/[^/]+|inbox\/attachments\/[^/]+)$/.test(path)) return handleUiManagement(request, env, path);
     const uiConversations = /^\/_internal\/ui\/clients\/([^/]+)\/conversations$/.exec(path);
     if (uiConversations) {
       try { return handleUiClientConversations(request, env, decodeURIComponent(uiConversations[1]!)); } catch {
