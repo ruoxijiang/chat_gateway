@@ -11,7 +11,8 @@
     "./openapi-types": "./openapi-types.ts",
     "./pairing-events": "./pairing-events.ts",
     "./mcp-tools": "./mcp-tools.ts",
-    "./session-provider-stub": "./session-provider-stub.ts"
+    "./session-provider-stub": "./session-provider-stub.ts",
+    "./ui-management": "./ui-management.ts"
   },
   "engines": {
     "//": "wire.queue-sufficiency.test.ts loads contracts/schema.sql through node:sqlite (DatabaseSync), which needs Node >= 22.5; verified on v24.14.1. Vitest 3 also refuses to run on the older Node this machine has as its system default.",

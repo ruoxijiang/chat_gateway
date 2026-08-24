@@ -9,6 +9,9 @@ export interface UserRow {
   id: string;
   email: string;
   is_admin: 0 | 1;
+  /** T14.1: absent only for callers constructing a new row; reads always
+   * contain the schema default or a later incremented value. */
+  session_version?: number;
   created_at: number;
   updated_at: number;
 }
@@ -116,6 +119,19 @@ export interface OAuthGrantClientRow {
   client_id: string;
 }
 
+export type OAuthRevocationReason = "user_disabled" | "password_reset" | "user_request";
+
+export interface OAuthRevocationJobRow {
+  grant_id: string;
+  user_id: string;
+  reason: OAuthRevocationReason;
+  requested_at: number;
+  attempts: number;
+  next_attempt_at: number;
+  completed_at: number | null;
+  last_error_code: string | null;
+}
+
 export interface AuditLogRow {
   id: number;
   actor_type: "admin" | "oauth_client";
@@ -126,6 +142,23 @@ export interface AuditLogRow {
   target_client_id: string | null;
   conversation_id: string | null;
   message_count: number | null;
+  occurred_at: number;
+}
+
+export type AdminEventAction =
+  | "user_created"
+  | "user_password_reset"
+  | "user_deactivated"
+  | "user_reactivated"
+  | "oauth_grant_revoked";
+
+export interface AdminEventRow {
+  id: string;
+  actor_user_id: string;
+  action: AdminEventAction;
+  target_user_id: string;
+  target_grant_id: string | null;
+  detail: string | null;
   occurred_at: number;
 }
 

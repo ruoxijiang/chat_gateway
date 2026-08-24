@@ -83,6 +83,12 @@ CREATE TABLE users (
   -- anywhere in the plan yet.
   disabled      INTEGER NOT NULL DEFAULT 0 CHECK (disabled IN (0, 1)),
 
+  -- T14.1: browser sessions carry this monotonically increasing value. Every
+  -- password/security action increments it, so validate() rejects all older
+  -- sessions without needing an unbounded KV key scan. The value is not a
+  -- credential and is never sent to the browser.
+  session_version INTEGER NOT NULL DEFAULT 1 CHECK (session_version > 0),
+
   created_at    INTEGER NOT NULL,
   updated_at    INTEGER NOT NULL
 );
@@ -350,6 +356,24 @@ CREATE TABLE oauth_grant_clients (
 
 CREATE INDEX idx_oauth_grant_clients_client_id ON oauth_grant_clients(client_id);
 
+-- T14.1: D1 denies a grant first, then this durable work record retries the
+-- non-transactional provider-KV revocation. It deliberately references a
+-- retained grant row; there is one job per revoked grant, not an ever-growing
+-- stream of equivalent retries.
+CREATE TABLE oauth_revocation_jobs (
+  grant_id          TEXT PRIMARY KEY REFERENCES oauth_grants(id),
+  user_id           TEXT NOT NULL REFERENCES users(id),
+  reason            TEXT NOT NULL CHECK (reason IN ('user_disabled', 'password_reset', 'user_request')),
+  requested_at      INTEGER NOT NULL,
+  attempts          INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  next_attempt_at   INTEGER NOT NULL,
+  completed_at      INTEGER,
+  last_error_code   TEXT
+);
+
+CREATE INDEX idx_oauth_revocation_jobs_pending
+  ON oauth_revocation_jobs(completed_at, next_attempt_at);
+
 -- ============================================================================
 -- audit_log — append-only (design-spec §12). No DELETE path, no UPDATE path.
 -- ============================================================================
@@ -387,6 +411,28 @@ CREATE TABLE audit_log (
 CREATE INDEX idx_audit_log_target_user_id ON audit_log(target_user_id);
 CREATE INDEX idx_audit_log_occurred_at ON audit_log(occurred_at);
 CREATE INDEX idx_audit_log_grant_id ON audit_log(grant_id);
+
+-- T14.1: account-security and OAuth-revocation actions are not content reads.
+-- Keep them append-only but separate from audit_log, whose target_client_id
+-- makes a user-only lifecycle record semantically wrong. `detail` is a small,
+-- non-secret machine-readable reason; it must never contain credentials,
+-- session IDs, token values, message content, or external platform IDs.
+CREATE TABLE admin_events (
+  id                TEXT PRIMARY KEY,
+  actor_user_id     TEXT NOT NULL REFERENCES users(id),
+  action            TEXT NOT NULL CHECK (action IN (
+                       'user_created', 'user_password_reset',
+                       'user_deactivated', 'user_reactivated',
+                       'oauth_grant_revoked'
+                     )),
+  target_user_id    TEXT NOT NULL REFERENCES users(id),
+  target_grant_id   TEXT REFERENCES oauth_grants(id),
+  detail            TEXT,
+  occurred_at       INTEGER NOT NULL
+);
+
+CREATE INDEX idx_admin_events_target_user_at
+  ON admin_events(target_user_id, occurred_at);
 
 -- ============================================================================
 -- webhook_subscriptions (design-spec §10, §11 — e.g. client.needs_reauth)
