@@ -9,12 +9,17 @@ export interface UserRow {
   id: string;
   email: string;
   is_admin: 0 | 1;
-  /** T14.1: absent only for callers constructing a new row; reads always
-   * contain the schema default or a later incremented value. */
-  session_version?: number;
+  /** T14.1: every persisted row has the schema default or a later incremented
+   * value. Session validation compares this to the version stored in KV. */
+  session_version: number;
   created_at: number;
   updated_at: number;
 }
+
+/** Insert input deliberately omits schema-generated user security state.
+ * Code reading a persisted row must use UserRow and cannot accidentally treat
+ * session_version as optional. */
+export type NewUserRow = Omit<UserRow, "session_version">;
 
 export type ClientStatus = "pairing" | "connected" | "disconnected" | "needs_reauth";
 
@@ -123,7 +128,6 @@ export type OAuthRevocationReason = "user_disabled" | "password_reset" | "user_r
 
 export interface OAuthRevocationJobRow {
   grant_id: string;
-  user_id: string;
   reason: OAuthRevocationReason;
   requested_at: number;
   attempts: number;

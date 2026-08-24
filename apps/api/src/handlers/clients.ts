@@ -25,6 +25,7 @@ import {
 import type { components } from "@chat-gateway/contracts/openapi-types";
 import type { PairingEvent } from "@chat-gateway/contracts/pairing-events";
 import { grantIncludesClient } from "@chat-gateway/core/auth";
+import { normalizeOptionalClientLabel } from "@chat-gateway/contracts/ui-management";
 import { buildClientWire, type ClientWire } from "../client-view.js";
 import { getRequestGrant } from "../request-auth.js";
 import {
@@ -170,6 +171,13 @@ export async function createClientForUser(
     const err = buildCapabilityUnsupportedError(`platform:${req.platform}`);
     return jsonError(err.status, err.body);
   }
+  let label: string | null;
+  try {
+    label = normalizeOptionalClientLabel(req.label);
+  } catch {
+    const err = buildApiError("invalid_request", { message: "label must be blank or 1–128 Unicode scalar values" });
+    return jsonError(err.status, err.body);
+  }
   const id = crypto.randomUUID();
   const now = Date.now();
   const row: ClientRow = {
@@ -177,7 +185,7 @@ export async function createClientForUser(
     user_id: userId,
     platform: req.platform,
     status: "pairing",
-    label: req.label ?? null,
+    label,
     credential_blob: null,
     key_id: null,
     ilink_bot_id: null,

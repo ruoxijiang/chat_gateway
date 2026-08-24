@@ -27,8 +27,12 @@ const KV_KEY_PREFIX = "session:";
 // requirement.
 const SESSION_TTL_MS = 24 * 60 * 60_000;
 
+/** KV's private session envelope. The copied sessionVersion is not sent to
+ * the browser; validate() compares it with D1 to invalidate every live
+ * session after a password or administrator security action. */
 interface StoredSession {
   userId: string;
+  sessionVersion: number;
   createdAt: number;
   expiresAt: number;
 }
@@ -45,6 +49,7 @@ interface UserRow {
   id: string;
   password_hash: string | null;
   disabled: 0 | 1;
+  session_version: number;
 }
 
 export class KvSessionProvider implements SessionProvider<EmailPasswordCredentials> {
@@ -60,7 +65,7 @@ export class KvSessionProvider implements SessionProvider<EmailPasswordCredentia
 
   async authenticate(credentials: EmailPasswordCredentials): Promise<Session> {
     const row = await this.db
-      .prepare("SELECT id, password_hash, disabled FROM users WHERE email = ?")
+      .prepare("SELECT id, password_hash, disabled, session_version FROM users WHERE email = ?")
       .bind(credentials.email)
       .first<UserRow>();
     // Uniform rejection (SessionProvider.authenticate()'s own contract):
@@ -75,7 +80,7 @@ export class KvSessionProvider implements SessionProvider<EmailPasswordCredentia
       throw new Error("invalid email or password");
     }
     const now = Date.now();
-    const session: StoredSession = { userId: row.id, createdAt: now, expiresAt: now + SESSION_TTL_MS };
+    const session: StoredSession = { userId: row.id, sessionVersion: row.session_version, createdAt: now, expiresAt: now + SESSION_TTL_MS };
     const sessionId = crypto.randomUUID();
     await this.put(sessionId, session);
     return toSession(sessionId, session);
@@ -84,14 +89,23 @@ export class KvSessionProvider implements SessionProvider<EmailPasswordCredentia
   async validate(sessionId: string): Promise<Session | null> {
     const raw = await this.kv.get(kvKey(sessionId));
     if (!raw) return null;
-    const stored = JSON.parse(raw) as StoredSession;
-    if (stored.expiresAt <= Date.now()) {
+    const stored = JSON.parse(raw) as Partial<StoredSession>;
+    if (
+      typeof stored.userId !== "string" ||
+      typeof stored.sessionVersion !== "number" ||
+      !Number.isSafeInteger(stored.sessionVersion) ||
+      stored.sessionVersion < 1 ||
+      typeof stored.createdAt !== "number" ||
+      typeof stored.expiresAt !== "number" ||
+      stored.expiresAt <= Date.now()
+    ) {
       // Expired but not yet evicted by KV's own TTL (clock skew, or a read
       // racing eviction) — treat identically to "missing," matching
       // validate()'s "normal empty result, not an error path" contract.
       await this.kv.delete(kvKey(sessionId));
       return null;
     }
+    const storedSession = stored as StoredSession;
     // T7.2: re-checked against D1 on every validate(), not just at
     // authenticate() time — design-spec §7's "can be disabled if
     // compromised" only does what it says if disabling kills an
@@ -101,14 +115,15 @@ export class KvSessionProvider implements SessionProvider<EmailPasswordCredentia
     // if this becomes a real bottleneck (KV alone cannot answer this —
     // sessions carry no disabled flag of their own, and duplicating it
     // into KV would just move the staleness problem instead of solving it).
-    const userRow = await this.db.prepare("SELECT disabled FROM users WHERE id = ?").bind(stored.userId).first<{
+    const userRow = await this.db.prepare("SELECT disabled, session_version FROM users WHERE id = ?").bind(storedSession.userId).first<{
       disabled: 0 | 1;
+      session_version: number;
     }>();
-    if (!userRow || userRow.disabled) {
+    if (!userRow || userRow.disabled || userRow.session_version !== storedSession.sessionVersion) {
       await this.kv.delete(kvKey(sessionId));
       return null;
     }
-    return toSession(sessionId, stored);
+    return toSession(sessionId, storedSession);
   }
 
   async rotate(sessionId: string): Promise<Session> {
@@ -118,7 +133,10 @@ export class KvSessionProvider implements SessionProvider<EmailPasswordCredentia
     }
     await this.kv.delete(kvKey(sessionId));
     const now = Date.now();
-    const session: StoredSession = { userId: existing.userId, createdAt: now, expiresAt: now + SESSION_TTL_MS };
+    const current = await this.db.prepare("SELECT session_version FROM users WHERE id = ? AND disabled = 0")
+      .bind(existing.userId).first<{ session_version: number }>();
+    if (!current) throw new Error("rotate() called after session owner became unavailable");
+    const session: StoredSession = { userId: existing.userId, sessionVersion: current.session_version, createdAt: now, expiresAt: now + SESSION_TTL_MS };
     const newSessionId = crypto.randomUUID();
     await this.put(newSessionId, session);
     return toSession(newSessionId, session);
@@ -140,7 +158,7 @@ export class KvSessionProvider implements SessionProvider<EmailPasswordCredentia
    *  `authenticate()`. */
   async changePassword(userId: string, oldPassword: string, newPassword: string): Promise<void> {
     const row = await this.db
-      .prepare("SELECT id, password_hash, disabled FROM users WHERE id = ?")
+      .prepare("SELECT id, password_hash, disabled, session_version FROM users WHERE id = ?")
       .bind(userId)
       .first<UserRow>();
     const ok = await verifyPassword(oldPassword, row?.password_hash ?? null);
@@ -149,7 +167,7 @@ export class KvSessionProvider implements SessionProvider<EmailPasswordCredentia
     }
     const newHash = await hashPassword(newPassword);
     await this.db
-      .prepare("UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?")
+      .prepare("UPDATE users SET password_hash = ?, session_version = session_version + 1, updated_at = ? WHERE id = ?")
       .bind(newHash, Date.now(), userId)
       .run();
   }

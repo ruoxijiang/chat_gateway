@@ -2284,8 +2284,11 @@ components:
           $ref: '#/components/schemas/Platform'
         label:
           type: string
-          maxLength: 128
-          description: Optional human label for the UI, e.g. "Alice's WeChat".
+          description: >-
+            Optional human label for the UI, e.g. "Alice's WeChat". The
+            gateway trims then Unicode-NFC-normalizes it. A blank result is
+            stored as null; a non-blank result must be 1–128 Unicode scalar
+            values. The same rule applies to every creation surface.
 
     VerifyCodeRequest:
       type: object

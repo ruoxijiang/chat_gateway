@@ -362,7 +362,6 @@ CREATE INDEX idx_oauth_grant_clients_client_id ON oauth_grant_clients(client_id)
 -- stream of equivalent retries.
 CREATE TABLE oauth_revocation_jobs (
   grant_id          TEXT PRIMARY KEY REFERENCES oauth_grants(id),
-  user_id           TEXT NOT NULL REFERENCES users(id),
   reason            TEXT NOT NULL CHECK (reason IN ('user_disabled', 'password_reset', 'user_request')),
   requested_at      INTEGER NOT NULL,
   attempts          INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),

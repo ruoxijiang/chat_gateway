@@ -99,7 +99,7 @@ describe("REQUEST_SCHEMAS cross-checked against openapi.yaml's own text (not aga
     expect(extractRequired(block)).toEqual(["platform"]);
     expect(extractAdditionalProperties(block)).toBe(false);
     const label = extractField(block, "label");
-    expect(extractNumber(label, "maxLength")).toBe(128);
+    expect(extractNumber(label, "maxLength")).toBeUndefined();
   });
 
   it("VerifyCodeRequest", () => {

@@ -258,6 +258,18 @@ describe("KvSessionProvider — direct provider tests (rotation, no REST route y
     expect(await provider.validate("never-issued-session-id")).toBeNull();
   });
 
+  it("invalidates every existing session when its persisted session version changes", async () => {
+    const provider = new KvSessionProvider(env.SESSIONS, env.DB);
+    const row = await env.DB.prepare("SELECT email FROM users WHERE id = ?").bind(userId).first<{ email: string }>();
+    const first = await provider.authenticate({ email: row!.email, password: "correct horse battery staple" });
+    const second = await provider.authenticate({ email: row!.email, password: "correct horse battery staple" });
+
+    await env.DB.prepare("UPDATE users SET session_version = session_version + 1 WHERE id = ?").bind(userId).run();
+
+    expect(await provider.validate(first.sessionId)).toBeNull();
+    expect(await provider.validate(second.sessionId)).toBeNull();
+  });
+
   it("rotate() issues a fresh sessionId for the same user and invalidates the old one", async () => {
     const provider = new KvSessionProvider(env.SESSIONS, env.DB);
     const row = await env.DB.prepare("SELECT email FROM users WHERE id = ?").bind(userId).first<{ email: string }>();

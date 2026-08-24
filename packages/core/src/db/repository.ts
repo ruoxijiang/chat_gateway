@@ -15,12 +15,13 @@ import type {
   OAuthClientRow,
   OAuthGrantClientRow,
   OAuthGrantRow,
+  NewUserRow,
   UserDisclosureAckRow,
   UserRow,
   WebhookSubscriptionRow,
 } from "./schema-types.js";
 
-export async function insertUser(db: D1Database, row: UserRow): Promise<void> {
+export async function insertUser(db: D1Database, row: NewUserRow): Promise<void> {
   await db
     .prepare(
       "INSERT INTO users (id, email, is_admin, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",

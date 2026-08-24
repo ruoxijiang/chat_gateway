@@ -676,15 +676,23 @@ what's allowed.
   never presented as a successful poll. No message composer is required in v1
   — sending remains an API/MCP capability.
 - **Named connections and pairing:** the add-connection flow collects an
-  optional, normalized display label before creating a currently supported
-  WeChat client. It keeps the current risk disclosure and server-side
-  acknowledgement as an immediate prerequisite; absent or whitespace-only
-  labels use the platform default, and the UI does not imply that Telegram or
-  WhatsApp is available before their adapters ship.
+  optional display label before creating a currently supported WeChat client.
+  Every creation surface applies the same canonical rule: trim, Unicode-NFC
+  normalize, then store `null` for blank or accept only 1–128 Unicode scalar
+  values (malformed UTF-16 and longer labels are rejected). It keeps the
+  current risk disclosure and server-side acknowledgement as an immediate
+  prerequisite; absent labels use the platform default, and the UI does not
+  imply that Telegram or WhatsApp is available before their adapters ship.
 - **Inbox:** show message direction, status, and exact local timestamp. A
   private, ownership-checked media route may stream stored R2 media without
-  exposing an R2 key or platform reference: known-safe image/audio/video types
-  can render inline, while files download with safe content-disposition.
+  exposing an R2 key or platform reference: only a fixed image/audio/video
+  MIME allowlist renders inline; every other type downloads as an attachment.
+  It always emits `Cache-Control: private, no-store` and
+  `X-Content-Type-Options: nosniff`; cross-owner/missing IDs are the same
+  not-found response. Timestamps are epoch milliseconds, rendered as exact
+  viewer-local time plus a floored relative age (seconds → minutes at 60,
+  minutes → hours at 60, hours → days at 24); `never` and `unknown` are
+  distinct states.
   Attachment captions require a deliberate private projection rather than raw
   database rows; the UI must not invent a caption or expose encrypted platform
   metadata.

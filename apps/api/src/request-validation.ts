@@ -142,7 +142,10 @@ const CREATE_CLIENT: ObjectSchema = {
   required: ["platform"],
   properties: {
     platform: { type: "string", enum: ["wechat", "whatsapp", "telegram"] },
-    label: { type: "string", maxLength: 128 },
+    // Label's post-normalization scalar limit is owned by the shared T14.1
+    // canonicalizer. A raw maxLength here would incorrectly reject a long
+    // whitespace-only label that normalizes to null.
+    label: { type: "string" },
   },
 };
 

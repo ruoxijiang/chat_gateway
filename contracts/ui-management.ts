@@ -10,11 +10,78 @@
 
 import type { Scope } from "./auth.js";
 
+export type PrivateUiSessionAuthority = "session" | "session_admin" | "session_owner";
+
+/** Reviewable service-binding-only route contract. `csrf: true` means the API
+ * Worker must validate the existing same-origin CSRF mechanism before it
+ * changes state; the UI Worker proxy is not itself authorization. */
+export const PRIVATE_UI_ROUTE_CONTRACTS = [
+  { method: "GET", path: "/ui/me", authority: "session", csrf: false, response: "Viewer" },
+  { method: "GET", path: "/ui/users", authority: "session_admin", csrf: false, response: "ManagedUser[]" },
+  { method: "POST", path: "/ui/users", authority: "session_admin", csrf: true, request: "CreateManagedUserRequest", response: "ManagedUser" },
+  { method: "POST", path: "/ui/users/:id/password", authority: "session_admin", csrf: true, request: "ResetManagedUserPasswordRequest", response: "empty" },
+  { method: "POST", path: "/ui/users/:id/deactivate", authority: "session_admin", csrf: true, response: "empty" },
+  { method: "POST", path: "/ui/users/:id/reactivate", authority: "session_admin", csrf: true, response: "empty" },
+  { method: "GET", path: "/ui/mcp-grants", authority: "session", csrf: false, response: "ConnectedMcpApp[]" },
+  { method: "DELETE", path: "/ui/mcp-grants/:grantId", authority: "session_owner", csrf: true, response: "empty" },
+  // Cross-user IDs return the ordinary not_found response. This route does
+  // not confer admin content viewing; that stays on the audited admin path.
+  { method: "GET", path: "/ui/inbox/attachments/:attachmentId", authority: "session_owner", csrf: false, response: "attachment_stream", notFoundForCrossOwner: true },
+] as const;
+
+/** All non-GET private routes are CSRF-protected. GET attachment delivery is
+ * intentionally read-only and is owner-authorized by the route itself. */
+export type PrivateUiRouteContract = (typeof PRIVATE_UI_ROUTE_CONTRACTS)[number];
+
 /** Safe facts the UI may use to choose navigation. This is not an authority
  * token: API routes must independently authorize the session on every call. */
 export interface Viewer {
   email: string;
   isAdmin: boolean;
+}
+
+/** Epoch milliseconds from the server, rendered in the viewer's locale and
+ * time zone. `value: null` means never observed; `unknown` is reserved for a
+ * source which cannot report the fact. Relative age is floored to whole
+ * seconds and switches at 60 seconds, 60 minutes, and 24 hours. */
+export interface FreshnessTimestamp {
+  value: number | null;
+  unknown: boolean;
+}
+
+/** lastSuccessfulPoll and healthUpdated are independent facts. A UI must not
+ * call healthUpdated a successful poll. */
+export interface ClientFreshness {
+  lastSuccessfulPoll: FreshnessTimestamp;
+  healthUpdated: FreshnessTimestamp;
+}
+
+function assertUnicodeScalarValues(value: string): void {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const following = value.charCodeAt(index + 1);
+      if (following < 0xdc00 || following > 0xdfff) throw new RangeError("label must contain Unicode scalar values");
+      index += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      throw new RangeError("label must contain Unicode scalar values");
+    }
+  }
+}
+
+/** Canonical optional-label rule shared by every creation surface. The rule
+ * rejects malformed UTF-16/unpaired surrogates and labels longer than 128
+ * Unicode scalar values after trim + NFC normalization. */
+export function normalizeOptionalClientLabel(label: string | undefined): string | null {
+  if (label === undefined) return null;
+  // String.prototype.normalize replaces isolated UTF-16 surrogates on some
+  // runtimes, so validate the submitted string before it has that chance.
+  assertUnicodeScalarValues(label);
+  const normalized = label.trim().normalize("NFC");
+  if (normalized.length === 0) return null;
+  assertUnicodeScalarValues(normalized);
+  if (Array.from(normalized).length > 128) throw new RangeError("label must be at most 128 Unicode scalar values");
+  return normalized;
 }
 
 /** A normal user as visible to the sole administrator. Password hashes,
@@ -59,8 +126,22 @@ export interface InboxAttachmentProjection {
   attachmentId: string;
   contentType: string;
   caption: string | null;
-  inline: boolean;
+  disposition: "inline" | "attachment";
 }
+
+/** Immutable response policy for every private attachment stream. Handlers
+ * derive disposition from the stored content type; request input never picks
+ * it. All other types download as an attachment. */
+export const INLINE_ATTACHMENT_CONTENT_TYPES = [
+  "image/jpeg", "image/png", "image/gif", "image/webp",
+  "audio/mpeg", "audio/ogg", "audio/wav",
+  "video/mp4", "video/webm",
+] as const;
+
+export const PRIVATE_ATTACHMENT_HEADERS = {
+  cacheControl: "private, no-store",
+  contentTypeOptions: "nosniff",
+} as const;
 
 /** The action values that may enter the append-only `admin_events` table.
  * Never add a value without matching schema, repository, and redaction tests. */
