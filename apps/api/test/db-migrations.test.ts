@@ -3,11 +3,12 @@ import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 
 describe("migrations smoke", () => {
-  it("applied all 13 tables from contracts/schema.sql", async () => {
+  it("applied all 15 tables from contracts/schema.sql", async () => {
     const { results } = await env.DB.prepare(
       "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'd1_%' AND name NOT LIKE '_cf_%' ORDER BY name",
     ).all<{ name: string }>();
     expect(results.map((r) => r.name)).toEqual([
+      "admin_events",
       "alert_deliveries",
       "attachments",
       "audit_log",
@@ -18,6 +19,7 @@ describe("migrations smoke", () => {
       "oauth_clients",
       "oauth_grant_clients",
       "oauth_grants",
+      "oauth_revocation_jobs",
       "user_disclosure_acks",
       "users",
       "webhook_subscriptions",
@@ -43,6 +45,7 @@ describe("migrations smoke", () => {
       { name: "0007_conversation_reply_target.sql" },
       { name: "0008_clients_send_rate_limit.sql" },
       { name: "0009_alert_deliveries.sql" },
+      { name: "0010_management_user_lifecycle.sql" },
     ]);
   });
 });
