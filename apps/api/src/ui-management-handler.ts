@@ -1,0 +1,78 @@
+// T14.3 private management routes. They are reached only via the UI service
+// binding, but still authenticate the shared session, verify CSRF on every
+// mutation, and derive administrator authority from D1 on every request.
+import {
+  createManagedUser, deactivateManagedUser, reactivateManagedUser,
+  resetManagedUserPassword,
+} from "@chat-gateway/core/auth";
+import { buildApiError } from "@chat-gateway/core";
+import { clientSessionStub, jsonError, resolveSessionOwner } from "./router.js";
+
+function csrfValid(request: Request): boolean {
+  const header = request.headers.get("x-csrf-token");
+  const cookie = request.headers.get("cookie")?.split(";").map((part) => part.trim())
+    .find((part) => part.startsWith("cg_csrf="))?.slice("cg_csrf=".length);
+  if (!header || !cookie) return false;
+  try { return header === decodeURIComponent(cookie); } catch { return false; }
+}
+
+async function session(request: Request, env: Env) {
+  const resolved = await resolveSessionOwner(request, env);
+  if (resolved instanceof Response) return resolved;
+  if (!resolved) return jsonError(401, buildApiError("unauthenticated", {}).body);
+  return resolved;
+}
+
+async function admin(request: Request, env: Env) {
+  const resolved = await session(request, env);
+  if (resolved instanceof Response) return resolved;
+  const row = await env.DB.prepare("SELECT is_admin, disabled FROM users WHERE id = ?").bind(resolved.userId)
+    .first<{ is_admin: 0 | 1; disabled: 0 | 1 }>();
+  if (!row || row.is_admin !== 1 || row.disabled !== 0) return jsonError(403, buildApiError("insufficient_scope", {}).body);
+  return resolved;
+}
+
+function mutationAllowed(request: Request): Response | null {
+  return csrfValid(request) ? null : jsonError(400, buildApiError("invalid_request", { message: "missing or mismatched X-CSRF-Token" }).body);
+}
+
+export async function handleUiManagement(request: Request, env: Env, path: string): Promise<Response> {
+  if (path === "/_internal/ui/me" && request.method === "GET") {
+    const resolved = await session(request, env);
+    if (resolved instanceof Response) return resolved;
+    const user = await env.DB.prepare("SELECT email, is_admin FROM users WHERE id = ?").bind(resolved.userId).first<{ email: string; is_admin: 0 | 1 }>();
+    return user ? Response.json({ email: user.email, isAdmin: user.is_admin === 1 }) : jsonError(401, buildApiError("unauthenticated", {}).body);
+  }
+  if (path === "/_internal/ui/users" && request.method === "GET") {
+    const actor = await admin(request, env); if (actor instanceof Response) return actor;
+    const users = await env.DB.prepare("SELECT id, email, disabled, created_at, updated_at FROM users WHERE is_admin = 0 ORDER BY created_at, id").all();
+    return Response.json(users.results.map((row: any) => ({ id: row.id, email: row.email, disabled: row.disabled === 1, createdAt: row.created_at, updatedAt: row.updated_at })));
+  }
+  if (path === "/_internal/ui/users" && request.method === "POST") {
+    const csrf = mutationAllowed(request); if (csrf) return csrf;
+    const actor = await admin(request, env); if (actor instanceof Response) return actor;
+    let body: { email?: unknown; initialPassword?: unknown }; try { body = await request.json(); } catch { return jsonError(400, buildApiError("invalid_request", {}).body); }
+    if (typeof body.email !== "string" || typeof body.initialPassword !== "string") return jsonError(400, buildApiError("invalid_request", {}).body);
+    const created = await createManagedUser(env.DB, actor.userId, body.email, body.initialPassword);
+    return created ? Response.json(created, { status: 201 }) : jsonError(400, buildApiError("invalid_request", {}).body);
+  }
+  const action = /^\/_internal\/ui\/users\/([^/]+)\/(password|deactivate|reactivate)$/.exec(path);
+  if (action && request.method === "POST") {
+    const csrf = mutationAllowed(request); if (csrf) return csrf;
+    const actor = await admin(request, env); if (actor instanceof Response) return actor;
+    const targetId = decodeURIComponent(action[1]!);
+    if (action[2] === "password") {
+      let body: { newPassword?: unknown }; try { body = await request.json(); } catch { return jsonError(400, buildApiError("invalid_request", {}).body); }
+      const ok = typeof body.newPassword === "string" && await resetManagedUserPassword(env.DB, actor.userId, targetId, body.newPassword);
+      return ok ? new Response(null, { status: 204 }) : jsonError(404, buildApiError("not_found", {}).body);
+    }
+    if (action[2] === "deactivate") {
+      const clients = await env.DB.prepare("SELECT id FROM clients WHERE user_id = ?").bind(targetId).all<{ id: string }>();
+      const stopped = await Promise.all(clients.results.map(async ({ id }) => (await clientSessionStub(env, id).disconnect({ clientId: id, reason: "user_removed" })).ok));
+      if (stopped.some((ok) => !ok)) return jsonError(500, buildApiError("internal_error", {}).body);
+      return await deactivateManagedUser(env.DB, actor.userId, targetId) ? new Response(null, { status: 204 }) : jsonError(404, buildApiError("not_found", {}).body);
+    }
+    return await reactivateManagedUser(env.DB, actor.userId, targetId) ? new Response(null, { status: 204 }) : jsonError(404, buildApiError("not_found", {}).body);
+  }
+  return jsonError(404, buildApiError("not_found", {}).body);
+}

@@ -9,6 +9,7 @@ import { handleUiWechatPairingDisclosure } from "./ui-disclosure-handler.js";
 import { handleUiDeleteClient, handleUiRepairClient } from "./ui-client-management-handler.js";
 import { handleUiClientConversations, handleUiConversationMessages } from "./ui-inbox-handler.js";
 import { handleUiAdminRequest } from "./ui-admin-handler.js";
+import { handleUiManagement } from "./ui-management-handler.js";
 import { runAlertMonitor } from "./alert-monitor.js";
 import { runMasterKeyRotation } from "./master-key-rotation.js";
 import { reconcileOAuthRevocations } from "./oauth-revocation.js";
@@ -79,6 +80,7 @@ export default {
     if (path === "/_internal/consent") return handleConsentInternal(request, env);
     if (path === "/_internal/ui/disclosures/wechat-pairing-risk") return handleUiWechatPairingDisclosure(request, env);
     if (path === "/_internal/ui/clients") return handleUiSessionClients(request, env);
+    if (path === "/_internal/ui/me" || path === "/_internal/ui/users" || /^\/_internal\/ui\/users\/[^/]+\/(password|deactivate|reactivate)$/.test(path)) return handleUiManagement(request, env, path);
     const uiConversations = /^\/_internal\/ui\/clients\/([^/]+)\/conversations$/.exec(path);
     if (uiConversations) {
       try { return handleUiClientConversations(request, env, decodeURIComponent(uiConversations[1]!)); } catch {
