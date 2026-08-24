@@ -225,10 +225,18 @@ export async function handleProviderApiRequest(
       summary.userId === props.userId && summary.grant.clientId === props.oauthClientId &&
       isGrantProps(summary.grant.props) && summary.grant.props.grantId === props.grantId &&
       summary.grant.props.oauthClientId === props.oauthClientId && summary.grant.props.userId === props.userId) {
+      // This D1 check is the immediate fail-closed boundary for account
+      // security actions. Provider-KV cleanup is deliberately asynchronous;
+      // a disabled owner or a revoked mirror must never keep a bearer token
+      // live while that external reconciliation is retrying.
       const mirrored = await env.DB.prepare(
-        "SELECT oauth_client_id, user_id, revoked_at FROM oauth_grants WHERE id = ?",
-      ).bind(props.grantId).first<{ oauth_client_id: string; user_id: string; revoked_at: number | null }>();
-      if (mirrored && mirrored.revoked_at === null && mirrored.oauth_client_id === props.oauthClientId && mirrored.user_id === props.userId) {
+        `SELECT oauth_grants.oauth_client_id, oauth_grants.user_id,
+                oauth_grants.revoked_at, users.disabled
+           FROM oauth_grants
+           JOIN users ON users.id = oauth_grants.user_id
+          WHERE oauth_grants.id = ?`,
+      ).bind(props.grantId).first<{ oauth_client_id: string; user_id: string; revoked_at: number | null; disabled: 0 | 1 }>();
+      if (mirrored && mirrored.disabled === 0 && mirrored.revoked_at === null && mirrored.oauth_client_id === props.oauthClientId && mirrored.user_id === props.userId) {
         grant = {
           userId: props.userId,
           clientIds: props.clientIds,

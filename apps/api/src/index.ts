@@ -11,6 +11,8 @@ import { handleUiClientConversations, handleUiConversationMessages } from "./ui-
 import { handleUiAdminRequest } from "./ui-admin-handler.js";
 import { runAlertMonitor } from "./alert-monitor.js";
 import { runMasterKeyRotation } from "./master-key-rotation.js";
+import { reconcileOAuthRevocations } from "./oauth-revocation.js";
+import { oauthApi } from "./oauth-provider.js";
 import { buildApiError } from "@chat-gateway/core";
 import { applyEdgeProtections } from "./edge-protection.js";
 import { handleAuthorizedRequest, handleRequest, jsonError } from "./router.js";
@@ -180,5 +182,9 @@ export default {
     // target-key secret to run bounded DO-local re-wrap batches, and removes
     // it after validation.
     ctx.waitUntil(runMasterKeyRotation(env as unknown as import("./master-key-rotation.js").RotationCoordinatorEnv));
+    // T14.2: D1 already denies the grant before this bounded provider-KV
+    // cleanup runs. A failed cleanup remains in oauth_revocation_jobs for the
+    // next scheduled pass; it never restores bearer access.
+    ctx.waitUntil(reconcileOAuthRevocations(env.DB, oauthApi(env)));
   },
 } satisfies ExportedHandler<Env>;

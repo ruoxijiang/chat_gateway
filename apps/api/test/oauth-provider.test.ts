@@ -464,5 +464,15 @@ describe("T7.3 OAuth 2.1 authorization server", () => {
     });
     expect(failedAudit.status).toBe(500);
     expect(await failedAudit.json()).toMatchObject({ error: { code: "internal_error" } });
+
+    // T14.2: provider revocation may require a retry, but disabling the
+    // account must deny this already-minted bearer token immediately at the
+    // D1 authorization boundary rather than waiting for provider KV cleanup.
+    await env.DB.prepare("UPDATE users SET disabled = 1 WHERE id = ?").bind(USER_ID).run();
+    const disabled = await SELF.fetch(`${ORIGIN}/v1/conversations/${conversationId}/messages?limit=1`, {
+      headers: { authorization: `Bearer ${access_token}` },
+    });
+    expect(disabled.status).toBe(401);
+    await expect(disabled.json()).resolves.toMatchObject({ error: { code: "unauthenticated" } });
   });
 });

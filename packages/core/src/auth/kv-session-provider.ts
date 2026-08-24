@@ -14,6 +14,7 @@
 import type { Session, SessionProvider } from "@chat-gateway/contracts/auth";
 import { hashPassword, verifyPassword } from "./scrypt.js";
 import { adminExists, bootstrapAdmin } from "./admin-bootstrap.js";
+import { denyActiveUserGrants } from "./oauth-grant-revocation.js";
 
 export interface EmailPasswordCredentials {
   email: string;
@@ -166,6 +167,11 @@ export class KvSessionProvider implements SessionProvider<EmailPasswordCredentia
       throw new Error("invalid credentials");
     }
     const newHash = await hashPassword(newPassword);
+    // D1 revocation happens before the credential write. Provider cleanup is
+    // durable/retryable, but the mirror denies bearer access immediately and
+    // a later write failure can only be conservative (password unchanged,
+    // grants revoked), never leave a changed password with old tokens live.
+    await denyActiveUserGrants(this.db, userId, userId, "password_reset");
     await this.db
       .prepare("UPDATE users SET password_hash = ?, session_version = session_version + 1, updated_at = ? WHERE id = ?")
       .bind(newHash, Date.now(), userId)
@@ -187,3 +193,11 @@ export { adminExists, bootstrapAdmin };
 export type { BootstrapAdminInput } from "./admin-bootstrap.js";
 export { authorizeOperation, grantIncludesClient } from "./authorization.js";
 export type { AuthorizationGrant, RouteAuthorization } from "./authorization.js";
+export { denyActiveUserGrants } from "./oauth-grant-revocation.js";
+export {
+  createManagedUser,
+  deactivateManagedUser,
+  reactivateManagedUser,
+  resetManagedUserPassword,
+} from "./user-lifecycle.js";
+export type { ManagedUserRecord } from "./user-lifecycle.js";
