@@ -116,6 +116,9 @@ export interface ConnectedMcpApp {
   };
   scopes: Scope[];
   clientIds: string[];
+  /** The same fixed grant enumeration, enriched only with the owner's
+   * connection display metadata so a human can distinguish named accounts. */
+  clients: Array<{ id: string; label: string | null; platform: string }>;
   createdAt: number;
 }
 
@@ -140,6 +143,11 @@ export interface PrivateInboxMessage {
   contentType: "text" | "image" | "file" | "video" | "voice";
   body: string | null;
   attachmentId: string | null;
+  /** Derived from the stored attachment MIME using the exact private-stream
+   * allowlist. The browser never decides inline safety from logical message
+   * type alone. */
+  attachmentDisposition: "inline" | "attachment" | null;
+  inlineMediaKind: "image" | "audio" | "video" | null;
   caption: string | null;
   sentAt: number;
   status: "queued" | "sent" | "delivered" | "failed";

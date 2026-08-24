@@ -59,11 +59,16 @@ export async function handleUiManagement(request: Request, env: Env, path: strin
         ORDER BY oauth_grants.created_at DESC, oauth_grants.id DESC`,
     ).bind(owner.userId).all<{ id: string; scopes: string; created_at: number; application_id: string; application_name: string }>();
     const clientRows = await env.DB.prepare(
-      `SELECT oauth_grant_clients.grant_id, oauth_grant_clients.client_id
-         FROM oauth_grant_clients JOIN oauth_grants ON oauth_grants.id = oauth_grant_clients.grant_id
-        WHERE oauth_grants.user_id = ? AND oauth_grants.revoked_at IS NULL`,
-    ).bind(owner.userId).all<{ grant_id: string; client_id: string }>();
-    return Response.json(grants.results.map((grant) => ({ grantId: grant.id, application: { id: grant.application_id, name: grant.application_name }, scopes: JSON.parse(grant.scopes), clientIds: clientRows.results.filter((row) => row.grant_id === grant.id).map((row) => row.client_id), createdAt: grant.created_at })));
+      `SELECT oauth_grant_clients.grant_id, clients.id, clients.label, clients.platform
+         FROM oauth_grant_clients
+         JOIN oauth_grants ON oauth_grants.id = oauth_grant_clients.grant_id
+         JOIN clients ON clients.id = oauth_grant_clients.client_id
+        WHERE oauth_grants.user_id = ? AND oauth_grants.revoked_at IS NULL AND clients.user_id = ?`,
+    ).bind(owner.userId, owner.userId).all<{ grant_id: string; id: string; label: string | null; platform: string }>();
+    return Response.json(grants.results.map((grant) => {
+      const clients = clientRows.results.filter((row) => row.grant_id === grant.id).map(({ id, label, platform }) => ({ id, label, platform }));
+      return { grantId: grant.id, application: { id: grant.application_id, name: grant.application_name }, scopes: JSON.parse(grant.scopes), clientIds: clients.map((client) => client.id), clients, createdAt: grant.created_at };
+    }));
   }
   const grantMatch = /^\/_internal\/ui\/mcp-grants\/([^/]+)$/.exec(path);
   if (grantMatch && request.method === "DELETE") {

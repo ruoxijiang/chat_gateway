@@ -2,9 +2,8 @@
 export function inboxMessageView(message) {
   const hasAttachment = typeof message.attachmentId === "string";
   const media = !hasAttachment ? null
-    : message.contentType === "image" ? "image"
-      : message.contentType === "voice" ? "audio"
-        : message.contentType === "video" ? "video" : "download";
+    : message.attachmentDisposition === "inline" && message.inlineMediaKind ? message.inlineMediaKind
+      : "download";
   return {
     direction: message.direction === "inbound" ? "Received" : "Sent",
     status: message.status,

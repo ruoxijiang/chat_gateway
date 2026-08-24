@@ -438,7 +438,8 @@ async function renderMcpApps() {
     if (!grants.length) { panel.append(make("p", "No MCP apps are connected.")); return; }
     for (const grant of grants) {
       const card = make("article"); card.className = "client-card";
-      card.append(make("h2", grant.application.name), make("p", `Permissions: ${grant.scopes.join(", ") || "none"}`), make("p", `Connections: ${grant.clientIds.join(", ") || "none"}`));
+      const connections = grant.clients.map((client) => client.label || `${client.platform} connection`).join(", ") || "none";
+      card.append(make("h2", grant.application.name), make("p", `Permissions: ${grant.scopes.join(", ") || "none"}`), make("p", `Connections: ${connections}`));
       const revoke = make("button", "Revoke access"); revoke.type = "button";
       revoke.addEventListener("click", async () => {
         if (!confirm(`Revoke ${grant.application.name}'s access?`)) return;

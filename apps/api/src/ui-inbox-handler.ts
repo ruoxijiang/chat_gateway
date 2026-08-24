@@ -1,4 +1,5 @@
-import { buildApiError, getClient, getConversation, listConversationsForClient, listMessagesForConversation } from "@chat-gateway/core";
+import { buildApiError, getAttachment, getClient, getConversation, listConversationsForClient, listMessagesForConversation } from "@chat-gateway/core";
+import { INLINE_ATTACHMENT_CONTENT_TYPES } from "@chat-gateway/contracts/ui-management";
 import { buildConversationWire } from "./conversation-view.js";
 import { decodeCursor, encodeCursor } from "./pagination.js";
 import { jsonError, resolveSessionOwner } from "./router.js";
@@ -7,8 +8,17 @@ import type { MessageRow } from "@chat-gateway/core";
 /** This is intentionally a private projection rather than a change to the
  * public Message wire. `messages.body` holds inbound attachment captions in
  * legacy/inbound rows while `caption` is used on outbound rows. */
-function buildPrivateInboxMessage(row: MessageRow) {
+function inlineMediaKind(contentType: string): "image" | "audio" | "video" | null {
+  if (contentType.startsWith("image/")) return "image";
+  if (contentType.startsWith("audio/")) return "audio";
+  if (contentType.startsWith("video/")) return "video";
+  return null;
+}
+
+async function buildPrivateInboxMessage(env: Env, row: MessageRow) {
   const attachment = row.content_type !== "text";
+  const storedAttachment = attachment && row.attachment_id ? await getAttachment(env.DB, row.attachment_id) : null;
+  const inline = storedAttachment && (INLINE_ATTACHMENT_CONTENT_TYPES as readonly string[]).includes(storedAttachment.content_type);
   return {
     id: row.id,
     conversationId: row.conversation_id,
@@ -17,6 +27,8 @@ function buildPrivateInboxMessage(row: MessageRow) {
     contentType: row.content_type,
     body: attachment ? null : row.body,
     attachmentId: row.attachment_id,
+    attachmentDisposition: storedAttachment ? inline ? "inline" : "attachment" : null,
+    inlineMediaKind: inline ? inlineMediaKind(storedAttachment!.content_type) : null,
     caption: attachment ? row.caption ?? row.body : null,
     sentAt: row.sent_at,
     status: row.status,
@@ -84,7 +96,7 @@ export async function handleUiConversationMessages(request: Request, env: Env, c
   const rows = fetched.slice(0, page.limit);
   const last = rows.at(-1);
   return Response.json({
-    data: rows.map(buildPrivateInboxMessage),
+    data: await Promise.all(rows.map((row) => buildPrivateInboxMessage(env, row))),
     has_more: hasMore,
     next_cursor: hasMore && last ? encodeCursor({ createdAt: last.sent_at, id: last.id }) : null,
     history_complete: false,

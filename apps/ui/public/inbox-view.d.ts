@@ -5,7 +5,8 @@ export interface InboxMessageInput {
   body: string | null;
   caption: string | null;
   attachmentId: string | null;
-  contentType: "text" | "image" | "file" | "video" | "voice";
+  attachmentDisposition: "inline" | "attachment" | null;
+  inlineMediaKind: "image" | "audio" | "video" | null;
 }
 
 export function inboxMessageView(message: InboxMessageInput): {

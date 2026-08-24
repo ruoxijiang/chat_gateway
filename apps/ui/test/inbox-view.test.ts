@@ -4,9 +4,12 @@ import { inboxMessageView } from "../public/inbox-view.js";
 describe("T14.5 inbox presentation", () => {
   it("preserves direction, delivery status, exact timestamp, caption, and only safe media affordances", () => {
     const base = { direction: "inbound", status: "delivered", sentAt: 1_775_680_000_000, body: null, caption: "A picture", attachmentId: "attachment-1" } as const;
-    expect(inboxMessageView({ ...base, contentType: "image" })).toMatchObject({ direction: "Received", dateTime: new Date(base.sentAt).toISOString(), media: "image", caption: "A picture" });
-    expect(inboxMessageView({ ...base, contentType: "voice" }).media).toBe("audio");
-    expect(inboxMessageView({ ...base, contentType: "video" }).media).toBe("video");
-    expect(inboxMessageView({ ...base, contentType: "file" }).media).toBe("download");
+    expect(inboxMessageView({ ...base, attachmentDisposition: "inline", inlineMediaKind: "image" })).toMatchObject({ direction: "Received", dateTime: new Date(base.sentAt).toISOString(), media: "image", caption: "A picture" });
+    expect(inboxMessageView({ ...base, attachmentDisposition: "inline", inlineMediaKind: "audio" }).media).toBe("audio");
+    expect(inboxMessageView({ ...base, attachmentDisposition: "inline", inlineMediaKind: "video" }).media).toBe("video");
+    // WeChat's current image/video/voice transport MIME types can be generic
+    // or audio/silk. Only the server's fixed MIME allowlist can authorize an
+    // inline affordance, so this must become a download despite its label.
+    expect(inboxMessageView({ ...base, attachmentDisposition: "attachment", inlineMediaKind: null }).media).toBe("download");
   });
 });
