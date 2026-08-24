@@ -1,6 +1,6 @@
 import { SELF, env } from "cloudflare:test";
 import { hashPassword, KvSessionProvider } from "@chat-gateway/core/auth";
-import { insertAttachment, insertClient, insertOAuthClient, insertOAuthGrant } from "@chat-gateway/core";
+import { insertAttachment, insertClient, insertOAuthClient, insertOAuthGrant, insertOAuthGrantClient } from "@chat-gateway/core";
 import { afterEach, describe, expect, it } from "vitest";
 
 async function userSession(admin: boolean) {
@@ -49,14 +49,19 @@ describe("T14.3 private management routes", () => {
     await env.MEDIA.put(`${clientId}/${attachmentId}`, new Uint8Array([1, 2, 3]));
     await insertOAuthClient(env.DB, { id: appId, name: "MCP test", redirect_uris: "[]", created_at: now });
     await insertOAuthGrant(env.DB, { id: grantId, oauth_client_id: appId, user_id: owner.id, session_version: 1, scopes: '["clients:read"]', created_at: now, revoked_at: null });
+    await insertOAuthGrantClient(env.DB, { grant_id: grantId, client_id: clientId });
     const grants = await SELF.fetch("https://example.com/_internal/ui/mcp-grants", { headers: { cookie: owner.cookie } });
-    expect(await grants.json()).toEqual([expect.objectContaining({ grantId, application: { id: appId, name: "MCP test" } })]);
+    expect(await grants.json()).toEqual([expect.objectContaining({ grantId, application: { id: appId, name: "MCP test" }, scopes: ["clients:read"], clientIds: [clientId] })]);
     expect((await SELF.fetch(`https://example.com/_internal/ui/mcp-grants/${grantId}`, { method: "DELETE", headers: { cookie: other.cookie, "x-csrf-token": other.csrf } })).status).toBe(404);
     expect((await SELF.fetch(`https://example.com/_internal/ui/mcp-grants/${grantId}`, { method: "DELETE", headers: { cookie: owner.cookie, "x-csrf-token": owner.csrf } })).status).toBe(204);
     const media = await SELF.fetch(`https://example.com/_internal/ui/inbox/attachments/${attachmentId}`, { headers: { cookie: owner.cookie } });
     expect(media.headers.get("cache-control")).toBe("private, no-store");
     expect(media.headers.get("x-content-type-options")).toBe("nosniff");
     expect(media.headers.get("content-disposition")).toBe("inline");
+    const fileId = crypto.randomUUID();
+    await insertAttachment(env.DB, { id: fileId, client_id: clientId, r2_key: `${clientId}/${fileId}`, content_type: "application/pdf", size_bytes: 1, platform_ref_blob: null, key_id: null, created_at: now });
+    await env.MEDIA.put(`${clientId}/${fileId}`, new Uint8Array([1]));
+    expect((await SELF.fetch(`https://example.com/_internal/ui/inbox/attachments/${fileId}`, { headers: { cookie: owner.cookie } })).headers.get("content-disposition")).toBe("attachment");
     expect((await SELF.fetch(`https://example.com/_internal/ui/inbox/attachments/${attachmentId}`, { headers: { cookie: other.cookie } })).status).toBe(404);
   });
 });
