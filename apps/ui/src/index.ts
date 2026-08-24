@@ -144,8 +144,12 @@ export async function proxyUiMutation(request: Request, env: Pick<Env, "API">, p
   const csrf = checkCsrf(request, parseCookies(request));
   if (!csrf.ok) return csrf.response;
   const headers = new Headers({ "content-type": "application/json" });
-  const rawSessionCookie = request.headers.get("cookie")?.split(";").map((part) => part.trim()).find((part) => part.startsWith(`${SESSION_COOKIE}=`));
-  if (rawSessionCookie) headers.set("cookie", rawSessionCookie);
+  // The API re-checks double-submit CSRF for every private management
+  // mutation. Forward exactly the two proofs it needs, never the browser's
+  // unrelated cookies or authorization headers.
+  const authCookies = request.headers.get("cookie")?.split(";").map((part) => part.trim())
+    .filter((part) => part.startsWith(`${SESSION_COOKIE}=`) || part.startsWith(`${CSRF_COOKIE}=`)) ?? [];
+  if (authCookies.length) headers.set("cookie", authCookies.join("; "));
   const csrfHeader = request.headers.get(CSRF_HEADER);
   if (csrfHeader) headers.set(CSRF_HEADER, csrfHeader);
   return env.API.fetch(new Request(`https://chat-gateway-api.internal${path}`, {
@@ -408,6 +412,34 @@ export default {
     }
     if (url.pathname === "/api/disclosures/wechat-pairing-risk" && request.method === "POST") {
       return proxyUiMutation(request, env, "/_internal/ui/disclosures/wechat-pairing-risk");
+    }
+    if (url.pathname === "/api/me" && request.method === "GET") {
+      return proxyUiRead(request, env, "/_internal/ui/me");
+    }
+    if (url.pathname === "/api/mcp-grants") {
+      if (request.method === "GET") return proxyUiRead(request, env, "/_internal/ui/mcp-grants");
+    }
+    const grantMatch = /^\/api\/mcp-grants\/([^/]+)$/.exec(url.pathname);
+    if (grantMatch && request.method === "DELETE") {
+      try { return proxyUiMutation(request, env, `/_internal/ui/mcp-grants/${encodeURIComponent(decodeURIComponent(grantMatch[1]!))}`); } catch {
+        return jsonError(404, buildApiError("not_found", {}).body);
+      }
+    }
+    if (url.pathname === "/api/users") {
+      if (request.method === "GET") return proxyUiRead(request, env, "/_internal/ui/users");
+      if (request.method === "POST") return proxyUiMutation(request, env, "/_internal/ui/users");
+    }
+    const userAction = /^\/api\/users\/([^/]+)\/(password|deactivate|reactivate)$/.exec(url.pathname);
+    if (userAction && request.method === "POST") {
+      try { return proxyUiMutation(request, env, `/_internal/ui/users/${encodeURIComponent(decodeURIComponent(userAction[1]!))}/${userAction[2]}`); } catch {
+        return jsonError(404, buildApiError("not_found", {}).body);
+      }
+    }
+    const attachmentMatch = /^\/api\/inbox\/attachments\/([^/]+)$/.exec(url.pathname);
+    if (attachmentMatch && request.method === "GET") {
+      try { return proxyUiRead(request, env, `/_internal/ui/inbox/attachments/${encodeURIComponent(decodeURIComponent(attachmentMatch[1]!))}`); } catch {
+        return jsonError(404, buildApiError("not_found", {}).body);
+      }
     }
     const verifyMatch = /^\/api\/clients\/([^/]+)\/verify-code$/.exec(url.pathname);
     if (verifyMatch && request.method === "POST") {

@@ -60,10 +60,12 @@ describe("T10.1 dashboard view", () => {
 
   it("shows distinct exact and fixed-clock relative freshness facts", () => {
     const view = dashboardView({ data: [connectedClient], has_more: false, next_cursor: null }, connectedClient.health_updated_at + 65_000);
-    expect(view.clients[0]!.lastPoll).toContain("1m ago");
-    expect(view.clients[0]!.healthUpdated).toContain("1m ago");
+    expect(view.clients[0]!.lastPoll).toMatchObject({ text: expect.stringContaining("1m ago"), dateTime: new Date(connectedClient.last_successful_poll_at).toISOString() });
+    expect(view.clients[0]!.healthUpdated).toMatchObject({ text: expect.stringContaining("1m ago"), dateTime: new Date(connectedClient.health_updated_at).toISOString() });
     const never = dashboardView({ data: [{ ...connectedClient, last_successful_poll_at: null, health_updated_at: null }], has_more: false, next_cursor: null }, 1);
-    expect(never.clients[0]).toMatchObject({ lastPoll: "Last successful poll: never", healthUpdated: "Health updated: never" });
+    expect(never.clients[0]).toMatchObject({ lastPoll: { text: "Last successful poll: never", dateTime: null }, healthUpdated: { text: "Health updated: never", dateTime: null } });
+    const unknown = dashboardView({ data: [{ ...connectedClient, last_successful_poll_at: undefined }], has_more: false, next_cursor: null }, 1);
+    expect(unknown.clients[0]!.lastPoll).toEqual({ text: "Last successful poll: unknown", dateTime: null });
   });
 
   it("renders an explicit empty state", () => {

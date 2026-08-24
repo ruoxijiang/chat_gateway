@@ -5,8 +5,8 @@ export interface DashboardClientView {
   label: string;
   status: string;
   health: string;
-  lastPoll: string;
-  healthUpdated: string;
+  lastPoll: { text: string; dateTime: string | null };
+  healthUpdated: { text: string; dateTime: string | null };
   pollTier: string;
 }
 

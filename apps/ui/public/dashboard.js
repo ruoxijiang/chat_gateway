@@ -19,11 +19,12 @@ function healthLabel(client) {
 }
 
 function freshness(value, label, now) {
-  if (value === null || value === undefined) return `${label}: never`;
+  if (value === null) return { text: `${label}: never`, dateTime: null };
+  if (value === undefined) return { text: `${label}: unknown`, dateTime: null };
   const then = new Date(value);
   const seconds = Math.max(0, Math.floor((now - value) / 1000));
   const relative = seconds < 60 ? `${seconds}s ago` : seconds < 3600 ? `${Math.floor(seconds / 60)}m ago` : seconds < 86400 ? `${Math.floor(seconds / 3600)}h ago` : `${Math.floor(seconds / 86400)}d ago`;
-  return `${label}: ${then.toLocaleString()} (${relative})`;
+  return { text: `${label}: ${then.toLocaleString()} (${relative})`, dateTime: then.toISOString() };
 }
 
 export function dashboardView(page, now = Date.now()) {

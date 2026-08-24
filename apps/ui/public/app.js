@@ -3,12 +3,14 @@ import { pairingView } from "/pairing.js";
 import { openPairingEventStream } from "/pairing-stream.js";
 import { pairingPageUrl } from "/pairing-navigation.js";
 import { collectAdminPages } from "/admin-pagination.js";
+import { navigationItems } from "/navigation.js";
 
 /* The deliberately small UI for the Phase-7 session and consent routes.
  * Dynamic values always use textContent (not HTML interpolation): OAuth
  * client metadata, labels, and IDs must remain text even if a registrant
  * supplied adversarial strings. */
 const app = document.querySelector("#app");
+let currentViewer = null;
 
 function make(tag, text) {
   const node = document.createElement(tag);
@@ -46,12 +48,37 @@ function showError(target, message) {
   target.className = "error";
 }
 
-function navigation() {
+function pageUrl(page, extra = {}) {
+  const url = new URL("/", location.origin);
+  url.searchParams.set("page", page);
+  for (const [key, value] of Object.entries(extra)) url.searchParams.set(key, value);
+  return `${url.pathname}${url.search}`;
+}
+
+function navigation(active) {
   const nav = make("nav"); nav.className = "actions";
-  const dashboard = make("button", "Dashboard"); dashboard.type = "button";
-  dashboard.addEventListener("click", () => location.assign("/"));
-  nav.append(dashboard);
+  for (const { page, label, current } of navigationItems(currentViewer, active)) {
+    const link = make("a", label); link.href = pageUrl(page);
+    if (current) link.setAttribute("aria-current", "page");
+    nav.append(link);
+  }
+  const signOut = make("button", "Sign out"); signOut.type = "button";
+  signOut.addEventListener("click", async () => {
+    signOut.disabled = true;
+    try { await fetch("/logout", { method: "POST", headers: { "x-csrf-token": cookie("cg_csrf") || "" } }); }
+    finally { location.assign("/login"); }
+  });
+  nav.append(signOut);
   return nav;
+}
+
+async function loadViewer() {
+  const response = await fetch("/api/me", { headers: { accept: "application/json" } });
+  if (response.status === 401) {
+    location.assign(`/login?return_to=${encodeURIComponent(`${location.pathname}${location.search}${location.hash}`)}`);
+    return null;
+  }
+  return json(response);
 }
 
 function dashboardClient(client) {
@@ -59,8 +86,10 @@ function dashboardClient(client) {
   card.append(make("h2", client.label));
   const status = make("p", client.status); status.className = "status";
   const health = make("p", client.health); health.className = "muted";
-  const lastPoll = make("p", client.lastPoll); lastPoll.className = "muted";
-  const healthUpdated = make("p", client.healthUpdated); healthUpdated.className = "muted";
+  const lastPoll = make("time", client.lastPoll.text); lastPoll.className = "muted";
+  if (client.lastPoll.dateTime) lastPoll.dateTime = client.lastPoll.dateTime;
+  const healthUpdated = make("time", client.healthUpdated.text); healthUpdated.className = "muted";
+  if (client.healthUpdated.dateTime) healthUpdated.dateTime = client.healthUpdated.dateTime;
   const tier = make("p", client.pollTier); tier.className = "muted";
   card.append(status, health, lastPoll, healthUpdated, tier);
   const actions = make("div"); actions.className = "actions";
@@ -105,16 +134,22 @@ async function renderDashboard() {
   }
   const view = dashboardView(page);
   const panel = make("section"); panel.className = "panel";
-  panel.append(navigation(), make("h1", view.heading));
+  panel.append(navigation("dashboard"), make("h1", view.heading));
   // This is the affirmative acknowledgement recorded immediately before a
   // pairing attempt. Keep the wording tied to the disclosure shown beside it:
   // a generic "Add" button would make the acknowledgement too implicit.
-  const add = make("button", "I understand — add WeChat"); add.type = "button";
-  add.addEventListener("click", async () => {
+  const addForm = make("form");
+  const connectionName = make("label", "Connection name (optional)");
+  const nameInput = make("input"); nameInput.name = "label"; nameInput.maxLength = 128; nameInput.autocomplete = "off";
+  connectionName.append(nameInput);
+  const add = make("button", "I understand — add WeChat"); add.type = "submit";
+  addForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
     add.disabled = true;
     try {
       await json(await fetch("/api/disclosures/wechat-pairing-risk", { method: "POST", headers: { "content-type": "application/json", "x-csrf-token": cookie("cg_csrf") || "" }, body: JSON.stringify({ acknowledged: true, text_version: "2026-08-23" }) }));
-      const response = await fetch("/api/clients", { method: "POST", headers: { "content-type": "application/json", "x-csrf-token": cookie("cg_csrf") || "" }, body: JSON.stringify({ platform: "wechat" }) });
+      const label = nameInput.value;
+      const response = await fetch("/api/clients", { method: "POST", headers: { "content-type": "application/json", "x-csrf-token": cookie("cg_csrf") || "" }, body: JSON.stringify({ platform: "wechat", ...(label ? { label } : {}) }) });
       const created = await json(response);
       location.assign(pairingPageUrl(created.id, response.headers.get("Location"), created.pairing_session_id, location.origin));
     } catch (cause) { add.disabled = false; panel.append(make("p", cause instanceof Error ? cause.message : "Pairing could not start.")); }
@@ -122,8 +157,9 @@ async function renderDashboard() {
   panel.append(
     make("p", "Pairing connects this bot to your personal WeChat identity. Automated or high-volume behavior can trigger restrictions against your personal account."),
     make("p", "Only the paired WeChat owner can send inbound messages in this version."),
-    add,
+    addForm,
   );
+  addForm.append(connectionName, add);
   if (view.emptyMessage) panel.append(make("p", view.emptyMessage));
   else {
     const clients = make("div"); clients.className = "client-list";
@@ -195,9 +231,23 @@ function renderPairing() {
 
 async function renderInbox() {
   const clientId = new URL(location.href).searchParams.get("inbox_client_id");
-  if (!clientId) return renderDashboard();
   const panel = make("section"); panel.className = "panel";
-  panel.append(navigation(), make("h1", "Inbox")); app.replaceChildren(panel);
+  panel.append(navigation("inbox"), make("h1", "Inbox")); app.replaceChildren(panel);
+  if (!clientId) {
+    try {
+      const page = await fetchDashboardPage(null);
+      if (!page) return;
+      if (!page.data.length) { panel.append(make("p", "Add a WeChat connection before opening its inbox.")); return; }
+      panel.append(make("p", "Choose a connection to view its observed conversations."));
+      const choices = make("div"); choices.className = "client-list";
+      for (const client of page.data) {
+        const link = make("a", client.label || `${client.platform} client`);
+        link.href = pageUrl("inbox", { inbox_client_id: client.id }); choices.append(link);
+      }
+      panel.append(choices);
+    } catch (cause) { panel.append(make("p", cause instanceof Error ? cause.message : "The inbox could not be loaded.")); }
+    return;
+  }
   try {
     const conversationsContainer = make("div");
     let firstPage = true;
@@ -244,7 +294,7 @@ async function renderInbox() {
 
 async function renderAdmin() {
   const panel = make("section"); panel.className = "panel";
-  panel.append(make("h1", "Administration"), make("p", "Metadata is available by default. Conversation and message content require a separate, audit-logged action."));
+  panel.append(navigation("admin"), make("h1", "Administration"), make("p", "Metadata is available by default. Conversation and message content require a separate, audit-logged action."));
   app.replaceChildren(panel);
   try {
     async function all(path) {
@@ -292,6 +342,48 @@ async function renderAdmin() {
       card.append(clients); panel.append(card);
     }
   } catch (cause) { panel.append(make("p", cause instanceof Error ? cause.message : "Administration is unavailable.")); }
+}
+
+function renderAccount() {
+  const panel = make("section"); panel.className = "panel";
+  panel.append(navigation("account"), make("h1", "Account"), make("p", currentViewer?.email || ""));
+  const form = make("form");
+  const oldLabel = make("label", "Current password"); const oldPassword = make("input"); oldPassword.type = "password"; oldPassword.required = true; oldPassword.autocomplete = "current-password"; oldLabel.append(oldPassword);
+  const newLabel = make("label", "New password"); const newPassword = make("input"); newPassword.type = "password"; newPassword.required = true; newPassword.minLength = 8; newPassword.autocomplete = "new-password"; newLabel.append(newPassword);
+  const submit = make("button", "Change password"); submit.type = "submit";
+  const result = make("p");
+  form.append(oldLabel, newLabel, submit, result);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault(); submit.disabled = true; result.textContent = "";
+    try {
+      await json(await fetch("/account/password", { method: "POST", headers: { "content-type": "application/json", "x-csrf-token": cookie("cg_csrf") || "" }, body: JSON.stringify({ oldPassword: oldPassword.value, newPassword: newPassword.value }) }));
+      oldPassword.value = ""; newPassword.value = ""; result.textContent = "Password changed. Other signed-in sessions were invalidated.";
+    } catch (cause) { result.textContent = cause instanceof Error ? cause.message : "Password could not be changed."; }
+    finally { submit.disabled = false; }
+  });
+  panel.append(form); app.replaceChildren(panel);
+}
+
+async function renderMcpApps() {
+  const panel = make("section"); panel.className = "panel";
+  panel.append(navigation("mcp"), make("h1", "Connected MCP apps"), make("p", "These apps have an active, client-specific authorization grant. Revoking access immediately denies the gateway grant."));
+  app.replaceChildren(panel);
+  try {
+    const grants = await json(await fetch("/api/mcp-grants", { headers: { accept: "application/json" } }));
+    if (!grants.length) { panel.append(make("p", "No MCP apps are connected.")); return; }
+    for (const grant of grants) {
+      const card = make("article"); card.className = "client-card";
+      card.append(make("h2", grant.application.name), make("p", `Permissions: ${grant.scopes.join(", ") || "none"}`), make("p", `Connections: ${grant.clientIds.join(", ") || "none"}`));
+      const revoke = make("button", "Revoke access"); revoke.type = "button";
+      revoke.addEventListener("click", async () => {
+        if (!confirm(`Revoke ${grant.application.name}'s access?`)) return;
+        revoke.disabled = true;
+        try { await json(await fetch(`/api/mcp-grants/${encodeURIComponent(grant.grantId)}`, { method: "DELETE", headers: { "x-csrf-token": cookie("cg_csrf") || "" } })); card.remove(); }
+        catch (cause) { revoke.disabled = false; card.append(make("p", cause instanceof Error ? cause.message : "Access could not be revoked.")); }
+      });
+      card.append(revoke); panel.append(card);
+    }
+  } catch (cause) { panel.append(make("p", cause instanceof Error ? cause.message : "Connected apps could not be loaded.")); }
 }
 
 function renderLogin() {
@@ -381,9 +473,20 @@ async function renderConsent() {
   panel.append(form); app.replaceChildren(panel);
 }
 
-if (location.pathname === "/login") renderLogin();
-else if (location.pathname === "/consent") renderConsent();
-else if (new URL(location.href).searchParams.has("pairing_client_id")) renderPairing();
-else if (new URL(location.href).searchParams.has("inbox_client_id")) renderInbox();
-else if (new URL(location.href).searchParams.has("admin")) renderAdmin();
-else renderDashboard();
+async function renderApplication() {
+  if (location.pathname === "/login") return renderLogin();
+  if (location.pathname === "/consent") return renderConsent();
+  try { currentViewer = await loadViewer(); } catch (cause) {
+    app.replaceChildren(make("p", cause instanceof Error ? cause.message : "Your session could not be verified.")); return;
+  }
+  if (!currentViewer) return;
+  const params = new URL(location.href).searchParams;
+  if (params.has("pairing_client_id")) return renderPairing();
+  if (params.has("inbox_client_id") || params.get("page") === "inbox") return renderInbox();
+  if (params.get("page") === "mcp") return renderMcpApps();
+  if (params.get("page") === "account") return renderAccount();
+  if (params.get("page") === "admin" || params.has("admin")) return renderAdmin();
+  return renderDashboard();
+}
+
+void renderApplication();

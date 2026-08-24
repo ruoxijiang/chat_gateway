@@ -87,7 +87,7 @@ describe("UI pairing-events session bridge", () => {
     );
     expect(response.status).toBe(201);
     expect(forwarded?.url).toBe("https://chat-gateway-api.internal/_internal/ui/clients/client%2Fa/re-pair");
-    expect(forwarded?.headers.get("cookie")).toBe("cg_session=opaque");
+    expect(forwarded?.headers.get("cookie")).toBe("cg_session=opaque; cg_csrf=proof");
     expect(forwarded?.headers.get("x-csrf-token")).toBe("proof");
     expect(forwarded?.headers.get("authorization")).toBeNull();
     expect(await forwarded?.json()).toEqual({});
