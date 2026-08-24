@@ -113,9 +113,13 @@ export async function handleUiManagement(request: Request, env: Env, path: strin
     }
     if (action[2] === "deactivate") {
       const clients = await env.DB.prepare("SELECT id FROM clients WHERE user_id = ?").bind(targetId).all<{ id: string }>();
-      const stopped = await Promise.all(clients.results.map(async ({ id }) => (await clientSessionStub(env, id).disconnect({ clientId: id, reason: "user_removed" })).ok));
-      if (stopped.some((ok) => !ok)) return jsonError(500, buildApiError("internal_error", {}).body);
-      return await deactivateManagedUser(env.DB, actor.userId, targetId) ? new Response(null, { status: 204 }) : jsonError(404, buildApiError("not_found", {}).body);
+      // D1 denial is the security boundary. It must commit before best-effort
+      // DO cleanup, so a slow/failed RPC cannot leave browser or bearer access
+      // live. Durable credential clearing means a later eviction/reactivation
+      // still requires fresh pairing.
+      if (!await deactivateManagedUser(env.DB, actor.userId, targetId)) return jsonError(404, buildApiError("not_found", {}).body);
+      await Promise.allSettled(clients.results.map(({ id }) => clientSessionStub(env, id).disconnect({ clientId: id, reason: "user_removed" })));
+      return new Response(null, { status: 204 });
     }
     return await reactivateManagedUser(env.DB, actor.userId, targetId) ? new Response(null, { status: 204 }) : jsonError(404, buildApiError("not_found", {}).body);
   }
