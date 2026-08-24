@@ -41,13 +41,13 @@ export interface Viewer {
 }
 
 /** Epoch milliseconds from the server, rendered in the viewer's locale and
- * time zone. `value: null` means never observed; `unknown` is reserved for a
- * source which cannot report the fact. Relative age is floored to whole
- * seconds and switches at 60 seconds, 60 minutes, and 24 hours. */
-export interface FreshnessTimestamp {
-  value: number | null;
-  unknown: boolean;
-}
+ * time zone. The discriminant makes never and unknown mutually exclusive;
+ * relative age is floored to whole seconds and switches at 60 seconds, 60
+ * minutes, and 24 hours. */
+export type FreshnessTimestamp =
+  | { state: "known"; value: number }
+  | { state: "never" }
+  | { state: "unknown" };
 
 /** lastSuccessfulPoll and healthUpdated are independent facts. A UI must not
  * call healthUpdated a successful poll. */

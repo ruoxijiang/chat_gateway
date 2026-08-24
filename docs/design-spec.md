@@ -510,9 +510,9 @@ double-submit pattern `/logout` uses, since this mutates state) —
 `oldPassword` must verify against the live hash before it's replaced, even
 though the caller already holds a valid session, so a hijacked *session
 cookie* alone (e.g. via XSS) cannot silently lock the real owner out.
-**Disclosed gap**: other live sessions for the same user are not
-invalidated when the password changes (would need enumerating/purging KV
-by user, not just by session id — deferred, not silently assumed done).
+Every session carries a non-secret `session_version`; a password change
+increments the persisted value, so the next validation rejects every older
+KV session without needing to enumerate or purge keys by user.
 
 Disabling ships as a `users.disabled` column (`contracts/schema.sql`),
 checked in `SessionProvider.authenticate()` (blocks new logins) **and**
