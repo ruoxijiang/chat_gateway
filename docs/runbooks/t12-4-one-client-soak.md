@@ -102,6 +102,33 @@ presence refresh; persisted poll health remains the operational authority.
   window contained no new Worker/DO exception or alert-monitor collection
   failure; no request activity occurred in that window.
 
+### Twenty-four-hour final observation — 2026-08-24 13:01 UTC
+
+- The client remained `connected`, with zero consecutive failures and no last
+  error; its latest successful poll completed at 12:59:34 UTC. The following
+  scheduled `ClientSessionDO` event at 13:01:34 UTC completed with outcome
+  `ok` and no logged exception.
+- Inbound persistence remains five rows with five distinct non-null platform
+  message identifiers and no missing external identifiers. No duplicate or
+  cursor-loss evidence was observed in the complete window.
+- The alert monitor accepted its expected six-hour repeat delivery for the
+  existing `dlq_depth` baseline at 12:55:57 UTC. There was no separate alert
+  signal or recorded collection/delivery failure in this observation.
+
+### Result classification
+
+- **One-client health and polling:** observed continuously healthy for the
+  24-hour window.
+- **Inbound deduplication:** five persisted inbound records have five distinct
+  non-null platform message identifiers; no duplicate persisted delivery was
+  observed.
+- **DLQ:** the known nonzero `dlq_depth` condition remained an operational
+  baseline. This observation does not treat it as resolved or prove capacity.
+- **Eviction recovery:** observed separately in the fault and eviction
+  evidence below.
+- **25-client capacity:** not exercised and remains a production-expansion
+  gate.
+
 ## Observation protocol
 
 Every four hours during the 24-hour window, record only these non-sensitive

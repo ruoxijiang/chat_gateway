@@ -60,16 +60,17 @@ activity, rate limits, or a platform ban can affect that account directly.
   current one-client soak is sufficient only for the present personal/
   small-scale boundary; complete the 25-client exercise before expanding it.
   Live D1 health-write and R2 inbound-media write recovery drills completed
-  on 2026-08-23. The one-client result remains limited by its 24-hour
-  observation window and does not replace the 25-client expansion gate.
+  on 2026-08-23. The constrained 24-hour one-client observation completed on
+  2026-08-24 and does not replace the 25-client expansion gate.
 - The WeChat chat-header presence indicator is empirically known to decay
   independently of inbound polling. The staging implementation refreshes it
   every two minutes between idle polls; complete the live smoke check before
   treating the UI indicator as evidence. Persisted poll health remains the
   operational authority.
 
-## Current status — 2026-08-23
+## Current status — 2026-08-24
 
-Engineering and one-client staging smoke evidence are in place. Full launch
-approval is **withheld** pending the 24-hour one-client observation, then the
-separate 25-client capacity/failure-injection validation and cost measurement.
+Engineering, live recovery drills, and the constrained 24-hour one-client
+staging observation are complete. Full launch approval is **withheld** pending
+the separate 25-client capacity/failure-injection validation and cost
+measurement.
