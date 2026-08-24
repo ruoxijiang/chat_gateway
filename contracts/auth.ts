@@ -188,6 +188,9 @@ export interface GrantProps {
    *  data" generally, which this field is a reasonable, uncontested
    *  extension of, not a separately-verified claim. */
   userId: string;
+  /** User security epoch captured at consent and verified against D1 on every
+   * bearer request, closing reset/consent interleavings. */
+  sessionVersion: number;
   /** The registered OAuth client that received this grant. The provider's
    * token summary also carries this value, but retaining it in encrypted
    * props lets the protected-route boundary cross-check the two independent

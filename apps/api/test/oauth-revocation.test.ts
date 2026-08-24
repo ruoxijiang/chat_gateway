@@ -6,6 +6,7 @@ import {
   denyActiveUserGrants,
   reactivateManagedUser,
   resetManagedUserPassword,
+  KvSessionProvider,
 } from "@chat-gateway/core/auth";
 import { afterEach, describe, expect, it } from "vitest";
 import { reconcileOAuthRevocations } from "../src/oauth-revocation.js";
@@ -20,7 +21,7 @@ async function seedGrant(): Promise<{ actorId: string; userId: string; grantId: 
   await insertUser(env.DB, { id: userId, email: `${userId}@example.test`, is_admin: 0, created_at: now, updated_at: now });
   await insertOAuthClient(env.DB, { id: clientId, name: "Test MCP app", redirect_uris: "[]", created_at: now });
   await insertOAuthGrant(env.DB, {
-    id: grantId, oauth_client_id: clientId, user_id: userId, scopes: '["clients:read"]', created_at: now, revoked_at: null,
+    id: grantId, oauth_client_id: clientId, user_id: userId, session_version: 1, scopes: '["clients:read"]', created_at: now, revoked_at: null,
   });
   return { actorId, userId, grantId };
 }
@@ -83,8 +84,12 @@ describe("T14.2 OAuth revocation reconciliation", () => {
     await insertUser(env.DB, { id: actorId, email: `${actorId}@example.test`, is_admin: 0, created_at: now, updated_at: now });
     const created = await createManagedUser(env.DB, actorId, `  ${crypto.randomUUID()}@example.test `, "initial-password", now);
     expect(created).toEqual(expect.objectContaining({ disabled: false, createdAt: now, updatedAt: now }));
+    expect(await createManagedUser(env.DB, actorId, "not-an-email", "initial-password", now)).toBeNull();
+    expect(await createManagedUser(env.DB, actorId, `${crypto.randomUUID()}@example.test`, "short", now)).toBeNull();
     expect(await createManagedUser(env.DB, actorId, created!.email, "another-password", now)).toBeNull();
+    const session = await new KvSessionProvider(env.SESSIONS, env.DB).authenticate({ email: created!.email, password: "initial-password" });
     expect(await resetManagedUserPassword(env.DB, actorId, created!.id, "reset-password", now + 1)).toBe(true);
+    expect(await new KvSessionProvider(env.SESSIONS, env.DB).validate(session.sessionId)).toBeNull();
     expect(await deactivateManagedUser(env.DB, actorId, created!.id, now + 2)).toBe(true);
     expect(await reactivateManagedUser(env.DB, actorId, created!.id, now + 3)).toBe(true);
     const events = await env.DB.prepare("SELECT action, detail FROM admin_events WHERE target_user_id = ? ORDER BY occurred_at, id")
@@ -93,5 +98,11 @@ describe("T14.2 OAuth revocation reconciliation", () => {
       "user_created", "user_password_reset", "user_deactivated", "user_reactivated",
     ]);
     expect(events.results.every((event) => event.detail === null)).toBe(true);
+
+    const adminId = crypto.randomUUID();
+    await insertUser(env.DB, { id: adminId, email: `${adminId}@example.test`, is_admin: 1, created_at: now, updated_at: now });
+    expect(await resetManagedUserPassword(env.DB, actorId, adminId, "reset-password", now)).toBe(false);
+    expect(await deactivateManagedUser(env.DB, actorId, adminId, now)).toBe(false);
+    expect(await reactivateManagedUser(env.DB, actorId, adminId, now)).toBe(false);
   });
 });

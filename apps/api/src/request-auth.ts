@@ -34,6 +34,7 @@ export function isGrantProps(value: unknown): value is GrantProps {
   return typeof props.userId === "string" && props.userId.length > 0 &&
     typeof props.grantId === "string" && props.grantId.length > 0 &&
     typeof props.oauthClientId === "string" && props.oauthClientId.length > 0 &&
+    typeof props.sessionVersion === "number" && Number.isSafeInteger(props.sessionVersion) && props.sessionVersion > 0 &&
     Array.isArray(props.clientIds) && props.clientIds.every((id) => typeof id === "string" && id.length > 0);
 }
 

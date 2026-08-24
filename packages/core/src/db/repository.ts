@@ -605,9 +605,9 @@ export async function insertOAuthClient(db: D1Database, row: OAuthClientRow): Pr
 export async function insertOAuthGrant(db: D1Database, row: OAuthGrantRow): Promise<void> {
   await db
     .prepare(
-      "INSERT INTO oauth_grants (id, oauth_client_id, user_id, scopes, created_at, revoked_at) VALUES (?, ?, ?, ?, ?, ?)",
+      "INSERT INTO oauth_grants (id, oauth_client_id, user_id, session_version, scopes, created_at, revoked_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
     )
-    .bind(row.id, row.oauth_client_id, row.user_id, row.scopes, row.created_at, row.revoked_at)
+    .bind(row.id, row.oauth_client_id, row.user_id, row.session_version, row.scopes, row.created_at, row.revoked_at)
     .run();
 }
 

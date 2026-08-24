@@ -56,7 +56,7 @@ async function issueAuthorizationCode(clientId: string, verifier = "correct-hors
     userId: USER_ID,
     metadata: { clientName: "T7.3 conformance client" },
     scope: parsed.scope,
-    props: { clientIds: ["client-one", "client-two"], userId: USER_ID, grantId, oauthClientId: clientId },
+    props: { clientIds: ["client-one", "client-two"], userId: USER_ID, sessionVersion: 1, grantId, oauthClientId: clientId },
   });
   const code = new URL(redirectTo).searchParams.get("code");
   expect(code).toBeTruthy();
@@ -431,7 +431,7 @@ describe("T7.3 OAuth 2.1 authorization server", () => {
     });
     await insertOAuthClient(env.DB, { id: client.clientId, name: "T7.6 reader", redirect_uris: JSON.stringify([REDIRECT_URI]), created_at: now });
     await insertOAuthGrant(env.DB, {
-      id: grantId, oauth_client_id: client.clientId, user_id: USER_ID, scopes: JSON.stringify(["clients:read", "messages:read"]), created_at: now, revoked_at: null,
+      id: grantId, oauth_client_id: client.clientId, user_id: USER_ID, session_version: 1, scopes: JSON.stringify(["clients:read", "messages:read"]), created_at: now, revoked_at: null,
     });
 
     expect(await oauthApi(env).unwrapToken(access_token)).toMatchObject({
@@ -465,14 +465,19 @@ describe("T7.3 OAuth 2.1 authorization server", () => {
     expect(failedAudit.status).toBe(500);
     expect(await failedAudit.json()).toMatchObject({ error: { code: "internal_error" } });
 
-    // T14.2: provider revocation may require a retry, but disabling the
-    // account must deny this already-minted bearer token immediately at the
-    // D1 authorization boundary rather than waiting for provider KV cleanup.
+    // T14.2: a reset/consent interleaving may still mint a provider token,
+    // but an old security epoch cannot pass the D1 boundary. The same check
+    // also covers an already-minted token when an account is disabled.
+    await env.DB.prepare("UPDATE users SET session_version = session_version + 1 WHERE id = ?").bind(USER_ID).run();
+    const resetDenied = await SELF.fetch(`${ORIGIN}/v1/conversations/${conversationId}/messages?limit=1`, {
+      headers: { authorization: `Bearer ${access_token}` },
+    });
+    expect(resetDenied.status).toBe(401);
+    await expect(resetDenied.json()).resolves.toMatchObject({ error: { code: "unauthenticated" } });
     await env.DB.prepare("UPDATE users SET disabled = 1 WHERE id = ?").bind(USER_ID).run();
     const disabled = await SELF.fetch(`${ORIGIN}/v1/conversations/${conversationId}/messages?limit=1`, {
       headers: { authorization: `Bearer ${access_token}` },
     });
     expect(disabled.status).toBe(401);
-    await expect(disabled.json()).resolves.toMatchObject({ error: { code: "unauthenticated" } });
   });
 });

@@ -88,6 +88,7 @@ async function grantReplacementStub(env: Env, userId: string, clientId: string) 
 async function handleConsentDecision(
   body: { consent_id: string; approved: boolean; client_ids?: unknown; scopes?: unknown },
   userId: string,
+  sessionVersion: number,
   env: Env,
 ): Promise<Response> {
   const pending = await getPendingConsent(env.OAUTH_KV, body.consent_id);
@@ -149,7 +150,7 @@ async function handleConsentDecision(
     userId,
     metadata: { clientName },
     scope: scopes,
-    props: { grantId, userId, oauthClientId: parsed.clientId, clientIds: selectedClientIds },
+    props: { grantId, userId, sessionVersion, oauthClientId: parsed.clientId, clientIds: selectedClientIds },
     revokeExistingGrants: false,
   });
   const now = Date.now();
@@ -160,8 +161,8 @@ async function handleConsentDecision(
       .bind(now, parsed.clientId, userId),
     env.DB.prepare("INSERT OR IGNORE INTO oauth_clients (id, name, redirect_uris, created_at) VALUES (?, ?, ?, ?)")
       .bind(parsed.clientId, clientName, JSON.stringify(client.redirectUris), oauthClientCreatedAt),
-    env.DB.prepare("INSERT INTO oauth_grants (id, oauth_client_id, user_id, scopes, created_at) VALUES (?, ?, ?, ?, ?)")
-      .bind(grantId, parsed.clientId, userId, JSON.stringify(scopes), now),
+    env.DB.prepare("INSERT INTO oauth_grants (id, oauth_client_id, user_id, session_version, scopes, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+      .bind(grantId, parsed.clientId, userId, sessionVersion, JSON.stringify(scopes), now),
     ...selectedClientIds.map((id) => env.DB.prepare("INSERT INTO oauth_grant_clients (grant_id, client_id) VALUES (?, ?)").bind(grantId, id)),
   ]);
   await deletePendingConsent(env.OAUTH_KV, body.consent_id);
@@ -261,6 +262,7 @@ export async function handleConsentInternal(request: Request, env: Env): Promise
     return handleConsentDecision(
       body as { consent_id: string; approved: boolean; client_ids?: unknown; scopes?: unknown },
       session.userId,
+      session.sessionVersion,
       env,
     );
   } finally {

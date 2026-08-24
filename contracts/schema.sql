@@ -331,6 +331,9 @@ CREATE TABLE oauth_grants (
   id              TEXT PRIMARY KEY,
   oauth_client_id TEXT NOT NULL REFERENCES oauth_clients(id),
   user_id         TEXT NOT NULL REFERENCES users(id),
+  -- T14.2: security epoch captured at consent. A reset/deactivation bumps
+  -- users.session_version and denies a concurrently minted old-epoch grant.
+  session_version INTEGER NOT NULL DEFAULT 1 CHECK (session_version > 0),
   -- One of: clients:read, clients:manage, messages:read, messages:send,
   -- media:write, admin:metadata, admin:content (design-spec §7 —
   -- deliberately no combined read+send scope). A grant may carry more than one scope

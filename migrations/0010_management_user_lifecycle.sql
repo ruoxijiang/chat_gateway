@@ -5,6 +5,9 @@
 ALTER TABLE users ADD COLUMN session_version INTEGER NOT NULL DEFAULT 1
   CHECK (session_version > 0);
 
+ALTER TABLE oauth_grants ADD COLUMN session_version INTEGER NOT NULL DEFAULT 1
+  CHECK (session_version > 0);
+
 CREATE TABLE oauth_revocation_jobs (
   grant_id          TEXT PRIMARY KEY REFERENCES oauth_grants(id),
   reason            TEXT NOT NULL CHECK (reason IN ('user_disabled', 'password_reset', 'user_request')),

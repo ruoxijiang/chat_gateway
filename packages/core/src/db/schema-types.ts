@@ -114,6 +114,7 @@ export interface OAuthGrantRow {
   id: string;
   oauth_client_id: string;
   user_id: string;
+  session_version: number;
   scopes: string; // JSON array
   created_at: number;
   revoked_at: number | null;

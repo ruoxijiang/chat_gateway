@@ -39,7 +39,7 @@ beforeEach(async () => {
   await insertClient(env.DB, { id: clientId, user_id: ownerId, platform: "wechat", status: "connected", label: null, credential_blob: null, key_id: null, ilink_bot_id: null, ilink_user_id: null, base_url: null, get_updates_buf: null, allow_from: "[]", last_successful_poll_at: null, consecutive_failures: 0, last_error_code: null, health_updated_at: null, created_at: now, updated_at: now });
   await insertConversation(env.DB, { id: conversationId, client_id: clientId, type: "direct", external_id: `audit-${conversationId}`, reply_to_user_id: `audit-${conversationId}`, context_token: "audit-context", display_name: null, participants: "[]", created_at: now, updated_at: now });
   await insertOAuthClient(env.DB, { id: oauthClientId, name: "Audit test client", redirect_uris: "[]", created_at: now });
-  await insertOAuthGrant(env.DB, { id: grantId, oauth_client_id: oauthClientId, user_id: ownerId, scopes: JSON.stringify(["messages:read"]), created_at: now, revoked_at: null });
+  await insertOAuthGrant(env.DB, { id: grantId, oauth_client_id: oauthClientId, user_id: ownerId, session_version: 1, scopes: JSON.stringify(["messages:read"]), created_at: now, revoked_at: null });
 });
 
 function auditCases(): Record<keyof typeof CONTENT_ROUTES_REQUIRING_AUDIT, Omit<ContentAuditDetails, "operationId">> {

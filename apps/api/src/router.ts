@@ -224,19 +224,21 @@ export async function handleProviderApiRequest(
     if (summary && scopes &&
       summary.userId === props.userId && summary.grant.clientId === props.oauthClientId &&
       isGrantProps(summary.grant.props) && summary.grant.props.grantId === props.grantId &&
-      summary.grant.props.oauthClientId === props.oauthClientId && summary.grant.props.userId === props.userId) {
+      summary.grant.props.oauthClientId === props.oauthClientId && summary.grant.props.userId === props.userId &&
+      summary.grant.props.sessionVersion === props.sessionVersion) {
       // This D1 check is the immediate fail-closed boundary for account
       // security actions. Provider-KV cleanup is deliberately asynchronous;
       // a disabled owner or a revoked mirror must never keep a bearer token
       // live while that external reconciliation is retrying.
       const mirrored = await env.DB.prepare(
         `SELECT oauth_grants.oauth_client_id, oauth_grants.user_id,
-                oauth_grants.revoked_at, users.disabled
+                oauth_grants.session_version, oauth_grants.revoked_at,
+                users.disabled, users.session_version AS user_session_version
            FROM oauth_grants
            JOIN users ON users.id = oauth_grants.user_id
           WHERE oauth_grants.id = ?`,
-      ).bind(props.grantId).first<{ oauth_client_id: string; user_id: string; revoked_at: number | null; disabled: 0 | 1 }>();
-      if (mirrored && mirrored.disabled === 0 && mirrored.revoked_at === null && mirrored.oauth_client_id === props.oauthClientId && mirrored.user_id === props.userId) {
+      ).bind(props.grantId).first<{ oauth_client_id: string; user_id: string; session_version: number; revoked_at: number | null; disabled: 0 | 1; user_session_version: number }>();
+      if (mirrored && mirrored.disabled === 0 && mirrored.revoked_at === null && mirrored.session_version === props.sessionVersion && mirrored.user_session_version === props.sessionVersion && mirrored.oauth_client_id === props.oauthClientId && mirrored.user_id === props.userId) {
         grant = {
           userId: props.userId,
           clientIds: props.clientIds,
@@ -263,7 +265,7 @@ export async function handleProviderApiRequest(
  * defense as the UI Worker. The session alternative is valid only for the
  * one C1.2 `oauth2-or-session` route; all ordinary public routes still need
  * a scoped bearer grant. */
-export async function resolveSessionOwner(request: Request, env: Env): Promise<{ userId: string } | null | Response> {
+export async function resolveSessionOwner(request: Request, env: Env): Promise<{ userId: string; sessionVersion: number } | null | Response> {
   const cookieHeader = request.headers.get("cookie");
   if (!cookieHeader) return null;
   let sessionId: string | undefined;
@@ -280,7 +282,10 @@ export async function resolveSessionOwner(request: Request, env: Env): Promise<{
   if (!sessionId) return null;
   try {
     const session = await new KvSessionProvider(env.SESSIONS, env.DB).validate(sessionId);
-    return session ? { userId: session.userId } : null;
+    if (!session) return null;
+    const user = await env.DB.prepare("SELECT disabled, session_version FROM users WHERE id = ?").bind(session.userId)
+      .first<{ disabled: 0 | 1; session_version: number }>();
+    return user && user.disabled === 0 ? { userId: session.userId, sessionVersion: user.session_version } : null;
   } catch {
     // Backend unavailability must fail closed without claiming an otherwise
     // valid credential was bad. It also must not reach an SSE handler.
