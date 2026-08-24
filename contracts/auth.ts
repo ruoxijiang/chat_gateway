@@ -190,7 +190,11 @@ export interface GrantProps {
   userId: string;
   /** User security epoch captured at consent and verified against D1 on every
    * bearer request, closing reset/consent interleavings. */
-  sessionVersion: number;
+  /** Optional only for provider grants minted before migration 0010. The
+   * resource boundary treats a missing value as epoch 1 and accepts it only
+   * while both the D1 grant and user remain at epoch 1; every new grant has
+   * this field and any security action increments the user epoch. */
+  sessionVersion?: number;
   /** The registered OAuth client that received this grant. The provider's
    * token summary also carries this value, but retaining it in encrypted
    * props lets the protected-route boundary cross-check the two independent

@@ -225,7 +225,7 @@ export async function handleProviderApiRequest(
       summary.userId === props.userId && summary.grant.clientId === props.oauthClientId &&
       isGrantProps(summary.grant.props) && summary.grant.props.grantId === props.grantId &&
       summary.grant.props.oauthClientId === props.oauthClientId && summary.grant.props.userId === props.userId &&
-      summary.grant.props.sessionVersion === props.sessionVersion) {
+      (summary.grant.props.sessionVersion ?? 1) === (props.sessionVersion ?? 1)) {
       // This D1 check is the immediate fail-closed boundary for account
       // security actions. Provider-KV cleanup is deliberately asynchronous;
       // a disabled owner or a revoked mirror must never keep a bearer token
@@ -238,7 +238,8 @@ export async function handleProviderApiRequest(
            JOIN users ON users.id = oauth_grants.user_id
           WHERE oauth_grants.id = ?`,
       ).bind(props.grantId).first<{ oauth_client_id: string; user_id: string; session_version: number; revoked_at: number | null; disabled: 0 | 1; user_session_version: number }>();
-      if (mirrored && mirrored.disabled === 0 && mirrored.revoked_at === null && mirrored.session_version === props.sessionVersion && mirrored.user_session_version === props.sessionVersion && mirrored.oauth_client_id === props.oauthClientId && mirrored.user_id === props.userId) {
+      const sessionVersion = props.sessionVersion ?? 1;
+      if (mirrored && mirrored.disabled === 0 && mirrored.revoked_at === null && mirrored.session_version === sessionVersion && mirrored.user_session_version === sessionVersion && mirrored.oauth_client_id === props.oauthClientId && mirrored.user_id === props.userId) {
         grant = {
           userId: props.userId,
           clientIds: props.clientIds,

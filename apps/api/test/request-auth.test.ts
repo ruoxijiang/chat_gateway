@@ -1,11 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { resolveTestToken } from "../src/request-auth.js";
+import { isGrantProps, resolveTestToken } from "../src/request-auth.js";
 
 const TEST_SECRET = "unit-test-secret";
 const payload = btoa(JSON.stringify({ userId: "test-user", clientIds: ["test-client"], scopes: ["clients:read"] }))
   .replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 
 describe("test credential isolation", () => {
+  it("recognizes a migration-era epoch-1 grant only as the legacy shape", () => {
+    expect(isGrantProps({ userId: "user", grantId: "grant", oauthClientId: "app", clientIds: ["client"] })).toBe(true);
+    expect(isGrantProps({ userId: "user", grantId: "grant", oauthClientId: "app", sessionVersion: 2, clientIds: ["client"] })).toBe(true);
+    expect(isGrantProps({ userId: "user", grantId: "grant", oauthClientId: "app", sessionVersion: 0, clientIds: ["client"] })).toBe(false);
+  });
+
   it("rejects fixture credentials unless both isolated test bindings are present", () => {
     const token = `test.${TEST_SECRET}.${payload}`;
     expect(resolveTestToken(token, {} as Env)).toBeNull();

@@ -101,9 +101,9 @@ export async function deactivateManagedUser(
   ).bind(now, targetUserId).run();
   if ((result.meta?.changes ?? 0) !== 1) return false;
   // Remove durable credentials before the account can ever be reactivated.
-  // The private API route additionally calls each ClientSessionDO.disconnect()
-  // to stop a currently warm adapter/alarm; this D1 change is the durable
-  // backstop that makes reactivation require a fresh pairing after eviction.
+  // The private API route performs the required ClientSessionDO.disconnect()
+  // fan-out (where that binding exists); this D1 change is its durable
+  // backstop and makes reactivation require fresh pairing after eviction.
   await db.prepare(
     `UPDATE clients
         SET credential_blob = NULL, key_id = NULL, status = 'disconnected', updated_at = ?
