@@ -1,5 +1,6 @@
 import { buildApiError, upsertUserDisclosureAck } from "@chat-gateway/core";
 import { jsonError, resolveSessionOwner } from "./router.js";
+import { requireUiCsrf } from "./ui-csrf.js";
 import {
   WECHAT_PAIRING_DISCLOSURE_KEY,
   WECHAT_PAIRING_DISCLOSURE_TEXT,
@@ -20,6 +21,8 @@ export async function handleUiWechatPairingDisclosure(request: Request, env: Env
     const err = buildApiError("unauthenticated", {});
     return jsonError(err.status, err.body);
   }
+  const csrf = requireUiCsrf(request);
+  if (csrf) return csrf;
   let body: { acknowledged?: unknown; text_version?: unknown };
   try { body = await request.json(); } catch {
     const err = buildApiError("invalid_request", { message: "request body must be JSON" });

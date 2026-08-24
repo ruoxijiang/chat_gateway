@@ -7,14 +7,7 @@ import {
 } from "@chat-gateway/core/auth";
 import { buildApiError } from "@chat-gateway/core";
 import { clientSessionStub, jsonError, resolveSessionOwner } from "./router.js";
-
-function csrfValid(request: Request): boolean {
-  const header = request.headers.get("x-csrf-token");
-  const cookie = request.headers.get("cookie")?.split(";").map((part) => part.trim())
-    .find((part) => part.startsWith("cg_csrf="))?.slice("cg_csrf=".length);
-  if (!header || !cookie) return false;
-  try { return header === decodeURIComponent(cookie); } catch { return false; }
-}
+import { requireUiCsrf } from "./ui-csrf.js";
 
 async function session(request: Request, env: Env) {
   const resolved = await resolveSessionOwner(request, env);
@@ -33,7 +26,7 @@ async function admin(request: Request, env: Env) {
 }
 
 function mutationAllowed(request: Request): Response | null {
-  return csrfValid(request) ? null : jsonError(400, buildApiError("invalid_request", { message: "missing or mismatched X-CSRF-Token" }).body);
+  return requireUiCsrf(request);
 }
 
 export async function handleUiManagement(request: Request, env: Env, path: string): Promise<Response> {

@@ -11,6 +11,7 @@ import { createClientForUser } from "./handlers/clients.js";
 import { decodeCursor, encodeCursor } from "./pagination.js";
 import { clientSessionStub, jsonError, resolveSessionOwner } from "./router.js";
 import { wireErrorResponse } from "./handler-helpers.js";
+import { requireUiCsrf } from "./ui-csrf.js";
 
 export async function handleUiSessionClients(request: Request, env: Env): Promise<Response> {
   if (request.method !== "GET" && request.method !== "POST") {
@@ -25,6 +26,8 @@ export async function handleUiSessionClients(request: Request, env: Env): Promis
   }
 
   if (request.method === "POST") {
+    const csrf = requireUiCsrf(request);
+    if (csrf) return csrf;
     let body: { platform?: unknown; label?: unknown };
     try { body = await request.json(); } catch {
       const err = buildApiError("invalid_request", { message: "request body must be JSON" });

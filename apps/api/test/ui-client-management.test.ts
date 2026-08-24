@@ -4,13 +4,14 @@ import { insertClient, insertConversation, insertMessage, upsertUserDisclosureAc
 import { describe, expect, it } from "vitest";
 import { WECHAT_PAIRING_DISCLOSURE_KEY, WECHAT_PAIRING_DISCLOSURE_VERSION } from "../src/pairing-disclosure.js";
 
-async function sessionFor(email: string): Promise<{ userId: string; cookie: string }> {
+async function sessionFor(email: string): Promise<{ userId: string; cookie: string; csrf: string }> {
   const userId = crypto.randomUUID(), password = "correct horse battery staple", now = Date.now();
   await env.DB.prepare("INSERT INTO users (id, email, is_admin, password_hash, created_at, updated_at) VALUES (?, ?, 0, ?, ?, ?)")
     .bind(userId, email, await hashPassword(password), now, now).run();
   const session = await new KvSessionProvider(env.SESSIONS, env.DB).authenticate({ email, password });
   await upsertUserDisclosureAck(env.DB, { user_id: userId, disclosure_key: WECHAT_PAIRING_DISCLOSURE_KEY, text_version: WECHAT_PAIRING_DISCLOSURE_VERSION, acked_at: now });
-  return { userId, cookie: `cg_session=${session.sessionId}` };
+  const csrf = crypto.randomUUID();
+  return { userId, cookie: `cg_session=${session.sessionId}; cg_csrf=${csrf}`, csrf };
 }
 
 async function seedClient(userId: string) {
@@ -45,7 +46,8 @@ describe("T10.3 private client management and inbox", () => {
     const nextMessages = await SELF.fetch(`https://example.com/_internal/ui/conversations/${conversationId}/messages?cursor=${encodeURIComponent(messagePage.next_cursor!)}`, { headers: { cookie: owner.cookie } });
     expect(await nextMessages.json()).toMatchObject({ data: [{ body: "hello" }], has_more: false, next_cursor: null });
 
-    expect((await SELF.fetch(`https://example.com/_internal/ui/clients/${clientId}`, { method: "DELETE", headers: { cookie: owner.cookie } })).status).toBe(204);
+    expect((await SELF.fetch(`https://example.com/_internal/ui/clients/${clientId}`, { method: "DELETE", headers: { cookie: owner.cookie } })).status).toBe(400);
+    expect((await SELF.fetch(`https://example.com/_internal/ui/clients/${clientId}`, { method: "DELETE", headers: { cookie: owner.cookie, "x-csrf-token": owner.csrf } })).status).toBe(204);
     expect(await env.DB.prepare("SELECT id FROM messages WHERE conversation_id = ?").bind(conversationId).first()).not.toBeNull();
   });
 });

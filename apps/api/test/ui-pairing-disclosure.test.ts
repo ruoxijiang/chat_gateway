@@ -3,7 +3,7 @@ import { hashPassword, KvSessionProvider } from "@chat-gateway/core/auth";
 import { describe, expect, it } from "vitest";
 import { WECHAT_PAIRING_DISCLOSURE_KEY, WECHAT_PAIRING_DISCLOSURE_VERSION } from "../src/pairing-disclosure.js";
 
-async function sessionFor(email: string): Promise<{ userId: string; sessionId: string }> {
+async function sessionFor(email: string): Promise<{ userId: string; sessionId: string; csrf: string }> {
   const userId = crypto.randomUUID();
   const password = "correct horse battery staple";
   const now = Date.now();
@@ -11,13 +11,18 @@ async function sessionFor(email: string): Promise<{ userId: string; sessionId: s
     "INSERT INTO users (id, email, is_admin, password_hash, created_at, updated_at) VALUES (?, ?, 0, ?, ?, ?)",
   ).bind(userId, email, await hashPassword(password), now, now).run();
   const session = await new KvSessionProvider(env.SESSIONS, env.DB).authenticate({ email, password });
-  return { userId, sessionId: session.sessionId };
+  return { userId, sessionId: session.sessionId, csrf: crypto.randomUUID() };
 }
 
 describe("T10.3 pairing risk disclosure", () => {
   it("persists the displayed version and permits pairing only after the owner acknowledges it", async () => {
     const owner = await sessionFor(`disclosure-${crypto.randomUUID()}@example.test`);
-    const cookie = { cookie: `cg_session=${owner.sessionId}`, "content-type": "application/json" };
+    const cookie = { cookie: `cg_session=${owner.sessionId}; cg_csrf=${owner.csrf}`, "x-csrf-token": owner.csrf, "content-type": "application/json" };
+
+    expect((await SELF.fetch("https://example.com/_internal/ui/disclosures/wechat-pairing-risk", {
+      method: "POST", headers: { cookie: `cg_session=${owner.sessionId}`, "content-type": "application/json" },
+      body: JSON.stringify({ acknowledged: true, text_version: WECHAT_PAIRING_DISCLOSURE_VERSION }),
+    })).status).toBe(400);
 
     const denied = await SELF.fetch("https://example.com/_internal/ui/clients", {
       method: "POST", headers: cookie, body: JSON.stringify({ platform: "wechat", label: "Personal WeChat" }),

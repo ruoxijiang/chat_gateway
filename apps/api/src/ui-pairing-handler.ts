@@ -4,6 +4,7 @@
 import { buildApiError, getClient } from "@chat-gateway/core";
 import { wireErrorResponse } from "./handler-helpers.js";
 import { clientSessionStub, jsonError, resolveSessionOwner } from "./router.js";
+import { requireUiCsrf } from "./ui-csrf.js";
 
 export async function handleUiVerifyCode(request: Request, env: Env, clientId: string): Promise<Response> {
   if (request.method !== "POST") {
@@ -16,6 +17,8 @@ export async function handleUiVerifyCode(request: Request, env: Env, clientId: s
     const err = buildApiError("unauthenticated", {});
     return jsonError(err.status, err.body);
   }
+  const csrf = requireUiCsrf(request);
+  if (csrf) return csrf;
   const client = await getClient(env.DB, clientId);
   if (!client || client.user_id !== session.userId) {
     const err = buildApiError("not_found", {});
