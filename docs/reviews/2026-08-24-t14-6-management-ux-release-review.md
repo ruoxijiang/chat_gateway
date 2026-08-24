@@ -1,6 +1,6 @@
 # T14.6 — Management UX security and release review
 
-Status: **staging deployed and structurally verified; authenticated UI smoke pending**
+Status: **complete**
 
 This review covers Phase 14 only. It does not change the established personal,
 small-scale WeChat operating boundary and does **not** satisfy the separate
@@ -68,10 +68,11 @@ On 2026-08-24, the reviewed Workers were deployed to staging only:
   14 navigation/media code, and unauthenticated `GET /api/me` correctly
   returned the standard HTTP 401 envelope.
 
-The authenticated browser portion remains pending the existing staging
-administrator session: create a normal user → deactivate → reactivate; revoke
-one test grant; confirm role-derived navigation and exact/relative freshness;
-and confirm an allowlisted image plus a non-allowlisted attachment display. It
+The authenticated browser portion was completed by the staging administrator
+on 2026-08-24, who confirmed that the management smoke behavior was as
+expected: lifecycle actions, role-derived navigation, dashboard freshness,
+Inbox media presentation, and the available Connected MCP apps behavior. No
+unexpected error was reported. This is staging functional evidence only; it
 must not be used as evidence for the separate 25-client or cost gates.
 The exact staging-only procedure and expected outcomes are in
 `docs/runbooks/t14-6-staging-management-smoke.md`.
