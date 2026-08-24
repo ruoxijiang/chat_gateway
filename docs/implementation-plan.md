@@ -1733,6 +1733,93 @@ changes, that is information about §6, not just about the new adapter.
 
 ---
 
+## Phase 14 — Management UX and account lifecycle
+
+This post-launch slice makes the current personal/small-scale UI usable as a
+managed gateway without widening the public OAuth API by accident. Private UI
+routes are service-binding-only; every one still performs its own session,
+ownership/role, and CSRF enforcement in the API Worker. It preserves the
+existing one-administrator invariant: new administrators, role changes, and
+hard user deletion are deliberately out of scope.
+
+### T14.1 [CONTRACT] Private management model and retention boundary
+- **Deliverable:** reviewable private UI DTO/route contract plus append-only
+  migrations for user security state, administrative events, and repairable
+  provider-revocation work. Amend §7/§10/§11/§12 before code.
+- **Must specify:** optional client-label normalization (trim + NFC; 1–128
+  Unicode scalar values after normalization or `null`), the `me` viewer
+  projection, active-grant representation, safe media response policy, and
+  exact local/relative timestamp semantics. “Delete user” is named
+  **deactivate**: it retains durable history and the email, denies all access,
+  and disconnects platform clients; reactivation requires fresh pairing.
+- **Security invariant:** maintain exactly one administrator. Only normal users
+  can be created; create/reset passwords are supplied out of band and never
+  returned or event-logged. A session version invalidates all browser sessions
+  on password/security changes. Disabled users and D1-revoked grants are denied
+  on every bearer path before provider cleanup completes.
+- **Depends on:** C1.1, C1.2, C1.4, T7.2, T7.3.
+
+### T14.2 [BUILD] Account-security and OAuth-grant revocation core
+- **Tests first:** normal-user creation rejects duplicate/malformed credentials;
+  reset/deactivate/reactivate preserve the one-admin invariant; session and
+  bearer access fail immediately after reset/deactivation; all active grants
+  are denied in the D1 mirror; provider-revocation failure leaves a durable,
+  retryable repair record without restoring access; administrative events omit
+  passwords, tokens, and credentials.
+- **Implementation:** session-version enforcement, disabled-user bearer check,
+  grant-revocation coordinator, administrative event writer, and narrow private
+  user/grant service routes. Provider revocation follows immediate D1 denial;
+  a scheduled/retryable reconciler closes any external-provider gap.
+- **Depends on:** T14.1.
+
+### T14.3 [BUILD] Private ownership-safe management and media routes
+- **Tests first:** `/me` exposes only viewer-safe facts; normal users cannot
+  enumerate or mutate other users, grants, or media; every mutation requires
+  CSRF; an active grant lists its application, scopes, and enumerated gateway
+  clients; revoking one grant never deletes the global OAuth registration; media
+  rejects cross-user IDs indistinguishably and has `private, no-store`,
+  `nosniff`, safe disposition, and inline-type allowlist coverage.
+- **Implementation:** UI/API service-binding routes for viewer identity, user
+  administration, connected-MCP-grant listing/revocation, and stored attachment
+  streaming. Keep these out of public `/v1` unless a separate contract decision
+  later explicitly exposes them.
+- **Depends on:** T14.2, T6.1, T7.5.
+
+### T14.4 [BUILD] Connection setup and dashboard navigation
+- **Tests first:** a server-derived navigation shell keeps Dashboard/Inbox/
+  Connected MCP apps/Account paths reachable, preserves safe login return paths,
+  and never treats a query parameter as authorization; admin navigation appears
+  only for an admin viewer. Label-first WeChat pairing acknowledges risk before
+  creation and forwards the normalized optional label through both private and
+  public creation paths. Fixed-clock UI tests cover exact timestamp, relative
+  age, and never/unknown poll states.
+- **Implementation:** shared navigation, account page, label-first WeChat form,
+  and dashboard freshness presentation. Other platform choices remain visible
+  only as unavailable future adapters, never selectable connections.
+- **Depends on:** T14.1, T14.3, T10.3.
+
+### T14.5 [BUILD] Inbox, connected-MCP-app, and admin management views
+- **Tests first:** inbox pages show ordered message timestamp/direction/status,
+  render permitted image/media through the private route, use an explicit
+  attachment affordance for non-inline media, and preserve pagination; captions
+  appear only from the deliberate safe projection. Connected-MCP-app revocation
+  and every admin create/reset/deactivate/reactivate action exercise the private
+  backend authorization and error states. Existing explicit, audit-logged admin
+  content actions remain separate from metadata and user management.
+- **Implementation:** user-facing Inbox and Connected MCP apps pages plus the
+  Admin user-lifecycle view, all within the existing UI Worker.
+- **Depends on:** T14.3, T14.4.
+
+### T14.6 [OPS] Management UX security and release review
+- **Deliverable:** a written review reconciling the private-route surface with
+  §7/§11/§12, schema and public-doc drift checks, and a staging smoke record for
+  create/disable/reactivate, grant revoke, navigation, freshness, and safe media
+  display. Confirm the current personal/small-scale WeChat operating boundary is
+  unchanged; this slice does not satisfy the separate 25-client or cost gates.
+- **Depends on:** T14.2–T14.5, T12.2.
+
+---
+
 ## 5. Sequencing summary
 
 ```

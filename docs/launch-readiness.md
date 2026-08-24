@@ -7,6 +7,9 @@ with the current T12.4 evidence and the written threat-model review.
 
 - This deployment is for personal/small-scale use, not public commercial or
   multi-tenant operation.
+- Planned normal-user administration and connected-MCP-app controls improve
+  account management but do not change that operating boundary or the OQ5
+  risk acceptance below.
 - WeChat support uses the generic `iLink-App-Id: "bot"`. There is no Tencent
   confirmation that this is permitted for a broader third-party service.
   `docs/decisions/0001-ilink-viability.md` records the product-owner's

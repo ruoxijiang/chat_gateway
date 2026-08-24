@@ -526,6 +526,34 @@ not require a UI button, and a real multi-admin management surface (who
 may disable whom) is a genuinely separate design question not scoped by
 this task or named anywhere else in the plan yet.
 
+**User lifecycle and connected applications (planned post-launch management
+slice).** There is no public sign-up route. The one bootstrap administrator may
+create ordinary email/password users through an authenticated, private UI/API
+service-binding flow; the existing single-admin database invariant remains in
+force, so this flow cannot create, promote, demote, or remove administrators.
+The requested "delete user" operation is a truthful **deactivate** operation:
+it keeps the unique email, durable messages, conversations, attachments, and
+audit history, immediately denies new and existing browser sessions and OAuth
+bearer access, revokes the user's provider grants, and disconnects the user's
+platform clients. Reactivation restores the account but requires fresh platform
+pairing. An admin supplies an initial or reset password out of band; passwords
+are never returned, stored in an event record, or displayed after submission.
+
+Administrative security actions require an append-only administrative-event
+record distinct from `audit_log`, whose required client target makes it a bad
+fit for user lifecycle events. Provider-token revocation and D1 cannot be one
+transaction: D1 must deny access first, record the provider-revocation work,
+and retry/reconcile a provider failure without re-enabling access. The same
+session-version mechanism invalidates all existing browser sessions after an
+admin reset, self-service password change, or deactivation.
+
+"Connected MCP apps" means a user's active OAuth grants joined to their
+registered OAuth-client metadata, not global OAuth-client registrations. A user
+may inspect the client name, scopes, and enumerated gateway clients for each
+active grant and revoke that grant. Revocation denies the D1 mirror immediately
+and queues/retries provider revocation; it never deletes a registration that
+another user could also authorize.
+
 ## 8. REST API surface (representative, not exhaustive)
 
 ```
@@ -625,6 +653,11 @@ what's allowed.
   and can't afford a lost QR handle; a Durable Object (or the Rate
   Limiting binding, for counters) gives read-your-writes and atomicity.
 - **KV**: OAuth token/session cache only.
+- **Administrative events/revocation work:** D1 also holds an append-only,
+  non-content `admin_events` record and durable OAuth-revocation work created
+  by user-security actions. Neither stores passwords, session IDs, platform
+  credentials, or message bodies. The work record exists because the provider
+  KV and D1 cannot commit grant revocation atomically.
 - **Queues**: inbound-message fan-out (adapter DO → queue → persisted +
   optionally webhook'd to subscribers) and outbound-send retry/backoff,
   decoupling "API accepted the send" from "platform actually delivered
@@ -633,10 +666,28 @@ what's allowed.
 
 ## 11. UI
 
-- **User UI**: list/add/remove own clients, see connection status,
-  re-pair (e.g. re-scan a WeChat QR code) on reauth. No message
-  composer required in v1 — sending is an API/MCP capability — but a
-  minimal inbox view is likely worth it for debugging/visibility.
+- **User UI**: a shared application shell provides Dashboard, Inbox,
+  Connected MCP apps, Account, and Sign out navigation; the Admin entry is
+  rendered only from server-derived viewer role data, while every private API
+  route independently enforces session, ownership, and CSRF rules. Browser
+  navigation never grants a capability by itself. Dashboard clients show both
+  exact local date/time and relative age for `last_successful_poll_at` and
+  `health_updated_at`, with distinct never/unknown states; a health update is
+  never presented as a successful poll. No message composer is required in v1
+  — sending remains an API/MCP capability.
+- **Named connections and pairing:** the add-connection flow collects an
+  optional, normalized display label before creating a currently supported
+  WeChat client. It keeps the current risk disclosure and server-side
+  acknowledgement as an immediate prerequisite; absent or whitespace-only
+  labels use the platform default, and the UI does not imply that Telegram or
+  WhatsApp is available before their adapters ship.
+- **Inbox:** show message direction, status, and exact local timestamp. A
+  private, ownership-checked media route may stream stored R2 media without
+  exposing an R2 key or platform reference: known-safe image/audio/video types
+  can render inline, while files download with safe content-disposition.
+  Attachment captions require a deliberate private projection rather than raw
+  database rows; the UI must not invent a caption or expose encrypted platform
+  metadata.
 - **Admin UI**: everything in the user UI, plus a cross-user client
   browser (uses the admin-scoped API, not a separate backend; splits
   `admin:metadata` views from the separate `admin:content` action per
@@ -648,6 +699,12 @@ what's allowed.
   deliberate action that takes the `admin:content` path and writes the normal
   append-only audit row. Public `/v1/admin/*` remains OAuth-scoped for
   programmatic callers; the bridge is not a second admin backend.
+- **Admin user management:** the same Admin area lists ordinary users and
+  supports create, password reset, deactivate, and reactivate. It deliberately
+  uses **Deactivate**, not Delete: retained data and the single administrator
+  are not silently destroyed. Security changes are server-authorized and
+  append-only-audited; the normal metadata/content split remains intact, so
+  opening user management cannot automatically load another user's content.
 
 **WeChat pairing state machine.** "Re-pair" above is not a single call —
 it's a multi-step, interactive flow the client DO has to drive (§14):
@@ -729,6 +786,11 @@ than silently holding for the cooldown period.
   access and third-party OAuth clients reading message content — not
   admin activity alone. A compromised third-party client silently
   reading one user's full history is the more probable real incident.
+- Administrative account and grant-revocation actions need their own
+  append-only, non-content audit record. Disabling or resetting a user must
+  fail closed for both session-cookie and OAuth-bearer paths before any
+  best-effort provider cleanup; preserving a message archive is not a reason
+  to preserve a former user's access.
 - Define OAuth scopes and per-client grant enumeration concretely (§7)
   — a scope model that only distinguishes "this user's clients" vs.
   "all clients" leaves every third-party integration over-privileged
