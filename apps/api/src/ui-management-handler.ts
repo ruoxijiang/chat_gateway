@@ -5,6 +5,7 @@ import {
   createManagedUser, deactivateManagedUser, reactivateManagedUser,
   resetManagedUserPassword,
 } from "@chat-gateway/core/auth";
+import { INLINE_ATTACHMENT_CONTENT_TYPES, PRIVATE_ATTACHMENT_HEADERS } from "@chat-gateway/contracts/ui-management";
 import { buildApiError } from "@chat-gateway/core";
 import { clientSessionStub, jsonError, resolveSessionOwner } from "./router.js";
 import { requireUiCsrf } from "./ui-csrf.js";
@@ -96,8 +97,13 @@ export async function handleUiManagement(request: Request, env: Env, path: strin
     if (!attachment) return jsonError(404, buildApiError("not_found", {}).body);
     const object = await env.MEDIA.get(attachment.r2_key);
     if (!object) return jsonError(500, buildApiError("internal_error", {}).body);
-    const inline = new Set(["image/jpeg", "image/png", "image/gif", "image/webp", "audio/mpeg", "audio/ogg", "audio/wav", "video/mp4", "video/webm"]);
-    return new Response(object.body, { headers: { "content-type": attachment.content_type, "cache-control": "private, no-store", "x-content-type-options": "nosniff", "content-disposition": inline.has(attachment.content_type) ? "inline" : "attachment" } });
+    const inline = (INLINE_ATTACHMENT_CONTENT_TYPES as readonly string[]).includes(attachment.content_type);
+    return new Response(object.body, { headers: {
+      "content-type": attachment.content_type,
+      "cache-control": PRIVATE_ATTACHMENT_HEADERS.cacheControl,
+      "x-content-type-options": PRIVATE_ATTACHMENT_HEADERS.contentTypeOptions,
+      "content-disposition": inline ? "inline" : "attachment",
+    } });
   }
   const action = /^\/_internal\/ui\/users\/([^/]+)\/(password|deactivate|reactivate)$/.exec(path);
   if (action && request.method === "POST") {

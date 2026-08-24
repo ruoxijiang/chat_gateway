@@ -85,8 +85,10 @@ describe("T14.3 private management routes", () => {
     await insertClient(env.DB, { id: clientId, user_id: owner.id, platform: "wechat", status: "disconnected", label: "Phone photos", credential_blob: null, key_id: null, ilink_bot_id: null, ilink_user_id: null, base_url: null, get_updates_buf: null, allow_from: "[]", last_successful_poll_at: null, consecutive_failures: 0, last_error_code: null, health_updated_at: null, created_at: now, updated_at: now });
     await insertConversation(env.DB, { id: conversationId, client_id: clientId, type: "direct", external_id: "peer", reply_to_user_id: "peer", context_token: null, display_name: null, participants: "[]", created_at: now, updated_at: now });
     await insertAttachment(env.DB, { id: attachmentId, client_id: clientId, r2_key: `${clientId}/${attachmentId}`, content_type: "application/octet-stream", size_bytes: 3, platform_ref_blob: null, key_id: null, created_at: now });
+    await env.MEDIA.put(`${clientId}/${attachmentId}`, new Uint8Array([1, 2, 3]));
     await insertMessage(env.DB, { id: crypto.randomUUID(), conversation_id: conversationId, client_id: clientId, direction: "inbound", content_type: "image", body: null, attachment_id: attachmentId, caption: null, external_id: "opaque-image", idempotency_key: null, sent_at: now, status: "delivered", created_at: now });
     const messages = await SELF.fetch(`https://example.com/_internal/ui/conversations/${conversationId}/messages`, { headers: { cookie: owner.cookie } });
     expect(await messages.json()).toMatchObject({ data: [expect.objectContaining({ attachmentId, attachmentDisposition: "attachment", inlineMediaKind: null })] });
+    expect((await SELF.fetch(`https://example.com/_internal/ui/inbox/attachments/${attachmentId}`, { headers: { cookie: owner.cookie } })).headers.get("content-disposition")).toBe("attachment");
   });
 });
