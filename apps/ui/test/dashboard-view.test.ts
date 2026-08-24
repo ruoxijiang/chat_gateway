@@ -58,6 +58,14 @@ describe("T10.1 dashboard view", () => {
     });
   });
 
+  it("shows distinct exact and fixed-clock relative freshness facts", () => {
+    const view = dashboardView({ data: [connectedClient], has_more: false, next_cursor: null }, connectedClient.health_updated_at + 65_000);
+    expect(view.clients[0].lastPoll).toContain("1m ago");
+    expect(view.clients[0].healthUpdated).toContain("1m ago");
+    const never = dashboardView({ data: [{ ...connectedClient, last_successful_poll_at: null, health_updated_at: null }], has_more: false, next_cursor: null }, 1);
+    expect(never.clients[0]).toMatchObject({ lastPoll: "Last successful poll: never", healthUpdated: "Health updated: never" });
+  });
+
   it("renders an explicit empty state", () => {
     expect(dashboardView({ data: [], has_more: false, next_cursor: null })).toMatchObject({
       clients: [],

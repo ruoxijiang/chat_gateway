@@ -51,8 +51,10 @@ function dashboardClient(client) {
   card.append(make("h2", client.label));
   const status = make("p", client.status); status.className = "status";
   const health = make("p", client.health); health.className = "muted";
+  const lastPoll = make("p", client.lastPoll); lastPoll.className = "muted";
+  const healthUpdated = make("p", client.healthUpdated); healthUpdated.className = "muted";
   const tier = make("p", client.pollTier); tier.className = "muted";
-  card.append(status, health, tier);
+  card.append(status, health, lastPoll, healthUpdated, tier);
   const actions = make("div"); actions.className = "actions";
   const inbox = make("button", "Inbox"); inbox.type = "button";
   inbox.addEventListener("click", () => location.assign(`/?inbox_client_id=${encodeURIComponent(client.id)}`));

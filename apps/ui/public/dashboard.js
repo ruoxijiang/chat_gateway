@@ -18,12 +18,22 @@ function healthLabel(client) {
   return "Healthy — last poll succeeded";
 }
 
-export function dashboardView(page) {
+function freshness(value, label, now) {
+  if (value === null || value === undefined) return `${label}: never`;
+  const then = new Date(value);
+  const seconds = Math.max(0, Math.floor((now - value) / 1000));
+  const relative = seconds < 60 ? `${seconds}s ago` : seconds < 3600 ? `${Math.floor(seconds / 60)}m ago` : seconds < 86400 ? `${Math.floor(seconds / 3600)}h ago` : `${Math.floor(seconds / 86400)}d ago`;
+  return `${label}: ${then.toLocaleString()} (${relative})`;
+}
+
+export function dashboardView(page, now = Date.now()) {
   const clients = page.data.map((client) => ({
     id: client.id,
     label: client.label ?? `${client.platform === "wechat" ? "WeChat" : client.platform} client`,
     status: STATUS_LABELS[client.status],
     health: healthLabel(client),
+    lastPoll: freshness(client.last_successful_poll_at, "Last successful poll", now),
+    healthUpdated: freshness(client.health_updated_at, "Health updated", now),
     pollTier: POLL_TIER_LABELS[client.poll_tier],
   }));
   return {
