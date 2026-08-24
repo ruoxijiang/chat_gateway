@@ -73,3 +73,5 @@ administrator session: create a normal user → deactivate → reactivate; revok
 one test grant; confirm role-derived navigation and exact/relative freshness;
 and confirm an allowlisted image plus a non-allowlisted attachment display. It
 must not be used as evidence for the separate 25-client or cost gates.
+The exact staging-only procedure and expected outcomes are in
+`docs/runbooks/t14-6-staging-management-smoke.md`.
