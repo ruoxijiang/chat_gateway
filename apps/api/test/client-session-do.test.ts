@@ -131,6 +131,18 @@ describe("connectClient", () => {
     expect(result.error.code).toBe("client_not_found");
   });
 
+  it("deactivation fence rejects both reconnect and a new pairing attempt", async () => {
+    await seedClient();
+    await env.DB.prepare("UPDATE users SET disabled = 1 WHERE id = ?").bind(userId).run();
+    const stub = stubFor(clientId);
+    await injectMockAdapter(stub);
+
+    const reconnect = await stub.connectClient({ clientId, reason: "user_request" });
+    expect(reconnect).toMatchObject({ ok: false, error: { code: "client_wrong_state", retryable: false } });
+    const pairing = await stub.beginPairing({ clientId, initiatedByUserId: userId });
+    expect(pairing).toMatchObject({ ok: false, error: { code: "client_wrong_state", retryable: false } });
+  });
+
   it("client_not_found when a second clientId is sent to a DO instance already bound to a different one", async () => {
     await seedClient();
     const stub = stubFor(clientId);

@@ -926,6 +926,18 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     state: ClientStatusState,
     options: { emitReauthEvent?: boolean },
   ): Promise<void> {
+    // Account deactivation is a durable lifecycle fence, not merely a
+    // best-effort disconnect request. A late pairing confirmation must not
+    // resurrect a warm object after the owner was disabled.
+    if ((state === "connected" || state === "pairing") && !await this.clientOwnerIsActive()) {
+      state = "disconnected";
+      if (this.pairingSnapshot) this.pairingRegistry.delete(this.pairingSnapshot.pairingSessionId);
+      this.pairingSnapshot = undefined;
+      await this.ctx.storage.delete("pairingSnapshot");
+      if (this.adapter) {
+        try { await this.adapter.disconnect(); } catch { /* D1 denial remains authoritative. */ }
+      }
+    }
     const changed = state !== this.status;
     const wasConnected = this.status === "connected";
     const reauthEvent = options.emitReauthEvent !== false && changed && state === "needs_reauth"
@@ -1186,6 +1198,9 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
 
     const row = await getClient(this.env.DB, args.clientId);
     if (!row) return errResult("client_not_found", false);
+    if (!await this.clientOwnerIsActive()) {
+      return errResult("client_wrong_state", false, "client owner is deactivated and must be reactivated before pairing");
+    }
     if (!row.credential_blob || !row.key_id) {
       return errResult(
         "client_wrong_state",
@@ -1829,6 +1844,9 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     const conflict = this.clientIdConflict<BeginPairingOk>(args.clientId);
     if (conflict) return conflict;
     await this.establishClientId(args.clientId);
+    if (!await this.clientOwnerIsActive()) {
+      return errResult("client_wrong_state", false, "client owner is deactivated and must be reactivated before pairing");
+    }
     await this.invalidateAdapterCredentialRestoreForPairing();
 
     // Clear a prior attempt through the same terminal path an alarm uses.
@@ -2193,13 +2211,18 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     const clientId = this.requireAdapterClientId();
     if (state.botToken) {
       const encrypted = await this.encryptAdapterSecret(state.botToken);
-      await this.env.DB.prepare(
-        "UPDATE clients SET base_url = ?, credential_blob = ?, key_id = ?, updated_at = ? WHERE id = ?",
+      const result = await this.env.DB.prepare(
+        `UPDATE clients SET base_url = ?, credential_blob = ?, key_id = ?, updated_at = ?
+          WHERE id = ? AND EXISTS (SELECT 1 FROM users WHERE users.id = clients.user_id AND users.disabled = 0)`,
       ).bind(state.baseUrl, Uint8Array.from(encrypted.blob).buffer, encrypted.keyId, Date.now(), clientId).run();
+      if ((result.meta?.changes ?? 0) !== 1) throw new Error("cannot persist credentials for a deactivated client owner");
       return;
     }
-    await this.env.DB.prepare("UPDATE clients SET base_url = ?, updated_at = ? WHERE id = ?")
-      .bind(state.baseUrl, Date.now(), clientId).run();
+    const result = await this.env.DB.prepare(
+      `UPDATE clients SET base_url = ?, updated_at = ?
+        WHERE id = ? AND EXISTS (SELECT 1 FROM users WHERE users.id = clients.user_id AND users.disabled = 0)`,
+    ).bind(state.baseUrl, Date.now(), clientId).run();
+    if ((result.meta?.changes ?? 0) !== 1) throw new Error("cannot persist transport state for a deactivated client owner");
   }
 
   protected async persistConfirmedIlinkPairing(input: {
@@ -2210,8 +2233,9 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     allowFrom: string[];
   }): Promise<void> {
     const clientId = this.requireAdapterClientId();
-    await this.env.DB.prepare(
-      "UPDATE clients SET credential_blob = ?, key_id = ?, ilink_bot_id = ?, ilink_user_id = ?, allow_from = ?, updated_at = ? WHERE id = ?",
+    const result = await this.env.DB.prepare(
+      `UPDATE clients SET credential_blob = ?, key_id = ?, ilink_bot_id = ?, ilink_user_id = ?, allow_from = ?, updated_at = ?
+        WHERE id = ? AND EXISTS (SELECT 1 FROM users WHERE users.id = clients.user_id AND users.disabled = 0)`,
     ).bind(
       Uint8Array.from(input.encryptedToken).buffer,
       input.keyId,
@@ -2221,6 +2245,18 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
       Date.now(),
       clientId,
     ).run();
+    if ((result.meta?.changes ?? 0) !== 1) throw new Error("cannot persist pairing credentials for a deactivated client owner");
+  }
+
+  /** Every credential or connected-state write consults the durable user
+   * lifecycle flag. This is deliberately a D1 check, not cached DO state:
+   * account deactivation is allowed to race pairing and must win. */
+  private async clientOwnerIsActive(): Promise<boolean> {
+    if (!this.clientId) return false;
+    const row = await this.env.DB.prepare(
+      "SELECT users.disabled FROM clients JOIN users ON users.id = clients.user_id WHERE clients.id = ?",
+    ).bind(this.clientId).first<{ disabled: 0 | 1 }>();
+    return row?.disabled === 0;
   }
 
   private async resolveAttachmentPlatformRef(

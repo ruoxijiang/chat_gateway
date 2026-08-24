@@ -163,7 +163,9 @@ export async function updateClientStatus(
   updatedAt: number,
 ): Promise<void> {
   await db
-    .prepare("UPDATE clients SET status = ?, updated_at = ? WHERE id = ?")
+    .prepare(`UPDATE clients SET status = ?, updated_at = ?
+                WHERE id = ?
+                  AND EXISTS (SELECT 1 FROM users WHERE users.id = clients.user_id AND users.disabled = 0)`)
     .bind(status, updatedAt, id)
     .run();
 }
