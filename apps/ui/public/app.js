@@ -256,7 +256,7 @@ async function renderInbox() {
       const view = inboxMessageView(message);
       const row = make("article"); row.className = "message";
       const heading = make("p", `${view.direction} · ${view.status}`);
-      const when = make("time", new Date(message.sentAt).toLocaleString()); when.dateTime = view.dateTime;
+      const when = make("time", `${new Date(message.sentAt).toLocaleString()} (${view.relativeAge})`); when.dateTime = view.dateTime;
       row.append(heading, when);
       if (view.body) row.append(make("p", view.body));
       if (view.attachmentId) {
