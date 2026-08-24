@@ -5,6 +5,8 @@ export interface DashboardClientView {
   label: string;
   status: string;
   health: string;
+  lastPoll: string;
+  healthUpdated: string;
   pollTier: string;
 }
 
@@ -17,5 +19,5 @@ export interface DashboardView {
 
 /** Typed browser asset boundary: the UI consumes the generated C1.2 page
  * shape even though its executable static asset remains plain JavaScript. */
-export function dashboardView(page: components["schemas"]["ClientPage"]): DashboardView;
+export function dashboardView(page: components["schemas"]["ClientPage"], now?: number): DashboardView;
 export function dashboardRequestPath(cursor: string | null): string;

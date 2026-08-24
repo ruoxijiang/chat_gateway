@@ -46,6 +46,14 @@ function showError(target, message) {
   target.className = "error";
 }
 
+function navigation() {
+  const nav = make("nav"); nav.className = "actions";
+  const dashboard = make("button", "Dashboard"); dashboard.type = "button";
+  dashboard.addEventListener("click", () => location.assign("/"));
+  nav.append(dashboard);
+  return nav;
+}
+
 function dashboardClient(client) {
   const card = make("article"); card.className = "client-card";
   card.append(make("h2", client.label));
@@ -97,7 +105,7 @@ async function renderDashboard() {
   }
   const view = dashboardView(page);
   const panel = make("section"); panel.className = "panel";
-  panel.append(make("h1", view.heading));
+  panel.append(navigation(), make("h1", view.heading));
   // This is the affirmative acknowledgement recorded immediately before a
   // pairing attempt. Keep the wording tied to the disclosure shown beside it:
   // a generic "Add" button would make the acknowledgement too implicit.
@@ -189,7 +197,7 @@ async function renderInbox() {
   const clientId = new URL(location.href).searchParams.get("inbox_client_id");
   if (!clientId) return renderDashboard();
   const panel = make("section"); panel.className = "panel";
-  panel.append(make("h1", "Inbox")); app.replaceChildren(panel);
+  panel.append(navigation(), make("h1", "Inbox")); app.replaceChildren(panel);
   try {
     const conversationsContainer = make("div");
     let firstPage = true;
