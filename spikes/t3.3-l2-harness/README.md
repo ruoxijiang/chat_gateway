@@ -23,7 +23,13 @@ posture applied to a different layer). This harness reads it the same way
 any other cross-script binding would, without touching the real public
 surface at all.
 
-## STATUS: MEASURED — real Cloudflare deployment, no forced redeploy needed
+## STATUS: MEASURED — deployment retired after the experiment
+
+The one-off Cloudflare Worker `chat-gateway-spike-t33-l2-harness` was deleted
+on 2026-08-25 after this evidence was captured. This repository retains the
+throwaway source and results below; it is not part of CI or any active runtime
+path. Retiring the harness did not alter `chat-gateway-api-dev`, its
+`ClientSessionDO` instances, staging, or production.
 
 Client `89a358ce-ebd9-4b15-a027-1663d2046fc0` (created via the real
 `POST /v1/clients` REST call against `chat-gateway-api-dev`, paired via a
