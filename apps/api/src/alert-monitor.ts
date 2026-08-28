@@ -14,6 +14,8 @@ export interface AlertMonitorEnv {
   ALERT_TO: string;
   ALERT_ENVIRONMENT: string;
   ALERT_METRICS_DATASET: string;
+  /** Set exactly to "false" to suppress only DLQ-depth email alerts. */
+  ALERT_DLQ_DEPTH_ENABLED?: string;
   /** The account ID is config; only the token is a Wrangler secret. */
   ALERT_METRICS_ACCOUNT_ID?: string;
   /** Wrangler secret, intentionally absent from generated types. */
@@ -146,24 +148,36 @@ interface MetricAlertResult {
   observedSignals: Set<AlertSignal>;
 }
 
-async function metricAlerts(metrics: AlertMetricSource): Promise<MetricAlertResult> {
+function dlqDepthAlertsEnabled(env: AlertMonitorEnv): boolean {
+  // Keep the operational guardrail fail-closed: only an explicit per-deployment
+  // false opts out. A missing or malformed value continues monitoring.
+  return env.ALERT_DLQ_DEPTH_ENABLED !== "false";
+}
+
+async function metricAlerts(metrics: AlertMetricSource, dlqDepthEnabled: boolean): Promise<MetricAlertResult> {
   const alerts: Alert[] = [];
   const observedSignals = new Set<AlertSignal>();
   // The APIs are independent. A Queue outage must not hide a real DO-cost
   // alert, and Analytics Engine ingestion/query lag must not hide a DLQ.
-  try {
-    const dlqs = await metrics.dlqDepths();
-    observedSignals.add("dlq_depth");
-    alerts.push(...dlqs.flatMap((dlq) => evaluateAlerts({
-      consecutiveFailures: 0,
-      dlqDepth: dlq.depth,
-      doDurationRatio: 0,
-      dlqName: dlq.name,
-    })));
-  } catch (error) {
-    SafeLogger.error("Alert monitor: Cloudflare Queue metrics collection failed", {
-      event: "alert_queue_metrics_collection_failed",
-      error: error instanceof Error ? error.message : String(error),
+  if (dlqDepthEnabled) {
+    try {
+      const dlqs = await metrics.dlqDepths();
+      observedSignals.add("dlq_depth");
+      alerts.push(...dlqs.flatMap((dlq) => evaluateAlerts({
+        consecutiveFailures: 0,
+        dlqDepth: dlq.depth,
+        doDurationRatio: 0,
+        dlqName: dlq.name,
+      })));
+    } catch (error) {
+      SafeLogger.error("Alert monitor: Cloudflare Queue metrics collection failed", {
+        event: "alert_queue_metrics_collection_failed",
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  } else {
+    SafeLogger.info("Alert monitor: DLQ-depth email alerts disabled by deployment configuration", {
+      event: "alert_dlq_depth_disabled",
     });
   }
   try {
@@ -251,7 +265,7 @@ export async function runAlertMonitor(
   const alerts = await clientFailureAlerts(env.DB);
   const observedSignals = new Set<AlertSignal>(["client_failures"]);
   if (metrics) {
-    const metricResult = await metricAlerts(metrics);
+    const metricResult = await metricAlerts(metrics, dlqDepthAlertsEnabled(env));
     alerts.push(...metricResult.alerts);
     for (const signal of metricResult.observedSignals) observedSignals.add(signal);
   }

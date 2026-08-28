@@ -28,6 +28,12 @@ The monitor is scheduled every five minutes. It sends an unchanged condition
 at most once every six hours; successful Email Service message IDs are stored
 in D1's `alert_deliveries` table for that deduplication.
 
+`ALERT_DLQ_DEPTH_ENABLED` controls only DLQ-depth emails. It defaults safely
+to enabled unless set exactly to `"false"`; it does not remove or drain a
+dead-letter queue, and it does not disable client-failure or DO-duration
+alerts. Staging currently sets it to `"false"` while its known one-message
+test baseline remains for later inspection. Dev and production keep it enabled.
+
 ### Staging verification — 2026-08-23
 
 With the least-privilege metrics secret installed, the 12:55 UTC scheduled run

@@ -15,7 +15,7 @@ const metrics: AlertMetricSource = {
   },
 };
 
-function monitorEnv(): AlertMonitorEnv {
+function monitorEnv(overrides: Partial<AlertMonitorEnv> = {}): AlertMonitorEnv {
   return {
     DB: env.DB,
     ALERT_EMAIL: {
@@ -28,6 +28,7 @@ function monitorEnv(): AlertMonitorEnv {
     ALERT_TO: "rjiang@lazycakestudios.net",
     ALERT_ENVIRONMENT: "dev",
     ALERT_METRICS_DATASET: "chat_gateway_observability_dev",
+    ...overrides,
   };
 }
 
@@ -83,6 +84,19 @@ describe("T11.3 scheduled alert monitor", () => {
     await runAlertMonitor(monitorEnv(), { metrics: partial, now: () => 1_780_000_000_000 });
     expect(sent).toHaveLength(1);
     expect(sent[0]!.subject).toBe("[Chat Gateway] dlq_depth");
+  });
+
+  it("suppresses only DLQ-depth email when the deployment explicitly disables it", async () => {
+    await runAlertMonitor(monitorEnv({ ALERT_DLQ_DEPTH_ENABLED: "false" }), {
+      metrics,
+      now: () => 1_780_000_000_000,
+    });
+    expect(sent.map((message) => message.subject)).toEqual(expect.arrayContaining([
+      "[Chat Gateway] client_failures",
+      "[Chat Gateway] do_duration",
+    ]));
+    expect(sent.map((message) => message.subject)).not.toContain("[Chat Gateway] dlq_depth");
+    expect(sent).toHaveLength(2);
   });
 
   it("atomically claims each alert when scheduled executions overlap", async () => {

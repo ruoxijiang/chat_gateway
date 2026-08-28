@@ -124,6 +124,9 @@ presence refresh; persisted poll health remains the operational authority.
   observed.
 - **DLQ:** the known nonzero `dlq_depth` condition remained an operational
   baseline. This observation does not treat it as resolved or prove capacity.
+- **Notification setting:** as of 2026-08-28, staging suppresses only the
+  repeated `dlq_depth` email for this known baseline. The queued message is
+  retained for inspection; this is not a resolution of the condition.
 - **Eviction recovery:** observed separately in the fault and eviction
   evidence below.
 - **25-client capacity:** not exercised and remains a production-expansion
