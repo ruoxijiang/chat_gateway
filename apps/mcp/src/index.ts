@@ -21,6 +21,10 @@ interface McpEnv {
   // Public OAuth authorization-server origin for this deployment. The MCP
   // Worker is the protected resource; the API Worker owns OAuth state.
   OAUTH_AUTHORIZATION_SERVER?: string;
+  // Canonical protected-resource URI. Service-binding requests retain this
+  // public origin so the API Worker validates the OAuth token's audience
+  // against the MCP resource rather than an internal placeholder hostname.
+  MCP_RESOURCE_URI?: string;
 }
 
 function configuredHostnames(value: string | undefined): string[] {
@@ -72,8 +76,6 @@ function toSdkJsonSchema(schema: JsonSchemaObject): JsonSchemaType {
 type ToolName = (typeof TOOLS)[number]["name"];
 type ToolArguments = Record<string, unknown>;
 
-const API_ORIGIN = "https://chat-gateway-api.internal";
-
 /**
  * The MCP transport's one intentional translation boundary. It changes only
  * where HTTP transport information lives: MCP arguments become REST path,
@@ -84,12 +86,13 @@ export function restRequestForTool(
   name: ToolName,
   args: ToolArguments,
   authorization: string | null,
+  protectedResourceUri: string,
 ): Request {
   const headers = new Headers({ Accept: "application/json" });
   if (authorization !== null) headers.set("Authorization", authorization);
 
   const query = (path: string, keys: readonly string[]) => {
-    const url = new URL(path, API_ORIGIN);
+    const url = new URL(path, protectedResourceUri);
     for (const key of keys) {
       const value = args[key];
       if (value !== undefined) url.searchParams.set(key, String(value));
@@ -110,7 +113,7 @@ export function restRequestForTool(
     case "send_message": {
       headers.set("Content-Type", "application/json");
       headers.set("Idempotency-Key", String(args.idempotency_key));
-      return new Request(new URL(`/v1/conversations/${id}/messages`, API_ORIGIN), {
+      return new Request(new URL(`/v1/conversations/${id}/messages`, protectedResourceUri), {
         method: "POST",
         headers,
         body: JSON.stringify({ content: args.content }),
@@ -125,7 +128,7 @@ export function restRequestForTool(
         new Blob([bytes], { type: typeof args.content_type === "string" ? args.content_type : "application/octet-stream" }),
         "upload",
       );
-      return new Request(new URL("/v1/media", API_ORIGIN), { method: "POST", headers, body: form });
+      return new Request(new URL("/v1/media", protectedResourceUri), { method: "POST", headers, body: form });
     }
   }
 }
@@ -135,12 +138,13 @@ export function restRequestForTool(
  * its tool-result envelope has no HTTP status field. The text content keeps
  * the API's response bytes intact; structured content is its parsed form. */
 export async function executeTool(
-  env: Pick<McpEnv, "API">,
+  env: Pick<McpEnv, "API" | "MCP_RESOURCE_URI">,
   name: ToolName,
   args: ToolArguments,
   authorization: string | null,
 ) {
-  const response = await env.API.fetch(restRequestForTool(name, args, authorization));
+  if (!env.MCP_RESOURCE_URI) throw new Error("MCP_RESOURCE_URI is not configured.");
+  const response = await env.API.fetch(restRequestForTool(name, args, authorization, env.MCP_RESOURCE_URI));
   const text = await response.text();
   let body: unknown;
   try {

@@ -66,6 +66,11 @@ challenge pointing at that metadata URL. It does not validate or interpret a
 token itself: a present credential is forwarded unchanged to the API Worker,
 which remains the sole OAuth and scope-enforcement boundary.
 
+That service-binding request keeps `MCP_RESOURCE_URI` as its URL origin rather
+than substituting an internal API hostname. The OAuth provider therefore checks
+the token audience against the canonical MCP resource that Codex requested,
+while the fixed service binding still routes execution only to the API Worker.
+
 The MCP endpoint is intended for native MCP clients (agents and IDEs), which do
 not send an `Origin` header. Keep `MCP_ALLOWED_ORIGIN_HOSTNAMES` unset to reject
 all browser-originated requests. `MCP_ALLOWED_ORIGIN_HOSTNAMES` is an inbound
@@ -100,6 +105,11 @@ The companion OAuth challenge update was deployed as Worker version
 `35b60ed3-a9d5-47ae-997b-64748d219d4d`. An anonymous MCP `tools/list` request
 returned HTTP 401 with a `WWW-Authenticate` resource-metadata challenge naming
 the staging MCP endpoint.
+
+The audience-preserving service-binding update was deployed as Worker version
+`a43152a0-30b3-46cb-bfa1-40873d36df1e`. After native Codex OAuth login, a
+read-only MCP `list_clients` call succeeded and returned the owner's one
+connected staging WeChat client. No message or client state was changed.
 
 ### Staging OAuth/MCP end-to-end validation — 2026-09-04
 

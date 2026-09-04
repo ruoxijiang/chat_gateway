@@ -9,15 +9,16 @@
   // The API service is the MCP Worker's sole binding. It holds no storage or
   // business-logic binding (design-spec.md §4, CLAUDE.md §6). Its own public
   // hostname is routing policy, not a credential, so it is a per-environment
-  // variable. The API public hostname is OAuth discovery metadata, not a
-  // credential. Do not configure MCP_ALLOWED_ORIGIN_HOSTNAMES until reviewed
+  // variable. The API public hostname and MCP resource URI are OAuth metadata,
+  // not credentials. Do not configure MCP_ALLOWED_ORIGIN_HOSTNAMES until reviewed
   // browser CORS support exists; its absence rejects every Origin header.
   "env": {
     "dev": {
       "name": "chat-gateway-mcp-dev",
       "vars": {
         "MCP_ALLOWED_HOSTNAMES": "chat-gateway-mcp-dev.gtkrab.workers.dev",
-        "OAUTH_AUTHORIZATION_SERVER": "https://chat-gateway-api-dev.gtkrab.workers.dev"
+        "OAUTH_AUTHORIZATION_SERVER": "https://chat-gateway-api-dev.gtkrab.workers.dev",
+        "MCP_RESOURCE_URI": "https://chat-gateway-mcp-dev.gtkrab.workers.dev"
       },
       "services": [{ "binding": "API", "service": "chat-gateway-api-dev" }]
     },
@@ -25,7 +26,8 @@
       "name": "chat-gateway-mcp-staging",
       "vars": {
         "MCP_ALLOWED_HOSTNAMES": "chat-gateway-mcp-staging.gtkrab.workers.dev",
-        "OAUTH_AUTHORIZATION_SERVER": "https://chat-gateway-api-staging.gtkrab.workers.dev"
+        "OAUTH_AUTHORIZATION_SERVER": "https://chat-gateway-api-staging.gtkrab.workers.dev",
+        "MCP_RESOURCE_URI": "https://chat-gateway-mcp-staging.gtkrab.workers.dev"
       },
       "services": [{ "binding": "API", "service": "chat-gateway-api-staging" }]
     },
@@ -33,7 +35,8 @@
       "name": "chat-gateway-mcp-prod",
       "vars": {
         "MCP_ALLOWED_HOSTNAMES": "chat-gateway-mcp-prod.gtkrab.workers.dev",
-        "OAUTH_AUTHORIZATION_SERVER": "https://chat-gateway-api-prod.gtkrab.workers.dev"
+        "OAUTH_AUTHORIZATION_SERVER": "https://chat-gateway-api-prod.gtkrab.workers.dev",
+        "MCP_RESOURCE_URI": "https://chat-gateway-mcp-prod.gtkrab.workers.dev"
       },
       "services": [{ "binding": "API", "service": "chat-gateway-api-prod" }]
     }

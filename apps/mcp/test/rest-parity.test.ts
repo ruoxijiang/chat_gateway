@@ -24,6 +24,7 @@ async function requestShape(request: Request) {
   const form = request.headers.get("content-type")?.startsWith("multipart/form-data") ? await request.formData() : undefined;
   return {
     method: request.method,
+    origin: url.origin,
     path: url.pathname,
     query: Object.fromEntries(url.searchParams),
     authorization: request.headers.get("authorization"),
@@ -41,10 +42,16 @@ async function requestShape(request: Request) {
 
 describe("MCP REST parity (T9.2)", () => {
   it.each(CASES)("translates $name to its C1.2 REST request without inspecting its bearer token", async (testCase) => {
-    const request = restRequestForTool(testCase.name, testCase.args, "Bearer opaque-token");
+    const request = restRequestForTool(
+      testCase.name,
+      testCase.args,
+      "Bearer opaque-token",
+      "https://mcp.example.test",
+    );
     const actual = await requestShape(request);
     expect(actual).toMatchObject({
       method: testCase.method,
+      origin: "https://mcp.example.test",
       path: testCase.path,
       query: testCase.query ?? {},
       authorization: "Bearer opaque-token",
