@@ -26,6 +26,26 @@ WHERE legacy.type = 'direct'
         AND target.external_id = json_extract(legacy.participants, '$[0]')
         AND target.id <> legacy.id
     )
+    AND NOT EXISTS (
+      -- Two legacy rows can independently claim the same one participant
+      -- (for example after a paired-bot identity changed). Neither can be
+      -- safely selected as the sender's authoritative history, and updating
+      -- both would violate UNIQUE(client_id, external_id).
+      SELECT 1
+      FROM conversations AS peer
+      WHERE peer.client_id = legacy.client_id
+        AND peer.type = 'direct'
+        AND peer.id <> legacy.id
+        AND CASE
+          WHEN json_valid(peer.participants)
+            AND json_type(peer.participants) = 'array'
+            AND json_array_length(peer.participants) = 1
+            AND json_type(peer.participants, '$[0]') = 'text'
+          THEN peer.external_id <> json_extract(peer.participants, '$[0]')
+            AND json_extract(peer.participants, '$[0]') = json_extract(legacy.participants, '$[0]')
+          ELSE 0
+        END
+    )
     ELSE 0
   END;
 
@@ -38,12 +58,35 @@ WHERE type = 'direct'
       AND json_type(participants) = 'array'
       AND json_array_length(participants) = 1
       AND json_type(participants, '$[0]') = 'text'
-    THEN EXISTS (
-      SELECT 1
-      FROM conversations AS target
-      WHERE target.client_id = conversations.client_id
-        AND target.external_id = json_extract(conversations.participants, '$[0]')
-        AND target.id <> conversations.id
-    )
+    THEN CASE
+      -- A row already keyed to its sole participant is a correct direct
+      -- conversation, even if an older ambiguous legacy row also claims the
+      -- participant. Preserve the correct row and clear only the legacy one.
+      WHEN external_id <> json_extract(participants, '$[0]')
+      THEN EXISTS (
+        SELECT 1
+        FROM conversations AS target
+        WHERE target.client_id = conversations.client_id
+          AND target.external_id = json_extract(conversations.participants, '$[0]')
+          AND target.id <> conversations.id
+      )
+      OR EXISTS (
+        SELECT 1
+        FROM conversations AS peer
+        WHERE peer.client_id = conversations.client_id
+          AND peer.type = 'direct'
+          AND peer.id <> conversations.id
+          AND CASE
+            WHEN json_valid(peer.participants)
+              AND json_type(peer.participants) = 'array'
+              AND json_array_length(peer.participants) = 1
+              AND json_type(peer.participants, '$[0]') = 'text'
+            THEN peer.external_id <> json_extract(peer.participants, '$[0]')
+              AND json_extract(peer.participants, '$[0]') = json_extract(conversations.participants, '$[0]')
+            ELSE 0
+          END
+      )
+      ELSE 0
+    END
     ELSE 1
   END;

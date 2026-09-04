@@ -210,6 +210,8 @@ describe("migrations/ (applied in order) matches contracts/schema.sql (C1.1 drif
              ('malformed', 'client', 'direct', 'legacy-bot-3', 'legacy-bot-3', 'bad-context', NULL, 'not-json', 1, 1),
              ('target', 'client', 'direct', 'already-peer', 'already-peer', 'target-context', NULL, '["already-peer"]', 1, 1),
              ('collision', 'client', 'direct', 'legacy-bot-4', 'legacy-bot-4', 'collision-context', NULL, '["already-peer"]', 1, 1),
+             ('duplicate-one', 'client', 'direct', 'legacy-bot-5', 'legacy-bot-5', 'duplicate-one-context', NULL, '["duplicate-peer"]', 1, 1),
+             ('duplicate-two', 'client', 'direct', 'legacy-bot-6', 'legacy-bot-6', 'duplicate-two-context', NULL, '["duplicate-peer"]', 1, 1),
              ('group', 'client', 'group', 'group-id', 'bot', 'group-context', NULL, '["peer"]', 1, 1)`);
     db.exec(readFileSync("migrations/0011_wechat_direct_reply_identity.sql", "utf8"));
     const rows = db.prepare("SELECT id, external_id, reply_to_user_id, context_token FROM conversations ORDER BY id").all() as {
@@ -217,6 +219,8 @@ describe("migrations/ (applied in order) matches contracts/schema.sql (C1.1 drif
     }[];
     expect(rows).toEqual([
       { id: "collision", external_id: "legacy-bot-4", reply_to_user_id: null, context_token: null },
+      { id: "duplicate-one", external_id: "legacy-bot-5", reply_to_user_id: null, context_token: null },
+      { id: "duplicate-two", external_id: "legacy-bot-6", reply_to_user_id: null, context_token: null },
       { id: "group", external_id: "group-id", reply_to_user_id: "bot", context_token: "group-context" },
       { id: "malformed", external_id: "legacy-bot-3", reply_to_user_id: null, context_token: null },
       { id: "many", external_id: "legacy-bot-2", reply_to_user_id: null, context_token: null },
