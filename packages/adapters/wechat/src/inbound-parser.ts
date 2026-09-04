@@ -107,9 +107,13 @@ export function parseInboundMessage(raw: WeixinInboundMessage, receivedAt: numbe
     return {
       kind: "message",
       message: {
-        conversationExternalId: raw.group_id || raw.to_user_id,
+        // In a direct inbound iLink message, `to_user_id` is the paired bot
+        // identity while `from_user_id` is the person the bot must reply to.
+        // Group replies are different: the group is the conversation and
+        // `to_user_id` remains the separately-required paired identity.
+        conversationExternalId: raw.group_id || raw.from_user_id,
         conversationType: raw.group_id ? "group" : "direct",
-        replyToUserExternalId: raw.to_user_id,
+        replyToUserExternalId: raw.group_id ? raw.to_user_id : raw.from_user_id,
         fromContactExternalId: raw.from_user_id,
         content: { type: "text", text: item.text_item.text },
         externalId: String(raw.message_id),
@@ -131,9 +135,9 @@ export function parseInboundMessage(raw: WeixinInboundMessage, receivedAt: numbe
   return {
     kind: "message",
     message: {
-      conversationExternalId: raw.group_id || raw.to_user_id,
+      conversationExternalId: raw.group_id || raw.from_user_id,
       conversationType: raw.group_id ? "group" : "direct",
-      replyToUserExternalId: raw.to_user_id,
+      replyToUserExternalId: raw.group_id ? raw.to_user_id : raw.from_user_id,
       fromContactExternalId: raw.from_user_id,
       content: {
         type: contentType,

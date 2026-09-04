@@ -1191,6 +1191,17 @@ required distinct caption request deterministically uses
 `${idempotency_key}:caption`, retaining retry safety without inventing a
 second API-level message idempotency key.
 
+**Correction (T5.3/T5.4, 2026-09-05):** the earlier direct-message mapping
+treated inbound `to_user_id` as both the direct conversation identity and reply
+target. Recorded iLink traffic shows that it is the paired bot identity in a
+direct inbound message; the actual reply destination is `from_user_id`. Direct
+conversations are therefore keyed by, and reply through, the observed
+`from_user_id`. The group rule above is unchanged: `group_id` remains the
+conversation identity and `to_user_id` remains its separate reply target. The
+schema migration repairs only legacy direct rows with exactly one observed
+participant; it clears reply context from ambiguous legacy rows rather than
+guessing a recipient.
+
 ### T5.5 [BUILD] Media (upload, download, R2)
 - **Tests first**: **L0 golden vectors from S0.4** for plaintext size/MD5,
   ciphertext size, ciphertext MD5; L1 for `getuploadurl` → encrypt → `POST` →

@@ -6,8 +6,14 @@ const base = { message_id: 42, from_user_id: "sender", to_user_id: "bot", messag
 
 describe("parseInboundMessage", () => {
   it("parses stable direct and group text messages with the reply context", () => {
-    expect(parseInboundMessage(base, 10)).toEqual({ kind: "message", message: { conversationExternalId: "bot", conversationType: "direct", replyToUserExternalId: "bot", fromContactExternalId: "sender", content: { type: "text", text: "hello" }, externalId: "42", contextToken: "context", receivedAt: 10 } });
+    expect(parseInboundMessage(base, 10)).toEqual({ kind: "message", message: { conversationExternalId: "sender", conversationType: "direct", replyToUserExternalId: "sender", fromContactExternalId: "sender", content: { type: "text", text: "hello" }, externalId: "42", contextToken: "context", receivedAt: 10 } });
     expect(parseInboundMessage({ ...base, group_id: "group-1" }, 10)).toMatchObject({ kind: "message", message: { conversationExternalId: "group-1", conversationType: "group", replyToUserExternalId: "bot" } });
+  });
+
+  it("keeps direct senders in distinct conversations even though they share the paired bot id", () => {
+    const second = { ...base, from_user_id: "another-sender", message_id: 43 };
+    expect(parseInboundMessage(base, 10)).toMatchObject({ kind: "message", message: { conversationExternalId: "sender", replyToUserExternalId: "sender" } });
+    expect(parseInboundMessage(second, 11)).toMatchObject({ kind: "message", message: { conversationExternalId: "another-sender", replyToUserExternalId: "another-sender" } });
   });
   it("defers generating output and ignores TOOL_CALL or malformed media items", () => {
     expect(parseInboundMessage({ ...base, message_state: 1 }, 10)).toEqual({ kind: "ignored", reason: "generating" });

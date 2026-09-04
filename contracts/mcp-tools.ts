@@ -403,7 +403,7 @@ export const CONVERSATION_SCHEMA = {
     type: { type: "string", enum: ["direct", "group"] },
     external_id: {
       type: "string",
-      description: "Platform identifier (WeChat: to_user_id or group_id).",
+      description: "Platform identifier (WeChat: inbound from_user_id for direct conversations, or group_id).",
     },
     display_name: { type: ["string", "null"] },
     participants: {

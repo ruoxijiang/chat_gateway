@@ -177,8 +177,8 @@ CREATE TABLE conversations (
   id             TEXT PRIMARY KEY,
   client_id      TEXT NOT NULL REFERENCES clients(id),
   type           TEXT NOT NULL CHECK (type IN ('direct', 'group')),
-  external_id    TEXT NOT NULL, -- WeChat: to_user_id (direct) or group_id (group)
-  reply_to_user_id TEXT,        -- WeChat: required to_user_id for a group reply
+  external_id    TEXT NOT NULL, -- WeChat: from_user_id (direct) or group_id (group)
+  reply_to_user_id TEXT,        -- WeChat: direct from_user_id or group reply's to_user_id
   context_token  TEXT,          -- WeChat: must carry forward from the last inbound message (§14)
   display_name   TEXT,
   participants   TEXT NOT NULL DEFAULT '[]', -- JSON array of contacts_cache.external_id

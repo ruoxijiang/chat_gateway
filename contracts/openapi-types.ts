@@ -656,7 +656,7 @@ export interface components {
             client_id: string;
             /** @enum {string} */
             type: "direct" | "group";
-            /** @description Platform identifier (WeChat: `to_user_id` or `group_id`). */
+            /** @description Platform identifier (WeChat: inbound `from_user_id` for direct conversations, or `group_id`). */
             external_id: string;
             display_name?: string | null;
             /** @description `contacts_cache.external_id` values, not gateway contact ids. */
@@ -787,7 +787,7 @@ export interface components {
         } & WithRequired<components["schemas"]["PageMeta"], "has_more">;
         CreateClientRequest: {
             platform: components["schemas"]["Platform"];
-            /** @description Optional human label for the UI, e.g. "Alice's WeChat". */
+            /** @description Optional human label for the UI, e.g. "Alice's WeChat". The gateway trims then Unicode-NFC-normalizes it. A blank result is stored as null; a non-blank result must be 1–128 Unicode scalar values. The same rule applies to every creation surface. */
             label?: string;
         };
         VerifyCodeRequest: {

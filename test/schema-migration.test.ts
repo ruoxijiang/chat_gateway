@@ -177,7 +177,7 @@ describe("migrations/ (applied in order) matches contracts/schema.sql (C1.1 drif
 
   it("0007 backfills reply targets for pre-existing direct conversations only", () => {
     const db = new DatabaseSync(":memory:");
-    for (const file of migrationFiles().filter((file) => file !== "0007_conversation_reply_target.sql")) {
+    for (const file of migrationFiles().filter((file) => file !== "0007_conversation_reply_target.sql" && file !== "0011_wechat_direct_reply_identity.sql")) {
       db.exec(readFileSync(`migrations/${file}`, "utf8"));
     }
     // The migration is row-local; disable unrelated client FK setup so this
@@ -195,6 +195,33 @@ describe("migrations/ (applied in order) matches contracts/schema.sql (C1.1 drif
     expect(rows).toEqual([
       { id: "direct", reply_to_user_id: "wx-user" },
       { id: "group", reply_to_user_id: null },
+    ]);
+  });
+
+  it("0011 repairs only unambiguous legacy WeChat direct conversations", () => {
+    const db = new DatabaseSync(":memory:");
+    for (const file of migrationFiles().filter((file) => file !== "0011_wechat_direct_reply_identity.sql")) {
+      db.exec(readFileSync(`migrations/${file}`, "utf8"));
+    }
+    db.exec("PRAGMA foreign_keys = OFF");
+    db.exec(`INSERT INTO conversations (id, client_id, type, external_id, reply_to_user_id, context_token, display_name, participants, created_at, updated_at)
+      VALUES ('one', 'client', 'direct', 'legacy-bot', 'legacy-bot', 'one-context', NULL, '["peer"]', 1, 1),
+             ('many', 'client', 'direct', 'legacy-bot-2', 'legacy-bot-2', 'many-context', NULL, '["a", "b"]', 1, 1),
+             ('malformed', 'client', 'direct', 'legacy-bot-3', 'legacy-bot-3', 'bad-context', NULL, 'not-json', 1, 1),
+             ('target', 'client', 'direct', 'already-peer', 'already-peer', 'target-context', NULL, '["already-peer"]', 1, 1),
+             ('collision', 'client', 'direct', 'legacy-bot-4', 'legacy-bot-4', 'collision-context', NULL, '["already-peer"]', 1, 1),
+             ('group', 'client', 'group', 'group-id', 'bot', 'group-context', NULL, '["peer"]', 1, 1)`);
+    db.exec(readFileSync("migrations/0011_wechat_direct_reply_identity.sql", "utf8"));
+    const rows = db.prepare("SELECT id, external_id, reply_to_user_id, context_token FROM conversations ORDER BY id").all() as {
+      id: string; external_id: string; reply_to_user_id: string | null; context_token: string | null;
+    }[];
+    expect(rows).toEqual([
+      { id: "collision", external_id: "legacy-bot-4", reply_to_user_id: null, context_token: null },
+      { id: "group", external_id: "group-id", reply_to_user_id: "bot", context_token: "group-context" },
+      { id: "malformed", external_id: "legacy-bot-3", reply_to_user_id: null, context_token: null },
+      { id: "many", external_id: "legacy-bot-2", reply_to_user_id: null, context_token: null },
+      { id: "one", external_id: "peer", reply_to_user_id: "peer", context_token: "one-context" },
+      { id: "target", external_id: "already-peer", reply_to_user_id: "already-peer", context_token: "target-context" },
     ]);
   });
 });

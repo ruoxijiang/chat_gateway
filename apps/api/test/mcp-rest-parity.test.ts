@@ -116,6 +116,7 @@ const toolCases = (): readonly ToolCase[] => [
 const mcpEnv = {
   API: { fetch: (request: Request) => SELF.fetch(request) } as Fetcher,
   MCP_ALLOWED_HOSTNAMES: "example.com",
+  MCP_RESOURCE_URI: "https://example.com",
 };
 
 async function readMcpResponse(response: Response): Promise<{ result: { content: Array<{ text: string }>; structuredContent?: unknown; isError?: boolean } }> {
@@ -126,28 +127,33 @@ async function readMcpResponse(response: Response): Promise<{ result: { content:
   return JSON.parse(data.slice("data: ".length));
 }
 
-async function callMcpTool(name: ToolName, args: Record<string, unknown>, authorization: string | null) {
+async function requestMcpTool(name: ToolName, args: Record<string, unknown>, authorization: string | null): Promise<Response> {
   const headers = new Headers({ Accept: "application/json, text/event-stream", "content-type": "application/json", Host: "example.com" });
   if (authorization !== null) headers.set("authorization", authorization);
-  const response = await mcpWorker.fetch(new Request("https://example.com/", {
+  return mcpWorker.fetch(new Request("https://example.com/", {
     method: "POST", headers,
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
   }), mcpEnv);
+}
+
+async function callMcpTool(name: ToolName, args: Record<string, unknown>, authorization: string) {
+  const response = await requestMcpTool(name, args, authorization);
   expect(response.status).toBe(200);
   return readMcpResponse(response);
 }
 
 describe("MCP to real REST parity (T9.2)", () => {
-  it.each(["list_clients", "list_conversations", "list_messages", "send_message", "upload_media", "list_contacts"] as const)("preserves the real %s unauthenticated error body", async (name) => {
-    const testCase = toolCases().find((entry) => entry.name === name)!;
+  it("challenges an anonymous tool call before it can proxy a REST request", async () => {
+    const testCase = toolCases()[0]!;
     const rest = await SELF.fetch(testCase.restRequest(null));
-    const restText = await rest.text();
-    const mcp = await callMcpTool(testCase.name, testCase.args, null);
+    const mcp = await requestMcpTool(testCase.name, testCase.args, null);
 
     expect(rest.status).toBe(401);
-    expect(mcp).toMatchObject({
-      result: { isError: true, content: [{ type: "text", text: restText }] },
-    });
+    expect(mcp.status).toBe(401);
+    expect(mcp.headers.get("WWW-Authenticate")).toBe(
+      'Bearer resource_metadata="https://example.com/.well-known/oauth-protected-resource"',
+    );
+    expect(await mcp.json()).toEqual({ error: "unauthenticated" });
   });
 
   it.each(["list_clients", "list_conversations", "list_messages", "send_message", "upload_media", "list_contacts"] as const)("matches the real %s success body", async (name) => {

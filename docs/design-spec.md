@@ -308,11 +308,20 @@ eviction, not of eviction being free.
 |---|---|
 | `User` | A gateway account. Owns zero or more `Client`s. |
 | `Client` | One connected platform account (e.g. "Alice's WeChat"). Belongs to exactly one `User`. Has `platform`, `status` (`pairing` / `connected` / `disconnected` / `needs_reauth`), an optional user-supplied `label` (nullable; the display name a user assigns a client in the UI list — §11 — distinct from any platform-side name), platform-specific credential blob (encrypted), and platform-specific session state — for WeChat: `ilink_bot_id`, `ilink_user_id` (the owner), `base_url` (the `confirmed`/redirect base URL to use going forward, §14), and `get_updates_buf` (the long-poll cursor, persisted after every poll cycle per §4.1). **Correction (Phase 4 drift check, 2026-08-19):** `label` was added to `contracts/schema.sql`/`openapi.yaml`/`wire.ts` during T4.2 implementation (a real C1.1/C1.2/C1.5 gap — nothing in the createClient flow had anywhere to store a caller-supplied display name) but this row was never updated to mention it, leaving §5 silently incomplete against the FINAL schema. No behavior changed; this is a documentation-only correction. |
-| `Conversation` | A 1-1 or group thread, scoped to a `Client`. Read/discovered from the platform, never created by the gateway — for WeChat, first observed via an inbound message, not queried. Has `type` (direct/group), `external_id` (WeChat: `to_user_id`/`group_id`), and WeChat's persisted `reply_to_user_id` (the observed `to_user_id`; distinct from `group_id` for group replies), plus a current `context_token` where the platform requires one for replies. The reply target and token are advanced together only from the newest inbound message in the thread; cached `display_name`/`participants`. |
+| `Conversation` | A 1-1 or group thread, scoped to a `Client`. Read/discovered from the platform, never created by the gateway — for WeChat, first observed via an inbound message, not queried. Has `type` (direct/group), `external_id` (WeChat: inbound `from_user_id` for a direct thread, `group_id` for a group), and WeChat's persisted `reply_to_user_id` (the direct sender for a direct reply; the observed `to_user_id`, distinct from `group_id`, for a group reply), plus a current `context_token` where the platform requires one for replies. The reply target and token are advanced together only from the newest inbound message in the thread; cached `display_name`/`participants`. |
 | `Contact` | Read-only cache of a platform contact/participant, scoped to a `Client`. No create/edit/delete. |
 | `Message` | Belongs to a `Conversation`. `direction` (inbound/outbound), `content_type` (text/image/file/...), `body` or `attachment_id`, `external_id`, `idempotency_key` (caller- or adapter-supplied; required so outbound-queue retries (§10) don't duplicate a send — WeChat has a matching `client_id` field on the wire for this), `sent_at`, `status` (queued/sent/delivered/failed). No delete. |
 | `Attachment` | Metadata pointing at an R2 object (media blob) plus platform CDN reference if applicable. |
 | `OAuthClient` / `Grant` / `Token` | Standard OAuth 2.1 authorization-server entities. `Grant` is scoped to an explicit set of `Client` IDs (not blanket "all of this user's clients," including ones added later — see §7) plus a scope string (`clients:read`, `clients:manage`, `messages:read`, `messages:send`, `media:write`, `admin:metadata`, or `admin:content`). |
+
+**Correction (T5.3/T5.4, 2026-09-05):** this table previously described a
+direct WeChat conversation as `to_user_id`. Recorded iLink traffic establishes
+that direct inbound `to_user_id` is the paired bot identity, while
+`from_user_id` is the person a reply must target. The direct identity and reply
+target are now both that observed sender; the existing group rule remains
+unchanged. Migration `0011_wechat_direct_reply_identity.sql` repairs only
+unambiguous one-participant legacy rows and fails closed for the rest rather
+than guessing a recipient.
 
 ## 6. Adapter interface (the WeChat/WhatsApp/Telegram boundary)
 
