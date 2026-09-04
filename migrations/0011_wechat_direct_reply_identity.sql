@@ -11,6 +11,10 @@ UPDATE conversations AS legacy
 SET external_id = json_extract(legacy.participants, '$[0]'),
     reply_to_user_id = json_extract(legacy.participants, '$[0]')
 WHERE legacy.type = 'direct'
+  AND EXISTS (
+    SELECT 1 FROM clients
+    WHERE clients.id = legacy.client_id AND clients.platform = 'wechat'
+  )
   AND CASE
     -- CASE is intentionally used instead of a chain of AND predicates:
     -- SQLite may evaluate optimizer-reordered predicates, whereas CASE keeps
@@ -53,6 +57,10 @@ UPDATE conversations
 SET reply_to_user_id = NULL,
     context_token = NULL
 WHERE type = 'direct'
+  AND EXISTS (
+    SELECT 1 FROM clients
+    WHERE clients.id = conversations.client_id AND clients.platform = 'wechat'
+  )
   AND CASE
     WHEN json_valid(participants)
       AND json_type(participants) = 'array'

@@ -204,15 +204,19 @@ describe("migrations/ (applied in order) matches contracts/schema.sql (C1.1 drif
       db.exec(readFileSync(`migrations/${file}`, "utf8"));
     }
     db.exec("PRAGMA foreign_keys = OFF");
+    db.exec(`INSERT INTO clients (id, user_id, platform, status, allow_from, created_at, updated_at)
+      VALUES ('wechat-client', 'user', 'wechat', 'connected', '[]', 1, 1),
+             ('other-client', 'user', 'telegram', 'connected', '[]', 1, 1)`);
     db.exec(`INSERT INTO conversations (id, client_id, type, external_id, reply_to_user_id, context_token, display_name, participants, created_at, updated_at)
-      VALUES ('one', 'client', 'direct', 'legacy-bot', 'legacy-bot', 'one-context', NULL, '["peer"]', 1, 1),
-             ('many', 'client', 'direct', 'legacy-bot-2', 'legacy-bot-2', 'many-context', NULL, '["a", "b"]', 1, 1),
-             ('malformed', 'client', 'direct', 'legacy-bot-3', 'legacy-bot-3', 'bad-context', NULL, 'not-json', 1, 1),
-             ('target', 'client', 'direct', 'already-peer', 'already-peer', 'target-context', NULL, '["already-peer"]', 1, 1),
-             ('collision', 'client', 'direct', 'legacy-bot-4', 'legacy-bot-4', 'collision-context', NULL, '["already-peer"]', 1, 1),
-             ('duplicate-one', 'client', 'direct', 'legacy-bot-5', 'legacy-bot-5', 'duplicate-one-context', NULL, '["duplicate-peer"]', 1, 1),
-             ('duplicate-two', 'client', 'direct', 'legacy-bot-6', 'legacy-bot-6', 'duplicate-two-context', NULL, '["duplicate-peer"]', 1, 1),
-             ('group', 'client', 'group', 'group-id', 'bot', 'group-context', NULL, '["peer"]', 1, 1)`);
+      VALUES ('one', 'wechat-client', 'direct', 'legacy-bot', 'legacy-bot', 'one-context', NULL, '["peer"]', 1, 1),
+             ('many', 'wechat-client', 'direct', 'legacy-bot-2', 'legacy-bot-2', 'many-context', NULL, '["a", "b"]', 1, 1),
+             ('malformed', 'wechat-client', 'direct', 'legacy-bot-3', 'legacy-bot-3', 'bad-context', NULL, 'not-json', 1, 1),
+             ('target', 'wechat-client', 'direct', 'already-peer', 'already-peer', 'target-context', NULL, '["already-peer"]', 1, 1),
+             ('collision', 'wechat-client', 'direct', 'legacy-bot-4', 'legacy-bot-4', 'collision-context', NULL, '["already-peer"]', 1, 1),
+             ('duplicate-one', 'wechat-client', 'direct', 'legacy-bot-5', 'legacy-bot-5', 'duplicate-one-context', NULL, '["duplicate-peer"]', 1, 1),
+             ('duplicate-two', 'wechat-client', 'direct', 'legacy-bot-6', 'legacy-bot-6', 'duplicate-two-context', NULL, '["duplicate-peer"]', 1, 1),
+             ('group', 'wechat-client', 'group', 'group-id', 'bot', 'group-context', NULL, '["peer"]', 1, 1),
+             ('other-platform', 'other-client', 'direct', 'other-direct', 'other-target', 'other-context', NULL, '["x", "y"]', 1, 1)`);
     db.exec(readFileSync("migrations/0011_wechat_direct_reply_identity.sql", "utf8"));
     const rows = db.prepare("SELECT id, external_id, reply_to_user_id, context_token FROM conversations ORDER BY id").all() as {
       id: string; external_id: string; reply_to_user_id: string | null; context_token: string | null;
@@ -225,6 +229,7 @@ describe("migrations/ (applied in order) matches contracts/schema.sql (C1.1 drif
       { id: "malformed", external_id: "legacy-bot-3", reply_to_user_id: null, context_token: null },
       { id: "many", external_id: "legacy-bot-2", reply_to_user_id: null, context_token: null },
       { id: "one", external_id: "peer", reply_to_user_id: "peer", context_token: "one-context" },
+      { id: "other-platform", external_id: "other-direct", reply_to_user_id: "other-target", context_token: "other-context" },
       { id: "target", external_id: "already-peer", reply_to_user_id: "already-peer", context_token: "target-context" },
     ]);
   });
