@@ -60,6 +60,12 @@ discovery metadata, not authorization: OAuth state, consent, scopes, and token
 validation remain API-Worker responsibilities. It lets native clients such as
 Codex discover OAuth from the same MCP URL they connect to.
 
+Aside from that public discovery route, the MCP Worker rejects every protocol
+request without a bearer credential using HTTP 401 and a `WWW-Authenticate`
+challenge pointing at that metadata URL. It does not validate or interpret a
+token itself: a present credential is forwarded unchanged to the API Worker,
+which remains the sole OAuth and scope-enforcement boundary.
+
 The MCP endpoint is intended for native MCP clients (agents and IDEs), which do
 not send an `Origin` header. Keep `MCP_ALLOWED_ORIGIN_HOSTNAMES` unset to reject
 all browser-originated requests. `MCP_ALLOWED_ORIGIN_HOSTNAMES` is an inbound
@@ -89,6 +95,11 @@ The OAuth discovery update was deployed to staging as Worker version
 `e3ab0f22-ef33-4655-847c-543d4b751892`. Its public protected-resource metadata
 returned HTTP 200 with the MCP staging origin as `resource` and the staging API
 origin as its only authorization server.
+
+The companion OAuth challenge update was deployed as Worker version
+`35b60ed3-a9d5-47ae-997b-64748d219d4d`. An anonymous MCP `tools/list` request
+returned HTTP 401 with a `WWW-Authenticate` resource-metadata challenge naming
+the staging MCP endpoint.
 
 ### Staging OAuth/MCP end-to-end validation — 2026-09-04
 

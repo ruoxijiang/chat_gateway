@@ -48,6 +48,19 @@ function protectedResourceMetadataResponse(request: Request, env: McpEnv): Respo
   });
 }
 
+function oauthAuthenticationRequiredResponse(request: Request): Response {
+  const metadataUrl = new URL("/.well-known/oauth-protected-resource", request.url);
+  return Response.json(
+    { error: "unauthenticated" },
+    {
+      status: 401,
+      headers: {
+        "WWW-Authenticate": `Bearer resource_metadata="${metadataUrl}"`,
+      },
+    },
+  );
+}
+
 function toSdkJsonSchema(schema: JsonSchemaObject): JsonSchemaType {
   // C1.6 is intentionally readonly so its literal field-set proofs survive
   // compilation. The SDK's JSON-Schema declaration is mutable, but it only
@@ -186,6 +199,13 @@ export default {
     if (rejected) return Promise.resolve(rejected);
     const oauthMetadata = protectedResourceMetadataResponse(request, env);
     if (oauthMetadata) return Promise.resolve(oauthMetadata);
+    // The API Worker remains the sole OAuth authority. This transport-level
+    // challenge only tells an MCP client where to discover that authority;
+    // any supplied bearer credential is forwarded unchanged for API-side
+    // validation and scope enforcement.
+    if (!request.headers.get("authorization")?.trim()) {
+      return Promise.resolve(oauthAuthenticationRequiredResponse(request));
+    }
     return handlerFor(env).fetch(request);
   },
 } satisfies ExportedHandler<McpEnv>;

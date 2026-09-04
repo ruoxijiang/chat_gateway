@@ -48,6 +48,16 @@ describe("chat-gateway MCP server (T9.1)", () => {
     });
   });
 
+  it("challenges anonymous MCP protocol requests with its OAuth metadata URL", async () => {
+    const response = await SELF.fetch(mcpRequest("tools/list"));
+
+    expect(response.status).toBe(401);
+    expect(response.headers.get("WWW-Authenticate")).toBe(
+      'Bearer resource_metadata="https://example.com/.well-known/oauth-protected-resource"',
+    );
+    expect(await response.json()).toEqual({ error: "unauthenticated" });
+  });
+
   it("rejects an unconfigured Host or browser Origin before MCP dispatch", async () => {
     const wrongHost = await SELF.fetch(
       mcpRequest("tools/list", {}, { headers: { Host: "untrusted.example" } }),
@@ -60,7 +70,9 @@ describe("chat-gateway MCP server (T9.1)", () => {
     expect(wrongOrigin.status).toBe(403);
 
     const allowedOrigin = await SELF.fetch(
-      mcpRequest("tools/list", {}, { headers: { Origin: "https://console.example.test" } }),
+      mcpRequest("tools/list", {}, {
+        headers: { Origin: "https://console.example.test", Authorization: "Bearer opaque-token" },
+      }),
     );
     expect(allowedOrigin.status, await allowedOrigin.text()).toBe(200);
   });
@@ -71,7 +83,7 @@ describe("chat-gateway MCP server (T9.1)", () => {
         protocolVersion: "2025-06-18",
         capabilities: {},
         clientInfo: { name: "t9.1-test", version: "1.0.0" },
-      }),
+      }, { headers: { Authorization: "Bearer opaque-token" } }),
     );
 
     expect(response.status).toBe(200);
@@ -87,7 +99,7 @@ describe("chat-gateway MCP server (T9.1)", () => {
   });
 
   it("serves every C1.6 tool schema verbatim without leaking proxy metadata", async () => {
-    const response = await SELF.fetch(mcpRequest("tools/list"));
+    const response = await SELF.fetch(mcpRequest("tools/list", {}, { headers: { Authorization: "Bearer opaque-token" } }));
 
     expect(response.status).toBe(200);
     const body = (await readMcpResponse(response)) as {
