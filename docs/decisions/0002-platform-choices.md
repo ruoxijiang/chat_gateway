@@ -68,6 +68,15 @@ configuration failure, not an endpoint readiness signal. Record the exact
 hostnames used in that environment's deployment log; never put them in source
 as stand-ins for account-specific Workers URLs.
 
+### Staging deployment — 2026-09-04
+
+`chat-gateway-mcp-staging` was deployed with the public configuration value
+`chat-gateway-mcp-staging.gtkrab.workers.dev` and its sole API service binding
+pointing at `chat-gateway-api-staging`. An unauthenticated native MCP
+`tools/list` request returned HTTP 200 and an otherwise identical request with
+an unapproved browser `Origin` returned HTTP 403. No browser-origin policy is
+configured.
+
 ## DEVIATION (adopted): UI as Workers static assets, not Pages
 
 **Adopted, with explicit user sign-off** (not just an agent recommendation
