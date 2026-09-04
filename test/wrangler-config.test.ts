@@ -85,6 +85,9 @@ describe("wrangler bindings-check (real apps — the green)", () => {
       expect(effectiveVars(config, env).MCP_ALLOWED_HOSTNAMES).toBe(
         `chat-gateway-mcp-${env}.gtkrab.workers.dev`,
       );
+      expect(effectiveVars(config, env).OAUTH_AUTHORIZATION_SERVER).toBe(
+        `https://chat-gateway-api-${env}.gtkrab.workers.dev`,
+      );
       // Native MCP clients send no Origin header. Browser-origin support must
       // remain off until a reviewed CORS implementation exists.
       expect(effectiveVars(config, env).MCP_ALLOWED_ORIGIN_HOSTNAMES).toBeUndefined();

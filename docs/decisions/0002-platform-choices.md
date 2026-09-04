@@ -52,6 +52,14 @@ that environment's `workers.dev` hostname. If a custom hostname is routed to
 this Worker, add its bare hostname (no scheme or path) to the matching
 comma-separated variable in `apps/mcp/wrangler.jsonc` before deploying.
 
+The MCP Worker publishes OAuth protected-resource metadata at its own
+`/.well-known/oauth-protected-resource` path. Its `resource` is the validated
+MCP public origin and its `authorization_servers` value is the matching
+environment's public API Worker origin (`OAUTH_AUTHORIZATION_SERVER`). This is
+discovery metadata, not authorization: OAuth state, consent, scopes, and token
+validation remain API-Worker responsibilities. It lets native clients such as
+Codex discover OAuth from the same MCP URL they connect to.
+
 The MCP endpoint is intended for native MCP clients (agents and IDEs), which do
 not send an `Origin` header. Keep `MCP_ALLOWED_ORIGIN_HOSTNAMES` unset to reject
 all browser-originated requests. `MCP_ALLOWED_ORIGIN_HOSTNAMES` is an inbound
@@ -76,6 +84,11 @@ pointing at `chat-gateway-api-staging`. An unauthenticated native MCP
 `tools/list` request returned HTTP 200 and an otherwise identical request with
 an unapproved browser `Origin` returned HTTP 403. No browser-origin policy is
 configured.
+
+The OAuth discovery update was deployed to staging as Worker version
+`e3ab0f22-ef33-4655-847c-543d4b751892`. Its public protected-resource metadata
+returned HTTP 200 with the MCP staging origin as `resource` and the staging API
+origin as its only authorization server.
 
 ### Staging OAuth/MCP end-to-end validation — 2026-09-04
 

@@ -34,6 +34,20 @@ async function readMcpResponse(response: Response): Promise<unknown> {
 }
 
 describe("chat-gateway MCP server (T9.1)", () => {
+  it("advertises the MCP hostname as the OAuth protected resource", async () => {
+    const response = await SELF.fetch(new Request(
+      "https://example.com/.well-known/oauth-protected-resource",
+      { headers: { Host: "example.com" } },
+    ));
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      resource: "https://example.com",
+      authorization_servers: ["https://api.example.com"],
+      bearer_methods_supported: ["header"],
+    });
+  });
+
   it("rejects an unconfigured Host or browser Origin before MCP dispatch", async () => {
     const wrongHost = await SELF.fetch(
       mcpRequest("tools/list", {}, { headers: { Host: "untrusted.example" } }),

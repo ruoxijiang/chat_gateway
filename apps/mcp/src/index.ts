@@ -18,10 +18,34 @@ interface McpEnv {
   // Browser origins are opt-in; a missing value rejects every Origin header.
   // This is an inbound guard only — it does not add CORS response headers.
   MCP_ALLOWED_ORIGIN_HOSTNAMES?: string;
+  // Public OAuth authorization-server origin for this deployment. The MCP
+  // Worker is the protected resource; the API Worker owns OAuth state.
+  OAUTH_AUTHORIZATION_SERVER?: string;
 }
 
 function configuredHostnames(value: string | undefined): string[] {
   return value?.split(",").map((hostname) => hostname.trim()).filter(Boolean) ?? [];
+}
+
+function protectedResourceMetadataResponse(request: Request, env: McpEnv): Response | undefined {
+  const url = new URL(request.url);
+  if (
+    request.method !== "GET" ||
+    (url.pathname !== "/.well-known/oauth-protected-resource" &&
+      !url.pathname.startsWith("/.well-known/oauth-protected-resource/"))
+  ) return undefined;
+
+  // OAuth discovery must advertise the resource hostname that Codex actually
+  // connects to, rather than the API Worker's private service-binding origin.
+  // Host validation above makes this origin an allowlisted public endpoint.
+  if (!env.OAUTH_AUTHORIZATION_SERVER) {
+    return Response.json({ error: "OAuth authorization server is not configured." }, { status: 503 });
+  }
+  return Response.json({
+    resource: url.origin,
+    authorization_servers: [env.OAUTH_AUTHORIZATION_SERVER],
+    bearer_methods_supported: ["header"],
+  });
 }
 
 function toSdkJsonSchema(schema: JsonSchemaObject): JsonSchemaType {
@@ -160,6 +184,8 @@ export default {
       hostHeaderValidationResponse(request, configuredHostnames(env.MCP_ALLOWED_HOSTNAMES)) ??
       originValidationResponse(request, configuredHostnames(env.MCP_ALLOWED_ORIGIN_HOSTNAMES));
     if (rejected) return Promise.resolve(rejected);
+    const oauthMetadata = protectedResourceMetadataResponse(request, env);
+    if (oauthMetadata) return Promise.resolve(oauthMetadata);
     return handlerFor(env).fetch(request);
   },
 } satisfies ExportedHandler<McpEnv>;

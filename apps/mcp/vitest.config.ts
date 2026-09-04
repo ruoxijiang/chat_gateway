@@ -13,6 +13,7 @@ export default defineConfig({
         bindings: {
           MCP_ALLOWED_HOSTNAMES: "example.com",
           MCP_ALLOWED_ORIGIN_HOSTNAMES: "console.example.test",
+          OAUTH_AUTHORIZATION_SERVER: "https://api.example.com",
         },
         // Deployment uses the real API Worker service binding from
         // wrangler.jsonc. Miniflare cannot resolve that deployed Worker by
