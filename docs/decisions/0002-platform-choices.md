@@ -77,6 +77,17 @@ pointing at `chat-gateway-api-staging`. An unauthenticated native MCP
 an unapproved browser `Origin` returned HTTP 403. No browser-origin policy is
 configured.
 
+### Staging OAuth/MCP end-to-end validation — 2026-09-04
+
+A temporary public OAuth client completed an authorization-code + S256 PKCE
+flow through the staging UI. The owner approved only `clients:read` for one
+explicitly selected client. Its short-lived access token completed an MCP
+`list_clients` call with HTTP 200 and no MCP error, returning only that
+approved client. The token and PKCE material were discarded after the check.
+The owner must revoke the temporary grant from **Connected MCP apps** in the
+staging UI; dynamic client registration itself is retained as application
+metadata.
+
 ## DEVIATION (adopted): UI as Workers static assets, not Pages
 
 **Adopted, with explicit user sign-off** (not just an agent recommendation
