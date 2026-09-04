@@ -7,25 +7,30 @@
   "compatibility_date": "2026-08-18",
 
   // The API service is the MCP Worker's sole binding. It holds no storage or
-  // business-logic binding (design-spec.md §4, CLAUDE.md §6). Before deploying
-  // any environment, set MCP_ALLOWED_HOSTNAMES as a
-  // comma-separated Worker secret. Set MCP_ALLOWED_ORIGIN_HOSTNAMES only to
-  // constrain an origin after explicit browser CORS support has landed;
-  // omitting it rejects every Origin header. The T9.1 request guard fails
-  // closed until those intended policy values are supplied. Named environments remain for
-  // deploy-naming consistency
-  // with the other two Workers (docs/decisions/0002 environments).
+  // business-logic binding (design-spec.md §4, CLAUDE.md §6). Its own public
+  // hostname is routing policy, not a credential, so it is a per-environment
+  // variable. Do not configure MCP_ALLOWED_ORIGIN_HOSTNAMES until reviewed
+  // browser CORS support exists; its absence rejects every Origin header.
   "env": {
     "dev": {
       "name": "chat-gateway-mcp-dev",
+      "vars": {
+        "MCP_ALLOWED_HOSTNAMES": "chat-gateway-mcp-dev.gtkrab.workers.dev"
+      },
       "services": [{ "binding": "API", "service": "chat-gateway-api-dev" }]
     },
     "staging": {
       "name": "chat-gateway-mcp-staging",
+      "vars": {
+        "MCP_ALLOWED_HOSTNAMES": "chat-gateway-mcp-staging.gtkrab.workers.dev"
+      },
       "services": [{ "binding": "API", "service": "chat-gateway-api-staging" }]
     },
     "prod": {
       "name": "chat-gateway-mcp-prod",
+      "vars": {
+        "MCP_ALLOWED_HOSTNAMES": "chat-gateway-mcp-prod.gtkrab.workers.dev"
+      },
       "services": [{ "binding": "API", "service": "chat-gateway-api-prod" }]
     }
   }

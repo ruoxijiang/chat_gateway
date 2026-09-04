@@ -46,15 +46,11 @@ so environment selection is explicit Wrangler config, not automatic).
 ### MCP endpoint Host/Origin policy (T9.1)
 
 `chat-gateway-mcp` rejects every request whose `Host` is not explicitly
-allowlisted. Before each environment is deployed, set
-`MCP_ALLOWED_HOSTNAMES` to a comma-separated list containing that environment's
-actual `workers.dev` hostname and every custom hostname routed to this Worker.
-For example, run the following interactively once per `{dev, staging, prod}`
-after replacing the value with the hostnames assigned to that environment:
-
-```sh
-pnpm --filter @chat-gateway/mcp exec wrangler secret put MCP_ALLOWED_HOSTNAMES --env <environment>
-```
+allowlisted. `MCP_ALLOWED_HOSTNAMES` is public routing policy, not a
+credential: it is committed as a per-environment Wrangler variable containing
+that environment's `workers.dev` hostname. If a custom hostname is routed to
+this Worker, add its bare hostname (no scheme or path) to the matching
+comma-separated variable in `apps/mcp/wrangler.jsonc` before deploying.
 
 The MCP endpoint is intended for native MCP clients (agents and IDEs), which do
 not send an `Origin` header. Keep `MCP_ALLOWED_ORIGIN_HOSTNAMES` unset to reject
@@ -63,12 +59,8 @@ request guard, not browser support: this Worker deliberately emits no CORS
 headers and does not handle browser preflight. Before browser-based MCP clients
 can be supported, a separately reviewed change must define an exact
 origin/method/header policy and prove a real preflight plus authenticated
-request. Only then may the secret be set to the approved comma-separated origin
-hostnames:
-
-```sh
-pnpm --filter @chat-gateway/mcp exec wrangler secret put MCP_ALLOWED_ORIGIN_HOSTNAMES --env <environment>
-```
+request. Only then may a per-environment `MCP_ALLOWED_ORIGIN_HOSTNAMES`
+variable be set to the approved comma-separated origin hostnames.
 
 The Worker fails closed when the Host allowlist is absent, so a successful
 deployment that returns `403 Missing Host header` or `403 Invalid Host` is a

@@ -12,7 +12,7 @@ interface McpEnv {
   // The sole operational binding. The API Worker owns authentication,
   // authorization, validation, persistence, and every business rule.
   API: Fetcher;
-  // Comma-separated hostnames, provisioned per deployment as Worker secrets.
+  // Comma-separated public hostnames, configured per deployment as Worker vars.
   // Empty/missing is fail-closed for Host validation.
   MCP_ALLOWED_HOSTNAMES?: string;
   // Browser origins are opt-in; a missing value rejects every Origin header.
