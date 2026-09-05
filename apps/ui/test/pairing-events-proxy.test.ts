@@ -93,6 +93,23 @@ describe("UI pairing-events session bridge", () => {
     expect(await forwarded?.json()).toEqual({});
   });
 
+  it("forwards an MCP display-name update only through the private session bridge", async () => {
+    let forwarded: Request | undefined;
+    const response = await proxyUiMutation(
+      new Request("https://ui.test/api/mcp-grants/grant%2Fa/display-name", {
+        method: "PATCH",
+        headers: { cookie: "cg_session=opaque; cg_csrf=proof; other=no", "x-csrf-token": "proof", authorization: "do-not-forward" },
+        body: JSON.stringify({ displayName: "My MCP" }),
+      }),
+      { API: { fetch: async (request: Request) => { forwarded = request; return Response.json({ displayName: "My MCP" }); } } } as unknown as Pick<Env, "API">,
+      "/_internal/ui/mcp-grants/grant%2Fa/display-name",
+    );
+    expect(response.status).toBe(200);
+    expect(forwarded?.url).toBe("https://chat-gateway-api.internal/_internal/ui/mcp-grants/grant%2Fa/display-name");
+    expect(forwarded?.headers.get("authorization")).toBeNull();
+    expect(await forwarded?.json()).toEqual({ displayName: "My MCP" });
+  });
+
   it("forwards only the session cookie for owner-only inbox reads", async () => {
     let forwarded: Request | undefined;
     const response = await proxyUiRead(

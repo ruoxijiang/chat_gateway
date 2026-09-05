@@ -6,6 +6,7 @@ import { collectAdminPages } from "/admin-pagination.js";
 import { applicationRoute, isClientRoutableUrl, isPlainPrimaryClick, navigationItems } from "/navigation.js";
 import { inboxMessageView } from "/inbox-view.js";
 import { adminClientMetadataView } from "/admin-client-metadata.js";
+import { consentPermissionView } from "/consent-view.js";
 
 /* The deliberately small UI for the Phase-7 session and consent routes.
  * Dynamic values always use textContent (not HTML interpolation): OAuth
@@ -489,7 +490,28 @@ async function renderMcpApps() {
     for (const grant of grants) {
       const card = make("article"); card.className = "client-card elevated";
       const connections = grant.clients.map((client) => client.label || `${client.platform} connection`).join(", ") || "none";
-      card.append(make("h2", grant.application.name), make("p", `Permissions: ${grant.scopes.join(", ") || "none"}`), make("p", `Connections: ${connections}`));
+      const title = make("h2", grant.application.displayName || grant.application.name);
+      const reportedName = make("p", `Reported by MCP client: ${grant.application.name}`); reportedName.className = "muted";
+      card.append(title, reportedName, make("p", `Permissions: ${grant.scopes.join(", ") || "none"}`), make("p", `Connections: ${connections}`));
+      const nameForm = make("form"); nameForm.className = "compact-form";
+      const nameLabel = make("label", "Your name for this MCP app (optional)");
+      const nameInput = make("input"); nameInput.maxLength = 128; nameInput.value = grant.application.displayName || ""; nameInput.autocomplete = "off";
+      const saveName = make("button", "Save name"); saveName.type = "submit";
+      const nameResult = make("p"); nameResult.className = "muted";
+      nameLabel.append(nameInput); nameForm.append(nameLabel, saveName, nameResult);
+      nameForm.addEventListener("submit", async (event) => {
+        event.preventDefault(); saveName.disabled = true; nameResult.textContent = "";
+        try {
+          const updated = await json(await fetch(`/api/mcp-grants/${encodeURIComponent(grant.grantId)}/display-name`, {
+            method: "PATCH", headers: { "content-type": "application/json", "x-csrf-token": cookie("cg_csrf") || "" }, body: JSON.stringify({ displayName: nameInput.value }),
+          }));
+          title.textContent = updated.displayName || grant.application.name;
+          nameInput.value = updated.displayName || "";
+          nameResult.textContent = updated.displayName ? "Name saved." : "Custom name cleared.";
+        } catch (cause) { nameResult.textContent = cause instanceof Error ? cause.message : "The name could not be saved."; }
+        finally { saveName.disabled = false; }
+      });
+      card.append(nameForm);
       const revoke = make("button", "Revoke access"); revoke.type = "button"; revoke.className = "destructive-button";
       revoke.addEventListener("click", async () => {
         if (!confirm(`Revoke ${grant.application.name}'s access?`)) return;
@@ -558,19 +580,22 @@ async function renderConsent() {
   panel.append(make("h1", "Approve access"), make("p", `${request.oauth_client.name} is requesting access to the clients you select below.`));
   panel.append(make("p", "Each checked client is granted individually. Clients you add later are never included automatically."));
   const selectedClients = new Set(request.preselected_client_ids || []);
-  const selectedScopes = new Set(request.requested_scopes || []);
+  const permissionView = consentPermissionView(request.requested_scopes || []);
+  const selectedScopes = new Set(permissionView.permissions.map((scope) => scope.id));
   const clients = (request.selectable_clients || []).map((client) => ({
     id: client.id,
     label: client.label || `${client.platform} client`,
     detail: client.id,
   }));
-  const scopes = (request.requested_scopes || []).map((scope) => ({ id: scope, label: scope, detail: "Requested permission" }));
   const form = make("form");
-  form.append(selection("Clients", clients, selectedClients, "client"), selection("Permissions", scopes, selectedScopes, "scope"));
+  const permissions = selection("Permissions", permissionView.permissions, selectedScopes, "scope");
+  if (!permissionView.canApprove) permissions.append(make("p", permissionView.emptyMessage));
+  form.append(selection("Clients", clients, selectedClients, "client"), permissions);
   const error = make("p"); error.hidden = true;
   const actions = make("div"); actions.className = "actions";
   const deny = make("button", "Deny"); deny.type = "button";
   const approve = make("button", "Approve selected clients"); approve.type = "submit";
+  if (!permissionView.canApprove) approve.disabled = true;
   actions.append(deny, approve); form.append(error, actions);
   async function decide(approved) {
     error.hidden = true; approve.disabled = true; deny.disabled = true;

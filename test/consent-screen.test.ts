@@ -20,6 +20,11 @@ describe("T7.5 consent screen", () => {
     expect(consentApp).not.toContain("selectAll");
   });
 
+  it("does not make a zero-scope consent request approvable", () => {
+    expect(consentApp).toContain("consentPermissionView(request.requested_scopes || [])");
+    expect(consentApp).toContain("if (!permissionView.canApprove) approve.disabled = true");
+  });
+
   it("keeps login continuation same-origin even for browser backslash URL parsing", () => {
     // WHATWG treats `/\\evil.example` as a network-path reference. The
     // continuation must therefore be resolved and origin-checked, not merely

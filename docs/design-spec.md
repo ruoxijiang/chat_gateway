@@ -464,6 +464,13 @@ Two distinct auth layers — do not conflate them:
      single scope that bundles read + send, so a token that can read
      history can't necessarily also send as that user;
 
+     The consent screen shows only this exact requested subset. It never
+     guesses, adds, or silently defaults permissions on an MCP client's
+     behalf. An authorization request with no supported gateway scopes is
+     shown as a clear non-approvable error: it could otherwise create a token
+     that cannot access any gateway capability. The MCP client must request
+     the needed documented scopes and restart authorization.
+
      **Correction from an earlier draft (C1.2, 2026-08-17):** `clients:manage`
      is new. C1.2's route registry needed to gate `POST /v1/clients`
      (register/pair), `DELETE /v1/clients/{id}` (disconnect), and
@@ -643,7 +650,10 @@ what's allowed.
   WeChat-specific fields from §5), `conversations` (includes
   `context_token` where the platform needs one), `messages` (metadata
   only, `idempotency_key` column, unique-constrained per client), `contacts_cache`,
-  `oauth_clients`, `oauth_grants` (enumerated client-ID scope, §7),
+  `oauth_clients`, `oauth_grants` (enumerated client-ID scope, §7), and
+  `oauth_client_user_preferences` (an optional owner-controlled display name
+  keyed by user + OAuth-client ID, intentionally separate from provider-
+  reported OAuth-client metadata),
   `audit_log` (append-only; logs every admin `admin:content` access
   **and** every third-party-client read of message content — not just
   admin activity, since a compromised OAuth client exfiltrating one
@@ -684,6 +694,13 @@ what's allowed.
   `health_updated_at`, with distinct never/unknown states; a health update is
   never presented as a successful poll. No message composer is required in v1
   — sending remains an API/MCP capability.
+- **Connected MCP apps:** each active grant shows the MCP client's reported
+  OAuth name and can optionally have an owner-controlled display name. The
+  display name is private to that gateway user, survives re-consent for the
+  same OAuth-client ID, and does not modify provider registration metadata or
+  affect authorization. A consent screen lists only the scopes requested in
+  that authorization request; a missing supported scope set is explained and
+  cannot be approved rather than becoming a zero-capability grant.
 - **Application shell and responsiveness:** the static UI is a true
   client-routed SPA after the initial asset load: Dashboard, Inbox, Connected
   MCP apps, Account, and permitted Admin navigation update browser history and

@@ -123,6 +123,9 @@ async function handleConsentDecision(
     return error("invalid_request", { message: "scopes must be requested OAuth scopes" });
   }
   const scopes = requested as Scope[];
+  if (scopes.length === 0) {
+    return error("invalid_request", { message: "approval requires one or more requested OAuth scopes" });
+  }
   if (scopes.some((scope) => scope.startsWith("admin:")) && !(await isAdmin(env.DB, userId))) {
     // A session proves who is approving, not that the session holder may
     // delegate cross-user admin access. The admin-only scope boundary is

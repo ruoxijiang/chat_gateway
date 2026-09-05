@@ -3,7 +3,7 @@ import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 
 describe("migrations smoke", () => {
-  it("applied all 15 tables from contracts/schema.sql", async () => {
+  it("applied all 16 tables from contracts/schema.sql", async () => {
     const { results } = await env.DB.prepare(
       "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'd1_%' AND name NOT LIKE '_cf_%' ORDER BY name",
     ).all<{ name: string }>();
@@ -16,6 +16,7 @@ describe("migrations smoke", () => {
       "contacts_cache",
       "conversations",
       "messages",
+      "oauth_client_user_preferences",
       "oauth_clients",
       "oauth_grant_clients",
       "oauth_grants",
@@ -47,6 +48,7 @@ describe("migrations smoke", () => {
       { name: "0009_alert_deliveries.sql" },
       { name: "0010_management_user_lifecycle.sql" },
       { name: "0011_wechat_direct_reply_identity.sql" },
+      { name: "0012_oauth_client_user_preferences.sql" },
     ]);
   });
 });

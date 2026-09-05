@@ -426,6 +426,12 @@ export default {
         return jsonError(404, buildApiError("not_found", {}).body);
       }
     }
+    const grantDisplayNameMatch = /^\/api\/mcp-grants\/([^/]+)\/display-name$/.exec(url.pathname);
+    if (grantDisplayNameMatch && request.method === "PATCH") {
+      try { return proxyUiMutation(request, env, `/_internal/ui/mcp-grants/${encodeURIComponent(decodeURIComponent(grantDisplayNameMatch[1]!))}/display-name`); } catch {
+        return jsonError(404, buildApiError("not_found", {}).body);
+      }
+    }
     if (url.pathname === "/api/users") {
       if (request.method === "GET") return proxyUiRead(request, env, "/_internal/ui/users");
       if (request.method === "POST") return proxyUiMutation(request, env, "/_internal/ui/users");

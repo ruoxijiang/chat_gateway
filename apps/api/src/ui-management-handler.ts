@@ -5,7 +5,7 @@ import {
   createManagedUser, deactivateManagedUser, reactivateManagedUser,
   resetManagedUserPassword,
 } from "@chat-gateway/core/auth";
-import { INLINE_ATTACHMENT_CONTENT_TYPES, PRIVATE_ATTACHMENT_HEADERS } from "@chat-gateway/contracts/ui-management";
+import { INLINE_ATTACHMENT_CONTENT_TYPES, normalizeOptionalClientLabel, PRIVATE_ATTACHMENT_HEADERS } from "@chat-gateway/contracts/ui-management";
 import { buildApiError } from "@chat-gateway/core";
 import { clientSessionStub, jsonError, resolveSessionOwner } from "./router.js";
 import { requireUiCsrf } from "./ui-csrf.js";
@@ -54,11 +54,15 @@ export async function handleUiManagement(request: Request, env: Env, path: strin
     const owner = await session(request, env); if (owner instanceof Response) return owner;
     const grants = await env.DB.prepare(
       `SELECT oauth_grants.id, oauth_grants.scopes, oauth_grants.created_at,
-              oauth_clients.id AS application_id, oauth_clients.name AS application_name
+              oauth_clients.id AS application_id, oauth_clients.name AS application_name,
+              oauth_client_user_preferences.display_name AS display_name
          FROM oauth_grants JOIN oauth_clients ON oauth_clients.id = oauth_grants.oauth_client_id
+         LEFT JOIN oauth_client_user_preferences
+           ON oauth_client_user_preferences.user_id = oauth_grants.user_id
+          AND oauth_client_user_preferences.oauth_client_id = oauth_grants.oauth_client_id
         WHERE oauth_grants.user_id = ? AND oauth_grants.revoked_at IS NULL
         ORDER BY oauth_grants.created_at DESC, oauth_grants.id DESC`,
-    ).bind(owner.userId).all<{ id: string; scopes: string; created_at: number; application_id: string; application_name: string }>();
+    ).bind(owner.userId).all<{ id: string; scopes: string; created_at: number; application_id: string; application_name: string; display_name: string | null }>();
     const clientRows = await env.DB.prepare(
       `SELECT oauth_grant_clients.grant_id, clients.id, clients.label, clients.platform
          FROM oauth_grant_clients
@@ -68,8 +72,34 @@ export async function handleUiManagement(request: Request, env: Env, path: strin
     ).bind(owner.userId, owner.userId).all<{ grant_id: string; id: string; label: string | null; platform: string }>();
     return Response.json(grants.results.map((grant) => {
       const clients = clientRows.results.filter((row) => row.grant_id === grant.id).map(({ id, label, platform }) => ({ id, label, platform }));
-      return { grantId: grant.id, application: { id: grant.application_id, name: grant.application_name }, scopes: JSON.parse(grant.scopes), clientIds: clients.map((client) => client.id), clients, createdAt: grant.created_at };
+      return { grantId: grant.id, application: { id: grant.application_id, name: grant.application_name, displayName: grant.display_name }, scopes: JSON.parse(grant.scopes), clientIds: clients.map((client) => client.id), clients, createdAt: grant.created_at };
     }));
+  }
+  const displayNameMatch = /^\/_internal\/ui\/mcp-grants\/([^/]+)\/display-name$/.exec(path);
+  if (displayNameMatch && request.method === "PATCH") {
+    const csrf = mutationAllowed(request); if (csrf) return csrf;
+    const owner = await session(request, env); if (owner instanceof Response) return owner;
+    let body: { displayName?: unknown };
+    try { body = await request.json(); } catch { return jsonError(400, buildApiError("invalid_request", {}).body); }
+    if (typeof body.displayName !== "string" && body.displayName !== null) return jsonError(400, buildApiError("invalid_request", {}).body);
+    const grantId = decodeURIComponent(displayNameMatch[1]!);
+    const grant = await env.DB.prepare("SELECT oauth_client_id FROM oauth_grants WHERE id = ? AND user_id = ? AND revoked_at IS NULL")
+      .bind(grantId, owner.userId).first<{ oauth_client_id: string }>();
+    if (!grant) return jsonError(404, buildApiError("not_found", {}).body);
+    let displayName: string | null;
+    try { displayName = normalizeOptionalClientLabel(body.displayName ?? undefined); } catch {
+      return jsonError(400, buildApiError("invalid_request", { message: "displayName must be blank or 1–128 Unicode scalar values" }).body);
+    }
+    if (displayName === null) {
+      await env.DB.prepare("DELETE FROM oauth_client_user_preferences WHERE user_id = ? AND oauth_client_id = ?").bind(owner.userId, grant.oauth_client_id).run();
+    } else {
+      await env.DB.prepare(
+        `INSERT INTO oauth_client_user_preferences (user_id, oauth_client_id, display_name, updated_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(user_id, oauth_client_id) DO UPDATE SET display_name = excluded.display_name, updated_at = excluded.updated_at`,
+      ).bind(owner.userId, grant.oauth_client_id, displayName, Date.now()).run();
+    }
+    return Response.json({ displayName });
   }
   const grantMatch = /^\/_internal\/ui\/mcp-grants\/([^/]+)$/.exec(path);
   if (grantMatch && request.method === "DELETE") {

@@ -1857,6 +1857,27 @@ route, or client-side authorization decision.
   a manual staging viewport smoke pass.
 - **Depends on:** T14.6.
 
+### T15.2 [BUILD] MCP consent clarity and owner display names
+- **Tests first:** consent tests prove every requested supported scope is
+  rendered and selectable, while an empty supported-scope request has a clear
+  non-approvable explanation and cannot mint a zero-capability grant. Private
+  management-route tests prove an authenticated owner can set, replace, or
+  clear only their own optional display name; the reported OAuth client name,
+  provider grant, and authorization scope are unchanged. Migration tests cover
+  the per-user preference relation.
+- **Implementation:** retain OAuth's client-requested scope boundary—never
+  infer scopes—but present its empty case explicitly. Add a D1 preference
+  relation keyed by `{user_id, oauth_client_id}`, and a CSRF-protected private
+  UI bridge for owner display-name updates. Connected MCP apps shows the
+  reported name alongside an editable optional owner name; re-consent retains
+  the preference for the same OAuth client ID.
+- **Done when:** a consent page cannot silently produce an empty-scope grant;
+  requested permissions remain visible and individually narrowable; an owner
+  can name, rename, and clear only their own MCP-app display name without
+  changing the client-reported identity or any grant authorization; migration,
+  API/UI, type, and drift checks pass.
+- **Depends on:** T15.1, T7.5, T14.3.
+
 ---
 
 ## 5. Sequencing summary

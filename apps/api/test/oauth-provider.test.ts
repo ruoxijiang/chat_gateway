@@ -163,6 +163,28 @@ describe("T7.3 OAuth 2.1 authorization server", () => {
     expect(grants.results).toEqual([]);
   });
 
+  it("T15.2 never mints a zero-capability grant when the consent request has no gateway scopes", async () => {
+    const userId = crypto.randomUUID(), now = Date.now(), password = "empty scope password", email = `${userId}@example.test`;
+    await env.DB.prepare("INSERT INTO users (id, email, is_admin, password_hash, created_at, updated_at) VALUES (?, ?, 0, ?, ?, ?)")
+      .bind(userId, email, await hashPassword(password), now, now).run();
+    const selectedId = crypto.randomUUID();
+    await insertClient(env.DB, { id: selectedId, user_id: userId, platform: "wechat", status: "pairing", label: null, credential_blob: null, key_id: null, ilink_bot_id: null, ilink_user_id: null, base_url: null, get_updates_buf: null, allow_from: "[]", last_successful_poll_at: null, consecutive_failures: 0, last_error_code: null, health_updated_at: null, created_at: now, updated_at: now });
+    const session = await new KvSessionProvider(env.SESSIONS, env.DB).authenticate({ email, password });
+    const client = await createPublicClient();
+    const redirect = await SELF.fetch(authorizeRequest(client.clientId, "empty-scope-verifier", { scope: "", code_challenge: await s256("empty-scope-verifier") }), { redirect: "manual" });
+    expect(redirect.status).toBe(302);
+    const consentId = new URL(redirect.headers.get("location")!).searchParams.get("consent_id")!;
+    const preview = await SELF.fetch(`${ORIGIN}/_internal/consent?consent_id=${consentId}`, { headers: { cookie: `cg_session=${session.sessionId}` } });
+    await expect(preview.json()).resolves.toMatchObject({ requested_scopes: [] });
+    const rejected = await SELF.fetch(`${ORIGIN}/_internal/consent`, {
+      method: "POST", headers: { cookie: `cg_session=${session.sessionId}`, "content-type": "application/json" },
+      body: JSON.stringify({ consent_id: consentId, approved: true, client_ids: [selectedId], scopes: [] }),
+    });
+    expect(rejected.status).toBe(400);
+    await expect(rejected.json()).resolves.toMatchObject({ error: { code: "invalid_request" } });
+    expect((await env.DB.prepare("SELECT id FROM oauth_grants WHERE oauth_client_id = ? AND user_id = ?").bind(client.clientId, userId).all()).results).toEqual([]);
+  });
+
   it("T7.5 consumes one consent decision exactly once under concurrent approval", async () => {
     const userId = crypto.randomUUID();
     const now = Date.now();

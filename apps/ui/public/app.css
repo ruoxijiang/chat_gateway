@@ -74,6 +74,8 @@ legend { color: var(--md-on-surface-variant); font-weight: 700; padding: 0 .4rem
 .admin-client-details > section { border-top: 1px solid color-mix(in srgb, var(--md-outline) 24%, transparent); padding-top: 1rem; }
 img { max-width: 100%; }
 form { max-width: 40rem; }
+.compact-form { margin-top: 1rem; }
+.compact-form > label { margin-bottom: .65rem; }
 form > button { margin-top: .5rem; }
 @media (max-width: 42rem) {
   body { background: var(--md-surface); }

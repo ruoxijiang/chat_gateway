@@ -347,6 +347,17 @@ CREATE TABLE oauth_grants (
 
 CREATE INDEX idx_oauth_grants_user_id ON oauth_grants(user_id);
 
+-- T15.2: client-reported OAuth metadata remains globally shared in
+-- oauth_clients. An optional display name belongs only to one gateway user
+-- and remains available across that user's re-consent for the same client ID.
+CREATE TABLE oauth_client_user_preferences (
+  user_id         TEXT NOT NULL REFERENCES users(id),
+  oauth_client_id TEXT NOT NULL REFERENCES oauth_clients(id),
+  display_name    TEXT NOT NULL,
+  updated_at      INTEGER NOT NULL,
+  PRIMARY KEY (user_id, oauth_client_id)
+);
+
 -- The §7 enumerated-Client-ID set, as a real relation — queryable and
 -- individually revocable per client, not a JSON blob on oauth_grants. A
 -- grant does NOT implicitly extend to clients added later (§7); adding a

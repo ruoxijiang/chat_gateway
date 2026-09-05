@@ -44,4 +44,9 @@ describe("route drift: apps/ui's hand-matched routes vs. contracts/auth.ts's ROU
       expect(response.status).not.toBe(404);
     });
   }
+
+  it("routes the private MCP display-name mutation instead of falling through to static assets", async () => {
+    const response = await SELF.fetch("https://example.com/api/mcp-grants/opaque/display-name", { method: "PATCH" });
+    expect(response.status).not.toBe(404);
+  });
 });
