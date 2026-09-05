@@ -45,15 +45,16 @@ describe("chat-gateway MCP server (T9.1)", () => {
       resource: "https://example.com",
       authorization_servers: ["https://api.example.com"],
       bearer_methods_supported: ["header"],
+      scopes_supported: ["clients:read", "messages:read", "messages:send", "media:write"],
     });
   });
 
-  it("challenges anonymous MCP protocol requests with its OAuth metadata URL", async () => {
+  it("challenges anonymous MCP protocol requests with its OAuth metadata URL and tool scopes", async () => {
     const response = await SELF.fetch(mcpRequest("tools/list"));
 
     expect(response.status).toBe(401);
     expect(response.headers.get("WWW-Authenticate")).toBe(
-      'Bearer resource_metadata="https://example.com/.well-known/oauth-protected-resource"',
+      'Bearer resource_metadata="https://example.com/.well-known/oauth-protected-resource", scope="clients:read messages:read messages:send media:write"',
     );
     expect(await response.json()).toEqual({ error: "unauthenticated" });
   });

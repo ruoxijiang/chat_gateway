@@ -6,7 +6,7 @@ import {
   originValidationResponse,
   type JsonSchemaType,
 } from "@modelcontextprotocol/server";
-import { TOOLS, type JsonSchemaObject } from "@chat-gateway/contracts/mcp-tools";
+import { MCP_DISCOVERABLE_SCOPES, TOOLS, type JsonSchemaObject } from "@chat-gateway/contracts/mcp-tools";
 
 interface McpEnv {
   // The sole operational binding. The API Worker owns authentication,
@@ -49,17 +49,19 @@ function protectedResourceMetadataResponse(request: Request, env: McpEnv): Respo
     resource: url.origin,
     authorization_servers: [env.OAUTH_AUTHORIZATION_SERVER],
     bearer_methods_supported: ["header"],
+    scopes_supported: MCP_DISCOVERABLE_SCOPES,
   });
 }
 
 function oauthAuthenticationRequiredResponse(request: Request): Response {
   const metadataUrl = new URL("/.well-known/oauth-protected-resource", request.url);
+  const scope = MCP_DISCOVERABLE_SCOPES.join(" ");
   return Response.json(
     { error: "unauthenticated" },
     {
       status: 401,
       headers: {
-        "WWW-Authenticate": `Bearer resource_metadata="${metadataUrl}"`,
+        "WWW-Authenticate": `Bearer resource_metadata="${metadataUrl}", scope="${scope}"`,
       },
     },
   );

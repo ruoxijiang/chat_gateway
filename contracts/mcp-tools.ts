@@ -782,6 +782,16 @@ export const TOOLS = [
   LIST_CONTACTS_TOOL,
 ] as const satisfies readonly McpToolDefinition[];
 
+/**
+ * OAuth scopes discoverable from the MCP protected resource. Keep this
+ * derived from the exposed tools rather than the authorization server's full
+ * scope catalogue: connection management and cross-user administration have
+ * no MCP tool and must not be requested merely by connecting an MCP client.
+ */
+export const MCP_DISCOVERABLE_SCOPES = Object.freeze(
+  [...new Set(TOOLS.map((tool) => tool.scope))],
+);
+
 // ============================================================================
 // §12. The documented exclusion note implementation-plan.md's C1.6
 //      "Contains" line asks for verbatim: "a documented note that §9's

@@ -1892,6 +1892,21 @@ route, or client-side authorization decision.
   checks pass.
 - **Depends on:** T15.1, T7.5.
 
+### T15.4 [BUILD] MCP OAuth scope discovery
+- **Tests first:** MCP discovery tests prove protected-resource metadata and
+  the first bearer challenge advertise exactly the scopes required by the
+  exposed MCP tool surface, excluding connection-management and admin scopes.
+- **Implementation:** derive the MCP resource's discoverable scope set from
+  the typed tool contract, expose it as `scopes_supported` in protected-resource
+  metadata, and include the same set in the initial `WWW-Authenticate`
+  challenge. The API remains the sole OAuth authority and consent still grants
+  only explicitly requested scopes.
+- **Done when:** a standards-conforming general-purpose MCP client can discover
+  and request the visible non-admin tool permissions; no management/admin
+  capability is advertised or implicitly granted; MCP, API, type, and drift
+  checks pass and the reviewed change is deployed to staging.
+- **Depends on:** T9.1, T9.2, T15.2.
+
 ---
 
 ## 5. Sequencing summary

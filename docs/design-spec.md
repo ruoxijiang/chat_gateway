@@ -641,7 +641,19 @@ admin/management ones that don't make sense as agent tools initially:
 `list_clients`, `list_conversations`, `list_messages`, `send_message`,
 `upload_media`, `list_contacts`. Each tool call carries the caller's
 OAuth token through to the API Worker; the MCP layer does not decide
-what's allowed.
+what’s allowed.
+
+**MCP OAuth scope discovery:** the MCP Worker is the protected resource and
+advertises the exact non-admin scopes needed by its six tools:
+`clients:read`, `messages:read`, `messages:send`, and `media:write`. It
+includes that same set in protected-resource metadata and the initial bearer
+challenge, so a general-purpose MCP client can request visible permissions
+without domain-specific configuration. `clients:manage`, `admin:metadata`,
+and `admin:content` are deliberately absent: none maps to an MCP tool and
+they must never be requested merely by connecting an MCP client. This is
+resource discovery, not a server-side default or elevation—the OAuth client
+still explicitly requests the advertised scopes and the user sees and approves
+them on consent.
 
 ## 10. Storage
 

@@ -39,6 +39,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { routeScopeEntry } from "./auth.js";
 import {
+  MCP_DISCOVERABLE_SCOPES,
   TOOLS,
   MCP_SURFACE_EXCLUSIONS,
   type JsonSchemaObject,
@@ -135,6 +136,14 @@ describe("C1.6 — endpoint/scope annotations", () => {
       expect(entry.scopes).toEqual([tool.scope]);
     });
   }
+
+  it("derives the MCP discoverable OAuth scopes from the exposed tools only", () => {
+    expect(MCP_DISCOVERABLE_SCOPES).toEqual(["clients:read", "messages:read", "messages:send", "media:write"]);
+    expect(MCP_DISCOVERABLE_SCOPES).toEqual([...new Set(TOOLS.map((tool) => tool.scope))]);
+    expect(MCP_DISCOVERABLE_SCOPES).not.toContain("clients:manage");
+    expect(MCP_DISCOVERABLE_SCOPES).not.toContain("admin:metadata");
+    expect(MCP_DISCOVERABLE_SCOPES).not.toContain("admin:content");
+  });
 });
 
 // ---------------------------------------------------------------------------
