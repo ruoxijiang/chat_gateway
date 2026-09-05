@@ -2537,7 +2537,7 @@ components:
       description: >-
         What §7's consent screen renders. `selectable_clients` is the point:
         the user grants named clients, not "this account".
-      required: [consent_id, oauth_client, requested_scopes, selectable_clients, preselected_client_ids]
+      required: [consent_id, oauth_client, requested_scopes, selectable_clients, preselected_client_ids, owner_display_name]
       properties:
         consent_id:
           type: string
@@ -2564,6 +2564,12 @@ components:
             offers an account-wide or future-client option.
           items:
             type: string
+        owner_display_name:
+          type: [string, 'null']
+          description: >-
+            The signed-in owner's optional private name for this OAuth client.
+            It is prefilled into consent but is not OAuth client metadata and
+            is visible only to that owner.
 
     ConsentClient:
       type: object
@@ -2610,6 +2616,12 @@ components:
             not granted; a scope not originally requested is `400`.
           items:
             $ref: '#/components/schemas/Scope'
+        display_name:
+          type: [string, 'null']
+          description: >-
+            Optional private owner name to save only when approval succeeds.
+            Blank or null clears an existing name; omission leaves it
+            unchanged. It never changes provider-reported OAuth metadata.
 
     ConsentResult:
       type: object

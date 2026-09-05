@@ -117,7 +117,7 @@ describe("T7.3 OAuth 2.1 authorization server", () => {
     }));
     expect(selectable).not.toHaveProperty("credential_blob");
     expect(selectable).not.toHaveProperty("key_id");
-    const decision = await SELF.fetch(`${ORIGIN}/_internal/consent`, { method: "POST", headers, body: JSON.stringify({ consent_id: consentId, approved: true, client_ids: [selectedId] }) });
+    const decision = await SELF.fetch(`${ORIGIN}/_internal/consent`, { method: "POST", headers, body: JSON.stringify({ consent_id: consentId, approved: true, client_ids: [selectedId], display_name: "  My Claude WeChat helper  " }) });
     expect(decision.status).toBe(200);
     const result = await decision.json() as {
       redirect_to: string;
@@ -134,6 +134,9 @@ describe("T7.3 OAuth 2.1 authorization server", () => {
     }));
     const rows = await env.DB.prepare("SELECT client_id FROM oauth_grant_clients WHERE grant_id = ? ORDER BY client_id").bind(result.grant.id).all<{ client_id: string }>();
     expect(rows.results).toEqual([{ client_id: selectedId }]);
+    const preference = await env.DB.prepare("SELECT display_name FROM oauth_client_user_preferences WHERE user_id = ? AND oauth_client_id = ?")
+      .bind(userId, client.clientId).first<{ display_name: string }>();
+    expect(preference).toEqual({ display_name: "My Claude WeChat helper" });
   });
 
   it("T7.5 rejects an administrator-only scope approved by a normal user", async () => {
@@ -161,6 +164,32 @@ describe("T7.3 OAuth 2.1 authorization server", () => {
     await expect(rejected.json()).resolves.toMatchObject({ error: { code: "insufficient_scope" } });
     const grants = await env.DB.prepare("SELECT id FROM oauth_grants WHERE oauth_client_id = ? AND user_id = ?").bind(client.clientId, userId).all();
     expect(grants.results).toEqual([]);
+  });
+
+  it("T15.5 never saves a personal name on denial or invalid approval", async () => {
+    const userId = crypto.randomUUID(), now = Date.now(), password = "consent-name validation password", email = `${userId}@example.test`;
+    await env.DB.prepare("INSERT INTO users (id, email, is_admin, password_hash, created_at, updated_at) VALUES (?, ?, 0, ?, ?, ?)")
+      .bind(userId, email, await hashPassword(password), now, now).run();
+    const selectedId = crypto.randomUUID();
+    await insertClient(env.DB, { id: selectedId, user_id: userId, platform: "wechat", status: "pairing", label: null, credential_blob: null, key_id: null, ilink_bot_id: null, ilink_user_id: null, base_url: null, get_updates_buf: null, allow_from: "[]", last_successful_poll_at: null, consecutive_failures: 0, last_error_code: null, health_updated_at: null, created_at: now, updated_at: now });
+    const session = await new KvSessionProvider(env.SESSIONS, env.DB).authenticate({ email, password });
+    const client = await createPublicClient();
+    const headers = { cookie: `cg_session=${session.sessionId}`, "content-type": "application/json" };
+    const createConsent = async (verifier: string) => {
+      const redirect = await SELF.fetch(authorizeRequest(client.clientId, verifier, { code_challenge: await s256(verifier) }), { redirect: "manual" });
+      return new URL(redirect.headers.get("location")!).searchParams.get("consent_id")!;
+    };
+    const denied = await SELF.fetch(`${ORIGIN}/_internal/consent`, {
+      method: "POST", headers, body: JSON.stringify({ consent_id: await createConsent("denied-name-verifier"), approved: false, display_name: "Do not save" }),
+    });
+    expect(denied.status).toBe(200);
+    const invalid = await SELF.fetch(`${ORIGIN}/_internal/consent`, {
+      method: "POST", headers, body: JSON.stringify({ consent_id: await createConsent("invalid-name-verifier"), approved: true, client_ids: [selectedId], display_name: "x".repeat(129) }),
+    });
+    expect(invalid.status).toBe(400);
+    const preference = await env.DB.prepare("SELECT display_name FROM oauth_client_user_preferences WHERE user_id = ? AND oauth_client_id = ?")
+      .bind(userId, client.clientId).first<{ display_name: string }>();
+    expect(preference).toBeNull();
   });
 
   it("T15.2 never mints a zero-capability grant when the consent request has no gateway scopes", async () => {
@@ -288,22 +317,23 @@ describe("T7.3 OAuth 2.1 authorization server", () => {
     const session = await new KvSessionProvider(env.SESSIONS, env.DB).authenticate({ email, password });
     const client = await createPublicClient();
     const headers = { cookie: `cg_session=${session.sessionId}`, "content-type": "application/json" };
-    const approve = async (verifier: string, clientIds: string[]) => {
+    const approve = async (verifier: string, clientIds: string[], displayName?: string) => {
       const redirect = await SELF.fetch(authorizeRequest(client.clientId, verifier, { code_challenge: await s256(verifier) }), { redirect: "manual" });
       const consentId = new URL(redirect.headers.get("location")!).searchParams.get("consent_id")!;
       const decision = await SELF.fetch(`${ORIGIN}/_internal/consent`, {
-        method: "POST", headers, body: JSON.stringify({ consent_id: consentId, approved: true, client_ids: clientIds }),
+        method: "POST", headers, body: JSON.stringify({ consent_id: consentId, approved: true, client_ids: clientIds, ...(displayName === undefined ? {} : { display_name: displayName }) }),
       });
       expect(decision.status).toBe(200);
       return (await decision.json()) as { grant: { id: string } };
     };
-    const first = await approve("first-grant-verifier", [firstId]);
+    const first = await approve("first-grant-verifier", [firstId], "Existing personal name");
     const previewRedirect = await SELF.fetch(authorizeRequest(client.clientId, "preview-replacement-verifier", { code_challenge: await s256("preview-replacement-verifier") }), { redirect: "manual" });
     const previewConsentId = new URL(previewRedirect.headers.get("location")!).searchParams.get("consent_id")!;
     const preview = await SELF.fetch(`${ORIGIN}/_internal/consent?consent_id=${previewConsentId}`, { headers });
     expect(preview.status).toBe(200);
-    const previewBody = await preview.json() as { preselected_client_ids: string[] };
+    const previewBody = await preview.json() as { preselected_client_ids: string[]; owner_display_name: string | null };
     expect(previewBody.preselected_client_ids).toEqual([firstId]);
+    expect(previewBody.owner_display_name).toBe("Existing personal name");
     // The second request is a preview only. Its opaque id is never approved;
     // create the actual replacement below so the terminal-id rule is also
     // exercised on a fresh request.
@@ -316,6 +346,9 @@ describe("T7.3 OAuth 2.1 authorization server", () => {
     ]));
     const selected = await env.DB.prepare("SELECT client_id FROM oauth_grant_clients WHERE grant_id = ?").bind(replacement.grant.id).all<{ client_id: string }>();
     expect(selected.results).toEqual([{ client_id: addedId }]);
+    const preference = await env.DB.prepare("SELECT display_name FROM oauth_client_user_preferences WHERE user_id = ? AND oauth_client_id = ?")
+      .bind(userId, client.clientId).first<{ display_name: string }>();
+    expect(preference).toEqual({ display_name: "Existing personal name" });
   });
 
   it("T7.5 renders every owned client rather than silently dropping the 101st", async () => {

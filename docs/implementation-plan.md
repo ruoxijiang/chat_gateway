@@ -1907,6 +1907,22 @@ route, or client-side authorization decision.
   checks pass and the reviewed change is deployed to staging.
 - **Depends on:** T9.1, T9.2, T15.2.
 
+### T15.5 [BUILD] Name MCP apps during consent
+- **Tests first:** consent API/UI tests prove a user can enter a valid optional
+  personal name while approving an OAuth request; it becomes visible on the
+  resulting active grant, while denial, an invalid name, and an omitted name
+  do not create or alter a preference.
+- **Implementation:** add an owner-only existing-name projection to the
+  consent request, an optional normalized display-name field to an approved
+  decision, and a labelled consent-form input prefilled from that projection.
+  Persist the preference only in the successful grant transaction; retain the
+  Connected MCP apps editor for later rename or clear actions.
+- **Done when:** a new or re-authorized MCP app can be given a private personal
+  name at approval without modifying OAuth client metadata, scopes, selected
+  gateway clients, or the denial path; API/UI/contract/type/drift checks pass
+  and the reviewed change is deployed to staging.
+- **Depends on:** T15.2, T15.3.
+
 ---
 
 ## 5. Sequencing summary

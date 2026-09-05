@@ -710,9 +710,12 @@ them on consent.
   OAuth name and can optionally have an owner-controlled display name. The
   display name is private to that gateway user, survives re-consent for the
   same OAuth-client ID, and does not modify provider registration metadata or
-  affect authorization. A consent screen lists only the scopes requested in
-  that authorization request; a missing supported scope set is explained and
-  cannot be approved rather than becoming a zero-capability grant.
+  affect authorization. The consent form also offers this optional personal
+  name, prefilled from any existing value; it is persisted only with a
+  successful approval, never on denial, expiry, or a failed request. A consent
+  screen lists only the scopes requested in that authorization request; a
+  missing supported scope set is explained and cannot be approved rather than
+  becoming a zero-capability grant.
 - **Application shell and responsiveness:** the static UI is a true
   client-routed SPA after the initial asset load: Dashboard, Inbox, Connected
   MCP apps, Account, and permitted Admin navigation update browser history and

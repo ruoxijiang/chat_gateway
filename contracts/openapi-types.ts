@@ -910,6 +910,8 @@ export interface components {
             selectable_clients: components["schemas"]["ConsentClient"][];
             /** @description The active grant's exact previously-approved client IDs, if this OAuth client has one. This is deliberately an explicit enumerated set: the consent page checks only these individual rows and never offers an account-wide or future-client option. */
             preselected_client_ids: string[];
+            /** @description The signed-in owner's optional private name for this OAuth client. It is prefilled into consent but is not OAuth client metadata and is visible only to that owner. */
+            owner_display_name: string | null;
         };
         /** @description The deliberately minimal safe projection a consent checkbox needs. Live health, pairing handles, and all credential material are omitted: consent chooses an ownership-scoped client ID, it is not a client status dashboard. */
         ConsentClient: {
@@ -926,6 +928,8 @@ export interface components {
             client_ids?: string[];
             /** @description Optional narrowing of `requested_scopes`. Anything not listed is not granted; a scope not originally requested is `400`. */
             scopes?: components["schemas"]["Scope"][];
+            /** @description Optional private owner name to save only when approval succeeds. Blank or null clears an existing name; omission leaves it unchanged. It never changes provider-reported OAuth metadata. */
+            display_name?: string | null;
         };
         ConsentResult: {
             /**

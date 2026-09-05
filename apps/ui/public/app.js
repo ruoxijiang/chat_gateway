@@ -600,7 +600,10 @@ async function renderConsent(generation) {
   const form = make("form");
   const permissions = selection("Permissions", permissionView.permissions, selectedScopes, "scope");
   if (!permissionView.canApprove) permissions.append(make("p", permissionView.emptyMessage));
-  form.append(selection("Clients", clients, selectedClients, "client"), permissions);
+  const nameLabel = make("label", "Your name for this MCP app (optional)");
+  const nameInput = make("input"); nameInput.maxLength = 128; nameInput.value = request.owner_display_name || ""; nameInput.autocomplete = "off";
+  nameLabel.append(nameInput);
+  form.append(selection("Clients", clients, selectedClients, "client"), permissions, nameLabel);
   const error = make("p"); error.hidden = true;
   const actions = make("div"); actions.className = "actions";
   const deny = make("button", "Deny"); deny.type = "button";
@@ -615,7 +618,7 @@ async function renderConsent(generation) {
     const result = await json(await fetch("/consent", {
       method: "POST",
       headers: { "content-type": "application/json", "x-csrf-token": cookie("cg_csrf") || "" },
-      body: JSON.stringify({ consent_id: consentId, approved, ...(approved ? { client_ids: clientIds, scopes: grantedScopes } : {}) }),
+      body: JSON.stringify({ consent_id: consentId, approved, ...(approved ? { client_ids: clientIds, scopes: grantedScopes, display_name: nameInput.value } : {}) }),
     }));
     location.assign(result.redirect_to);
   }

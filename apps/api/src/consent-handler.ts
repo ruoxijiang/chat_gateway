@@ -4,6 +4,7 @@
 // clients, and the D1 grant mirror that API authorization can inspect.
 import { listClientsForUser, type ClientRow } from "@chat-gateway/core";
 import { ALL_SCOPES, type Scope } from "@chat-gateway/contracts/auth";
+import { normalizeOptionalClientLabel } from "@chat-gateway/contracts/ui-management";
 import type { components } from "@chat-gateway/contracts/openapi-types";
 import { buildApiError } from "@chat-gateway/core/errors";
 import { deletePendingConsent, getPendingConsent } from "./consent-store.js";
@@ -86,7 +87,7 @@ async function grantReplacementStub(env: Env, userId: string, clientId: string) 
 }
 
 async function handleConsentDecision(
-  body: { consent_id: string; approved: boolean; client_ids?: unknown; scopes?: unknown },
+  body: { consent_id: string; approved: boolean; client_ids?: unknown; scopes?: unknown; display_name?: unknown },
   userId: string,
   sessionVersion: number,
   env: Env,
@@ -132,6 +133,15 @@ async function handleConsentDecision(
     // enforced at consent time as well as later per-route authorization.
     return error("insufficient_scope", { message: "Only an administrator may grant admin scopes." });
   }
+  if (body.display_name !== undefined && body.display_name !== null && typeof body.display_name !== "string") {
+    return error("invalid_request", { message: "display_name must be a string or null" });
+  }
+  let displayName: string | null | undefined;
+  if (body.display_name !== undefined) {
+    try { displayName = normalizeOptionalClientLabel(body.display_name ?? undefined); } catch {
+      return error("invalid_request", { message: "display_name must be blank or 1–128 Unicode scalar values" });
+    }
+  }
 
   const client = await oauthApi(env).lookupClient(parsed.clientId);
   if (!client) return error("not_found");
@@ -167,6 +177,13 @@ async function handleConsentDecision(
     env.DB.prepare("INSERT INTO oauth_grants (id, oauth_client_id, user_id, session_version, scopes, created_at) VALUES (?, ?, ?, ?, ?, ?)")
       .bind(grantId, parsed.clientId, userId, sessionVersion, JSON.stringify(scopes), now),
     ...selectedClientIds.map((id) => env.DB.prepare("INSERT INTO oauth_grant_clients (grant_id, client_id) VALUES (?, ?)").bind(grantId, id)),
+    ...(displayName === undefined ? [] : displayName === null
+      ? [env.DB.prepare("DELETE FROM oauth_client_user_preferences WHERE user_id = ? AND oauth_client_id = ?").bind(userId, parsed.clientId)]
+      : [env.DB.prepare(
+        `INSERT INTO oauth_client_user_preferences (user_id, oauth_client_id, display_name, updated_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(user_id, oauth_client_id) DO UPDATE SET display_name = excluded.display_name, updated_at = excluded.updated_at`,
+      ).bind(userId, parsed.clientId, displayName, now)]),
   ]);
   await deletePendingConsent(env.OAUTH_KV, body.consent_id);
   const result: components["schemas"]["ConsentResult"] = {
@@ -205,7 +222,14 @@ export async function handleConsentInternal(request: Request, env: Env): Promise
          JOIN oauth_grant_clients ON oauth_grant_clients.grant_id = oauth_grants.id
          WHERE oauth_grants.oauth_client_id = ? AND oauth_grants.user_id = ? AND oauth_grants.revoked_at IS NULL`,
       ).bind(pending.clientId, session.userId).all<{ client_id: string }>(),
-      env.DB.prepare("SELECT created_at FROM oauth_clients WHERE id = ?").bind(pending.clientId).first<{ created_at: number }>(),
+      env.DB.prepare(
+        `SELECT oauth_clients.created_at, oauth_client_user_preferences.display_name
+           FROM oauth_clients
+           LEFT JOIN oauth_client_user_preferences
+             ON oauth_client_user_preferences.oauth_client_id = oauth_clients.id
+            AND oauth_client_user_preferences.user_id = ?
+          WHERE oauth_clients.id = ?`,
+      ).bind(session.userId, pending.clientId).first<{ created_at: number; display_name: string | null }>(),
     ]);
     const selectableClients = buildSelectableClients(clients);
     const oauthClientCreatedAt = mirroredClient?.created_at ?? (client.registrationDate === undefined
@@ -225,12 +249,13 @@ export async function handleConsentInternal(request: Request, env: Env): Promise
       requested_scopes: pending.requestedScopes.filter(isScope),
       selectable_clients: selectableClients,
       preselected_client_ids: currentGrantClients.results.map((row) => row.client_id),
+      owner_display_name: mirroredClient?.display_name ?? null,
     };
     return Response.json(result);
   }
 
   if (request.method !== "POST") return new Response("method not allowed", { status: 405 });
-  let body: { consent_id?: unknown; approved?: unknown; client_ids?: unknown; scopes?: unknown };
+  let body: { consent_id?: unknown; approved?: unknown; client_ids?: unknown; scopes?: unknown; display_name?: unknown };
   try {
     body = await request.json();
   } catch {
@@ -263,7 +288,7 @@ export async function handleConsentInternal(request: Request, env: Env): Promise
   try {
     if (!await stub.claimConsent()) return error("not_found", { message: "This consent request has already been decided." });
     return handleConsentDecision(
-      body as { consent_id: string; approved: boolean; client_ids?: unknown; scopes?: unknown },
+      body as { consent_id: string; approved: boolean; client_ids?: unknown; scopes?: unknown; display_name?: unknown },
       session.userId,
       session.sessionVersion,
       env,

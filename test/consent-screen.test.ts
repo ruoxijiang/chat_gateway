@@ -25,6 +25,13 @@ describe("T7.5 consent screen", () => {
     expect(consentApp).toContain("if (!permissionView.canApprove) approve.disabled = true");
   });
 
+  it("offers an optional personal MCP-app name only for successful approval", () => {
+    expect(consentApp).toContain('make("label", "Your name for this MCP app (optional)")');
+    expect(consentApp).toContain("nameInput.value = request.owner_display_name || \"\"");
+    expect(consentApp).toContain("display_name: nameInput.value");
+    expect(consentApp).toContain("...(approved ? { client_ids: clientIds, scopes: grantedScopes, display_name: nameInput.value } : {})");
+  });
+
   it("keeps signed-in navigation available for every consent outcome", () => {
     expect(consentApp).toContain("async function renderConsent(generation)");
     expect(consentApp).toContain('panel.append(navigation(), make("h1", "Approve access"))');
