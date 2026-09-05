@@ -28,8 +28,8 @@ describe("T7.5 consent screen", () => {
   it("offers an optional personal MCP-app name only for successful approval", () => {
     expect(consentApp).toContain('make("label", "Your name for this MCP app (optional)")');
     expect(consentApp).toContain("nameInput.value = request.owner_display_name || \"\"");
-    expect(consentApp).toContain("display_name: nameInput.value");
-    expect(consentApp).toContain("...(approved ? { client_ids: clientIds, scopes: grantedScopes, display_name: nameInput.value } : {})");
+    expect(consentApp).toContain("const displayName = nameInput.value.trim() ? nameInput.value : undefined");
+    expect(consentApp).toContain("...(displayName === undefined ? {} : { display_name: displayName })");
   });
 
   it("keeps signed-in navigation available for every consent outcome", () => {

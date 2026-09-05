@@ -183,13 +183,25 @@ describe("T7.3 OAuth 2.1 authorization server", () => {
       method: "POST", headers, body: JSON.stringify({ consent_id: await createConsent("denied-name-verifier"), approved: false, display_name: "Do not save" }),
     });
     expect(denied.status).toBe(200);
+    const invalidConsentId = await createConsent("invalid-name-verifier");
     const invalid = await SELF.fetch(`${ORIGIN}/_internal/consent`, {
-      method: "POST", headers, body: JSON.stringify({ consent_id: await createConsent("invalid-name-verifier"), approved: true, client_ids: [selectedId], display_name: "x".repeat(129) }),
+      method: "POST", headers, body: JSON.stringify({ consent_id: invalidConsentId, approved: true, client_ids: [selectedId], display_name: "x".repeat(129) }),
     });
     expect(invalid.status).toBe(400);
+    const beforeCorrection = await env.DB.prepare("SELECT display_name FROM oauth_client_user_preferences WHERE user_id = ? AND oauth_client_id = ?")
+      .bind(userId, client.clientId).first<{ display_name: string }>();
+    expect(beforeCorrection).toBeNull();
+    const corrected = await SELF.fetch(`${ORIGIN}/_internal/consent`, {
+      method: "POST", headers, body: JSON.stringify({ consent_id: invalidConsentId, approved: true, client_ids: [selectedId], display_name: "Saved after correction" }),
+    });
+    expect(corrected.status).toBe(200);
+    const deniedAfterSave = await SELF.fetch(`${ORIGIN}/_internal/consent`, {
+      method: "POST", headers, body: JSON.stringify({ consent_id: await createConsent("denied-after-save-verifier"), approved: false, display_name: "Do not overwrite" }),
+    });
+    expect(deniedAfterSave.status).toBe(200);
     const preference = await env.DB.prepare("SELECT display_name FROM oauth_client_user_preferences WHERE user_id = ? AND oauth_client_id = ?")
       .bind(userId, client.clientId).first<{ display_name: string }>();
-    expect(preference).toBeNull();
+    expect(preference).toEqual({ display_name: "Saved after correction" });
   });
 
   it("T15.2 never mints a zero-capability grant when the consent request has no gateway scopes", async () => {

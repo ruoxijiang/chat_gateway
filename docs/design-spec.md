@@ -712,8 +712,9 @@ them on consent.
   same OAuth-client ID, and does not modify provider registration metadata or
   affect authorization. The consent form also offers this optional personal
   name, prefilled from any existing value; it is persisted only with a
-  successful approval, never on denial, expiry, or a failed request. A consent
-  screen lists only the scopes requested in that authorization request; a
+  successful approval, never on denial, expiry, or a failed request. Leaving
+  it blank means no name update—clearing a saved name remains an explicit
+  Connected MCP apps action. A consent screen lists only the scopes requested in that authorization request; a
   missing supported scope set is explained and cannot be approved rather than
   becoming a zero-capability grant.
 - **Application shell and responsiveness:** the static UI is a true

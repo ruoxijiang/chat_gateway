@@ -614,11 +614,12 @@ async function renderConsent(generation) {
     error.hidden = true; approve.disabled = true; deny.disabled = true;
     const clientIds = [...form.querySelectorAll('input[name="client"]:checked')].map((input) => input.value);
     const grantedScopes = [...form.querySelectorAll('input[name="scope"]:checked')].map((input) => input.value);
+    const displayName = nameInput.value.trim() ? nameInput.value : undefined;
     if (approved && clientIds.length === 0) throw new Error("Select at least one client to approve access.");
     const result = await json(await fetch("/consent", {
       method: "POST",
       headers: { "content-type": "application/json", "x-csrf-token": cookie("cg_csrf") || "" },
-      body: JSON.stringify({ consent_id: consentId, approved, ...(approved ? { client_ids: clientIds, scopes: grantedScopes, display_name: nameInput.value } : {}) }),
+      body: JSON.stringify({ consent_id: consentId, approved, ...(approved ? { client_ids: clientIds, scopes: grantedScopes, ...(displayName === undefined ? {} : { display_name: displayName }) } : {}) }),
     }));
     location.assign(result.redirect_to);
   }

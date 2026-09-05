@@ -86,11 +86,18 @@ async function grantReplacementStub(env: Env, userId: string, clientId: string) 
   return env.OAUTH_CODE_EXCHANGE.getByName(`grant-replacement:${name}`);
 }
 
+function normalizedConsentDisplayName(value: unknown): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (value !== null && typeof value !== "string") throw new TypeError("display_name must be a string or null");
+  return normalizeOptionalClientLabel(value ?? undefined);
+}
+
 async function handleConsentDecision(
   body: { consent_id: string; approved: boolean; client_ids?: unknown; scopes?: unknown; display_name?: unknown },
   userId: string,
   sessionVersion: number,
   env: Env,
+  displayName: string | null | undefined,
 ): Promise<Response> {
   const pending = await getPendingConsent(env.OAUTH_KV, body.consent_id);
   if (!pending) return error("not_found");
@@ -133,16 +140,6 @@ async function handleConsentDecision(
     // enforced at consent time as well as later per-route authorization.
     return error("insufficient_scope", { message: "Only an administrator may grant admin scopes." });
   }
-  if (body.display_name !== undefined && body.display_name !== null && typeof body.display_name !== "string") {
-    return error("invalid_request", { message: "display_name must be a string or null" });
-  }
-  let displayName: string | null | undefined;
-  if (body.display_name !== undefined) {
-    try { displayName = normalizeOptionalClientLabel(body.display_name ?? undefined); } catch {
-      return error("invalid_request", { message: "display_name must be blank or 1–128 Unicode scalar values" });
-    }
-  }
-
   const client = await oauthApi(env).lookupClient(parsed.clientId);
   if (!client) return error("not_found");
   // `client_name` is optional in OAuth dynamic registration; our wire schema
@@ -264,6 +261,12 @@ export async function handleConsentInternal(request: Request, env: Env): Promise
   if (typeof body.consent_id !== "string" || typeof body.approved !== "boolean") {
     return error("invalid_request", { message: "consent_id and approved are required" });
   }
+  let displayName: string | null | undefined;
+  if (body.approved) {
+    try { displayName = normalizedConsentDisplayName(body.display_name); } catch {
+      return error("invalid_request", { message: "display_name must be blank or 1–128 Unicode scalar values" });
+    }
+  }
 
   // KV has no compare-and-set. A terminal claim in the per-consent DO is
   // written before provider/D1 work, so competing or delayed retries cannot
@@ -292,6 +295,7 @@ export async function handleConsentInternal(request: Request, env: Env): Promise
       session.userId,
       session.sessionVersion,
       env,
+      displayName,
     );
   } finally {
     await replacement.release(replacementLease.id);

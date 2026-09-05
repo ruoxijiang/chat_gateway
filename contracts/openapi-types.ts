@@ -928,7 +928,7 @@ export interface components {
             client_ids?: string[];
             /** @description Optional narrowing of `requested_scopes`. Anything not listed is not granted; a scope not originally requested is `400`. */
             scopes?: components["schemas"]["Scope"][];
-            /** @description Optional private owner name to save only when approval succeeds. Blank or null clears an existing name; omission leaves it unchanged. It never changes provider-reported OAuth metadata. */
+            /** @description Optional private owner name to save only when approval succeeds. A provided blank or null clears an existing name; omission leaves it unchanged. The consent UI omits blank input so clearing remains an explicit Connected MCP apps action. It never changes provider-reported OAuth metadata. */
             display_name?: string | null;
         };
         ConsentResult: {
