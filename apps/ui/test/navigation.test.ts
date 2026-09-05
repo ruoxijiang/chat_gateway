@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applicationRoute, isClientRoutableUrl, navigationItems } from "../public/navigation.js";
+import { applicationRoute, isClientRoutableUrl, isPlainPrimaryClick, navigationItems } from "../public/navigation.js";
 
 describe("T14.4 application navigation", () => {
   it("keeps each user-facing section reachable without treating query state as admin authority", () => {
@@ -27,5 +27,11 @@ describe("T14.4 application navigation", () => {
     expect(applicationRoute("https://other.example.test/?page=account", origin)).toBeNull();
     expect(isClientRoutableUrl("/?page=account", origin)).toBe(true);
     expect(isClientRoutableUrl("/consent?consent_id=opaque", origin)).toBe(false);
+  });
+
+  it("keeps standard browser behavior for modified application-link clicks", () => {
+    expect(isPlainPrimaryClick({ button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false })).toBe(true);
+    expect(isPlainPrimaryClick({ button: 1, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false })).toBe(false);
+    expect(isPlainPrimaryClick({ button: 0, metaKey: true, ctrlKey: false, shiftKey: false, altKey: false })).toBe(false);
   });
 });

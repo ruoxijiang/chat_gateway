@@ -3,7 +3,7 @@ import { pairingView } from "/pairing.js";
 import { openPairingEventStream } from "/pairing-stream.js";
 import { pairingPageUrl } from "/pairing-navigation.js";
 import { collectAdminPages } from "/admin-pagination.js";
-import { applicationRoute, isClientRoutableUrl, navigationItems } from "/navigation.js";
+import { applicationRoute, isClientRoutableUrl, isPlainPrimaryClick, navigationItems } from "/navigation.js";
 import { inboxMessageView } from "/inbox-view.js";
 
 /* The deliberately small UI for the Phase-7 session and consent routes.
@@ -81,13 +81,13 @@ function navigate(url, { replace = false } = {}) {
 function navigation(active) {
   const nav = make("nav"); nav.className = "app-nav"; nav.setAttribute("aria-label", "Application");
   const brand = make("a", "Chat Gateway"); brand.className = "app-brand"; brand.href = pageUrl("dashboard");
-  brand.addEventListener("click", (event) => { event.preventDefault(); navigate(brand.href); });
+  brand.addEventListener("click", (event) => { if (isPlainPrimaryClick(event)) { event.preventDefault(); navigate(brand.href); } });
   nav.append(brand);
   const links = make("div"); links.className = "app-nav-links";
   for (const { page, label, current } of navigationItems(currentViewer, active)) {
     const link = make("a", label); link.href = pageUrl(page);
     if (current) link.setAttribute("aria-current", "page");
-    link.addEventListener("click", (event) => { event.preventDefault(); navigate(link.href); });
+    link.addEventListener("click", (event) => { if (isPlainPrimaryClick(event)) { event.preventDefault(); navigate(link.href); } });
     links.append(link);
   }
   nav.append(links);
@@ -273,7 +273,7 @@ async function renderInbox() {
       for (const client of page.data) {
         const link = make("a", client.label || `${client.platform} client`);
         link.href = pageUrl("inbox", { inbox_client_id: client.id });
-        link.addEventListener("click", (event) => { event.preventDefault(); navigate(link.href); });
+        link.addEventListener("click", (event) => { if (isPlainPrimaryClick(event)) { event.preventDefault(); navigate(link.href); } });
         choices.append(link);
       }
       panel.append(choices);

@@ -28,3 +28,7 @@ export function applicationRoute(input, origin = "https://chat-gateway-ui.exampl
 export function isClientRoutableUrl(input, origin) {
   return applicationRoute(input, origin) !== null;
 }
+
+export function isPlainPrimaryClick(event) {
+  return event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
+}
