@@ -5,7 +5,7 @@
  *
  * The last Phase 1 contract. `CLAUDE.md` §6: "The MCP Worker holds no
  * business logic — it is a typed proxy over REST." This file is the typed
- * half of that proxy: six thin tool definitions, each a 1:1 JSON Schema
+ * half of that proxy: seven thin tool definitions, each a 1:1 JSON Schema
  * mirror of one `contracts/openapi.yaml` (C1.2) public-registry operation,
  * annotated with the operation it wraps and the `contracts/auth.ts` (C1.4)
  * scope it requires. T9.1 serves these verbatim from `tools/list`; T9.2
@@ -118,7 +118,7 @@
  *     type-level divergence — see the field's own comment.
  *
  * ============================================================================
- * 4. Why exactly these six tools, and not more (design-spec §9, verbatim
+ * 4. Why exactly these seven tools, and not more (design-spec §9, verbatim
  *    grounding, not a restatement)
  * ============================================================================
  *
@@ -137,7 +137,7 @@
  *     connected LLM the ability to browse other users' private
  *     conversations as a side effect of an innocuous-sounding tool
  *     description — a materially different trust boundary than the other
- *     six tools, which only ever act within the calling grant's own
+ *     seven tools, which only ever act within the calling grant's own
  *     enumerated clients (§7's per-client-ID grant). §7's audit-log
  *     requirement on `admin:content` reads (`CONTENT_ROUTES_REQUIRING_
  *     AUDIT` in `auth.ts`) also assumes a human operator behind the
@@ -153,7 +153,7 @@
  *     not a single fire-and-await tool call an agent's turn-taking model
  *     fits. `deleteClient` destroys a credential and stops a client's
  *     alarm loop (§4.1) — a materially riskier, harder-to-undo action than
- *     anything the other six tools can do (none of which can mutate
+ *     anything the other seven tools can do (none of which can mutate
  *     account-level state at all — see §6 below).
  *   - **`setTyping`** — not "admin" or "manage" by scope (it is
  *     `messages:send`, the same scope as `send_message`), but excluded on
@@ -172,9 +172,10 @@
  * clause and both source docs are silent on it: **`getClient`** (single-
  * client detail read, `clients:read`, no different a scope than
  * `list_clients`) has no tool here either, even though design-spec §9 and
- * implementation-plan.md's own C1.6 "Contains" list both enumerate exactly
- * six tools by name and neither one is `get_client`. This file does not
- * add a seventh tool beyond what both source docs literally name — the
+ * implementation-plan.md's own C1.6 "Contains" list originally enumerated
+ * exactly six tools by name and neither one is `get_client`. T15.6 adds the
+ * seventh `download_attachment` tool for the separate, binary attachment
+ * capability; it does not change this deliberate `get_client` omission — the
  * "Done when" bar is 1:1 mapping for the tools that exist, not full
  * endpoint coverage — but the omission is worth flagging rather than
  * silently matching: `list_clients` already returns the full `Client`
@@ -198,7 +199,7 @@
  *   - Every tool's `scope` value is read from `auth.ts`'s
  *     `routeScopeEntry()` — never hand-copied from `openapi.yaml`'s
  *     `security:` blocks a third time. If C1.4 ever re-gates one of these
- *     six routes, this file's `scope` fields follow automatically; only
+ *     seven routes, this file's `scope` fields follow automatically; only
  *     the defensive single-scope assertion in `mcp-tools.test.ts` could
  *     start failing, which is the correct failure mode (a route needing
  *     two scopes is a real design change this contract should not paper
@@ -208,14 +209,14 @@
  * 6. Non-goals enforced structurally (CLAUDE.md §6 / design-spec §2)
  * ============================================================================
  *
- * `McpToolOperationId` (§7 below) is a closed six-member literal union —
+ * `McpToolOperationId` (§7 below) is a closed seven-member literal union —
  * not `OperationId` narrowed by a runtime filter. A tool referencing
  * `setTyping`, `createClient`, `deleteClient`, `submitVerifyCode`, or any
  * `admin*` operation is a `tsc` error at the `TOOLS` declaration, not a
  * review-time catch: the exclusion in §4 above is enforced by the type
  * system, the same "structural, not a lint rule that can be relaxed later"
  * posture `CLAUDE.md` §6 and `openapi.yaml`'s own non-goals guard already
- * use for §2's create/delete/mutate prohibitions. None of the six tools
+ * use for §2's create/delete/mutate prohibitions. None of the seven tools
  * below can originate a conversation, create/delete a client, delete a
  * message, or write a contact — every one of them wraps a `GET` or the one
  * already-§2-compliant `sendMessage`/`uploadMedia` `POST`.
@@ -257,7 +258,7 @@ export interface JsonSchemaObject {
 }
 
 // ============================================================================
-// §8. The six-member closed operation-id union (§6 above's structural
+// §8. The seven-member closed operation-id union (§6 above's structural
 //     enforcement) and the tool definition shape.
 // ============================================================================
 
@@ -273,6 +274,7 @@ export type McpToolOperationId =
   | "listClients"
   | "listConversations"
   | "listMessages"
+  | "downloadAttachment"
   | "sendMessage"
   | "uploadMedia"
   | "listContacts";
@@ -283,6 +285,7 @@ export interface McpToolDefinition {
     | "list_clients"
     | "list_conversations"
     | "list_messages"
+    | "download_attachment"
     | "send_message"
     | "upload_media"
     | "list_contacts";
@@ -292,7 +295,7 @@ export interface McpToolDefinition {
   /**
    * The C1.4 scope this tool requires — read from `auth.ts`'s
    * `ROUTE_SCOPE_TABLE` via `routeScopeEntry()`, never hand-copied (file
-   * header §5). Single-valued because every one of these six routes
+   * header §5). Single-valued because every one of these seven routes
    * currently requires exactly one scope (`RouteScopeEntry.scopes`'s own
    * doc comment: "no current C1.2 route needs more than one") —
    * `mcp-tools.test.ts` asserts that premise holds rather than assuming it
@@ -307,7 +310,7 @@ function scopeFor(operationId: McpToolOperationId): Scope {
   const entry = routeScopeEntry(operationId);
   const [scope, ...rest] = entry.scopes;
   if (!scope || rest.length > 0) {
-    // Defensive: every one of these six ROUTE_SCOPE_TABLE rows carries
+    // Defensive: every one of these seven ROUTE_SCOPE_TABLE rows carries
     // exactly one scope today. If C1.4 ever adds a second required scope
     // to one of them, this file's single-`scope`-field model (and the
     // tool descriptions built on it) needs a real design decision, not a
@@ -493,6 +496,25 @@ export const ATTACHMENT_SCHEMA = {
   },
 } as const satisfies JsonSchemaObject;
 
+/** `GET /v1/attachments/{id}` is a binary REST response. The MCP wrapper
+ * exposes its exact bytes as JSON-safe base64, so an MCP client can decode a
+ * received image/file without obtaining a signed storage URL or an R2 key. */
+export const ATTACHMENT_DOWNLOAD_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["id", "content_type", "size_bytes", "content_base64"],
+  properties: {
+    id: { type: "string", format: "uuid" },
+    content_type: { type: "string" },
+    size_bytes: { type: "integer", format: "int64", minimum: 0, maximum: 10485760 },
+    content_base64: {
+      type: "string",
+      format: "byte",
+      description: "Exact attachment bytes, base64-encoded for JSON/MCP transport.",
+    },
+  },
+} as const satisfies JsonSchemaObject;
+
 // ============================================================================
 // §10. Pagination envelope shape — every list tool's output is
 //      { data: T[], next_cursor, has_more }, optionally + history_complete.
@@ -525,7 +547,7 @@ const LIMIT_PROPERTY = {
 } as const satisfies JsonSchemaObject;
 
 // ============================================================================
-// §11. The six tool definitions.
+// §11. The seven tool definitions.
 // ============================================================================
 
 export const LIST_CLIENTS_TOOL = {
@@ -638,6 +660,27 @@ export const LIST_MESSAGES_TOOL = {
       },
     },
   },
+} as const satisfies McpToolDefinition;
+
+export const DOWNLOAD_ATTACHMENT_TOOL = {
+  name: "download_attachment",
+  description:
+    "Download a received attachment by the attachment_id returned in list_messages. Requires messages:read and returns the exact bytes as base64 with their MIME type. Wraps GET /v1/attachments/{id}; it never returns an R2 key or platform media URL. Hard maximum 10 MiB.",
+  endpoint: "downloadAttachment",
+  scope: scopeFor("downloadAttachment"),
+  inputSchema: {
+    type: "object",
+    additionalProperties: false,
+    required: ["id"],
+    properties: {
+      id: {
+        type: "string",
+        format: "uuid",
+        description: "Gateway Attachment id (messages.attachment_id / attachments.id).",
+      },
+    },
+  },
+  outputSchema: ATTACHMENT_DOWNLOAD_SCHEMA,
 } as const satisfies McpToolDefinition;
 
 export const SEND_MESSAGE_TOOL = {
@@ -768,7 +811,7 @@ export const LIST_CONTACTS_TOOL = {
 } as const satisfies McpToolDefinition;
 
 /**
- * The full tool set — exactly the six §9 names, in §9's own listed order.
+ * The full tool set — exactly the seven §9 names, in §9's own listed order.
  * `as const satisfies readonly McpToolDefinition[]` keeps every tool's
  * literal `name`/`endpoint`/schema shapes intact for the compile-time
  * parity checks while still structurally validating each entry.
@@ -777,6 +820,7 @@ export const TOOLS = [
   LIST_CLIENTS_TOOL,
   LIST_CONVERSATIONS_TOOL,
   LIST_MESSAGES_TOOL,
+  DOWNLOAD_ATTACHMENT_TOOL,
   SEND_MESSAGE_TOOL,
   UPLOAD_MEDIA_TOOL,
   LIST_CONTACTS_TOOL,

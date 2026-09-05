@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { oauthApi } from "../src/oauth-provider.js";
 import { getPendingConsent } from "../src/consent-store.js";
 import { hashPassword, KvSessionProvider } from "@chat-gateway/core/auth";
-import { insertClient, insertConversation, insertMessage, insertOAuthClient, insertOAuthGrant, insertUser } from "@chat-gateway/core";
+import { insertAttachment, insertClient, insertConversation, insertMessage, insertOAuthClient, insertOAuthGrant, insertUser } from "@chat-gateway/core";
 
 // T7.3 — this is deliberately a real workerd/KV test rather than a mock of
 // workers-oauth-provider. The provider owns code storage, PKCE verification,
@@ -496,6 +496,14 @@ describe("T7.3 OAuth 2.1 authorization server", () => {
       content_type: "text", body: "older", attachment_id: null, caption: null, external_id: "oauth-message-older",
       idempotency_key: null, sent_at: now - 1, status: "delivered", created_at: now,
     });
+    const attachmentId = crypto.randomUUID();
+    const attachmentBytes = new Uint8Array([1, 2, 3, 4]);
+    const r2Key = `client-one/${attachmentId}`;
+    await env.MEDIA.put(r2Key, attachmentBytes, { httpMetadata: { contentType: "image/png" } });
+    await insertAttachment(env.DB, {
+      id: attachmentId, client_id: "client-one", r2_key: r2Key, content_type: "image/png", size_bytes: attachmentBytes.byteLength,
+      platform_ref_blob: new Uint8Array([5]).buffer, key_id: "v1", created_at: now,
+    });
     await insertOAuthClient(env.DB, { id: client.clientId, name: "T7.6 reader", redirect_uris: JSON.stringify([REDIRECT_URI]), created_at: now });
     await insertOAuthGrant(env.DB, {
       id: grantId, oauth_client_id: client.clientId, user_id: USER_ID, session_version: 1, scopes: JSON.stringify(["clients:read", "messages:read"]), created_at: now, revoked_at: null,
@@ -514,14 +522,26 @@ describe("T7.3 OAuth 2.1 authorization server", () => {
     expect(page.data).toHaveLength(1);
     expect(page.has_more).toBe(true);
     expect(page.next_cursor).not.toBeNull();
+    const attachmentResponse = await SELF.fetch(`${ORIGIN}/v1/attachments/${attachmentId}`, {
+      headers: { authorization: `Bearer ${access_token}` },
+    });
+    expect(attachmentResponse.status).toBe(200);
+    expect(new Uint8Array(await attachmentResponse.arrayBuffer())).toEqual(attachmentBytes);
     const rows = await env.DB.prepare(
-      "SELECT actor_type, actor_id, grant_id, action, target_user_id, target_client_id, conversation_id, message_count FROM audit_log WHERE grant_id = ?",
+      "SELECT actor_type, actor_id, grant_id, action, target_user_id, target_client_id, conversation_id, message_count FROM audit_log WHERE grant_id = ? ORDER BY action",
     ).bind(grantId).all();
-    expect(rows.results).toEqual([{
-      actor_type: "oauth_client", actor_id: client.clientId, grant_id: grantId,
-      action: "messages:read.list_messages", target_user_id: USER_ID, target_client_id: "client-one",
-      conversation_id: conversationId, message_count: 1,
-    }]);
+    expect(rows.results).toEqual([
+      {
+        actor_type: "oauth_client", actor_id: client.clientId, grant_id: grantId,
+        action: "messages:read.download_attachment", target_user_id: USER_ID, target_client_id: "client-one",
+        conversation_id: null, message_count: null,
+      },
+      {
+        actor_type: "oauth_client", actor_id: client.clientId, grant_id: grantId,
+        action: "messages:read.list_messages", target_user_id: USER_ID, target_client_id: "client-one",
+        conversation_id: conversationId, message_count: 1,
+      },
+    ]);
 
     // The audit write is part of the protected read's transaction boundary:
     // a store failure returns an error rather than the next page of content.

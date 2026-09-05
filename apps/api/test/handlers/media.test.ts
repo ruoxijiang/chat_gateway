@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject, SELF } from "cloudflare:test";
-import { insertClient, insertUser } from "@chat-gateway/core";
+import { insertAttachment, insertClient, insertUser } from "@chat-gateway/core";
 import { MockAdapter } from "@chat-gateway/adapter-mock";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { ClientSessionDO } from "@chat-gateway/core";
@@ -165,5 +165,61 @@ describe("uploadMedia (POST /v1/media)", () => {
     expect(response.status).toBe(413);
     const body = (await response.json()) as { error: { code: string } };
     expect(body.error.code).toBe("payload_too_large");
+  });
+});
+
+describe("downloadAttachment (GET /v1/attachments/{id})", () => {
+  async function storeInboundAttachment(bytes = "received image bytes") {
+    const id = crypto.randomUUID();
+    const r2Key = `${clientId}/${id}`;
+    await env.MEDIA.put(r2Key, bytes, { httpMetadata: { contentType: "image/png" } });
+    await insertAttachment(env.DB, {
+      id, client_id: clientId, r2_key: r2Key, content_type: "image/png", size_bytes: bytes.length,
+      platform_ref_blob: new Uint8Array([1, 2, 3]).buffer, key_id: "v1", created_at: Date.now(),
+    });
+    return { id, bytes };
+  }
+
+  it("streams an authorized attachment without exposing storage or platform references", async () => {
+    const { id, bytes } = await storeInboundAttachment();
+    const response = await SELF.fetch(`https://example.com/v1/attachments/${id}`, {
+      headers: devAuthHeaders(userId, [clientId], ["messages:read"]),
+    });
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("image/png");
+    expect(response.headers.get("content-length")).toBe(String(bytes.length));
+    expect(response.headers.get("content-disposition")).toBe("attachment");
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(new TextDecoder().decode(await response.arrayBuffer())).toBe(bytes);
+    expect(response.headers.get("r2-key")).toBeNull();
+    expect(response.headers.get("platform-ref")).toBeNull();
+  });
+
+  it("404s an attachment that does not belong to the caller", async () => {
+    const { id } = await storeInboundAttachment();
+    const response = await SELF.fetch(`https://example.com/v1/attachments/${id}`, {
+      headers: devAuthHeaders(crypto.randomUUID(), [clientId], ["messages:read"]),
+    });
+    expect(response.status).toBe(404);
+  });
+
+  it("403s an owned attachment whose client is absent from the grant", async () => {
+    const { id } = await storeInboundAttachment();
+    const response = await SELF.fetch(`https://example.com/v1/attachments/${id}`, {
+      headers: devAuthHeaders(userId, [], ["messages:read"]),
+    });
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ error: { code: "client_not_in_grant" } });
+  });
+
+  it("requires messages:read before the attachment handler can run", async () => {
+    const { id } = await storeInboundAttachment();
+    const response = await SELF.fetch(`https://example.com/v1/attachments/${id}`, {
+      headers: devAuthHeaders(userId, [clientId], ["clients:read"]),
+    });
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ error: { code: "insufficient_scope" } });
   });
 });

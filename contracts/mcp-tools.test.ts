@@ -113,13 +113,14 @@ const EXPECTED = {
   list_clients: { endpoint: "listClients", scope: "clients:read" },
   list_conversations: { endpoint: "listConversations", scope: "clients:read" },
   list_messages: { endpoint: "listMessages", scope: "messages:read" },
+  download_attachment: { endpoint: "downloadAttachment", scope: "messages:read" },
   send_message: { endpoint: "sendMessage", scope: "messages:send" },
   upload_media: { endpoint: "uploadMedia", scope: "media:write" },
   list_contacts: { endpoint: "listContacts", scope: "clients:read" },
 } as const;
 
 describe("C1.6 — endpoint/scope annotations", () => {
-  it("TOOLS has exactly the six §9 tools, no more, no fewer", () => {
+  it("TOOLS has exactly the seven §9 tools, no more, no fewer", () => {
     expect(TOOLS.map((t) => t.name).sort()).toEqual(Object.keys(EXPECTED).sort());
   });
 
@@ -183,8 +184,8 @@ describe("C1.6 — TOOLS ∪ MCP_SURFACE_EXCLUSIONS covers every public-registry
   const openApiSource = readFileSync(OPENAPI_PATH, "utf8");
   const publicOperationIds = parsePublicOperationIds(openApiSource);
 
-  it("the scanner found the expected 15 public operations (sanity check on the scanner itself)", () => {
-    expect(publicOperationIds).toHaveLength(15);
+  it("the scanner found the expected 16 public operations (sanity check on the scanner itself)", () => {
+    expect(publicOperationIds).toHaveLength(16);
   });
 
   it("every public operation is either a tool's endpoint or a documented exclusion — no gaps", () => {

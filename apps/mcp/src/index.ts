@@ -78,6 +78,21 @@ function toSdkJsonSchema(schema: JsonSchemaObject): JsonSchemaType {
 type ToolName = (typeof TOOLS)[number]["name"];
 type ToolArguments = Record<string, unknown>;
 
+/** `btoa` accepts a binary string rather than a Uint8Array. Chunking avoids
+ * spreading a 10 MiB attachment into one variadic call while preserving the
+ * exact byte sequence for the JSON-only MCP transport. */
+function base64Encode(bytes: Uint8Array): string {
+  const chunks: string[] = [];
+  const chunkSize = 0x8000;
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    let chunk = "";
+    const end = Math.min(offset + chunkSize, bytes.length);
+    for (let index = offset; index < end; index += 1) chunk += String.fromCharCode(bytes[index]!);
+    chunks.push(chunk);
+  }
+  return btoa(chunks.join(""));
+}
+
 /**
  * The MCP transport's one intentional translation boundary. It changes only
  * where HTTP transport information lives: MCP arguments become REST path,
@@ -110,6 +125,8 @@ export function restRequestForTool(
       return new Request(query(`/v1/clients/${id}/conversations`, ["cursor", "limit", "refresh"]), { headers });
     case "list_messages":
       return new Request(query(`/v1/conversations/${id}/messages`, ["cursor", "limit"]), { headers });
+    case "download_attachment":
+      return new Request(new URL(`/v1/attachments/${id}`, protectedResourceUri), { headers });
     case "list_contacts":
       return new Request(query(`/v1/conversations/${id}/contacts`, ["cursor", "limit"]), { headers });
     case "send_message": {
@@ -147,6 +164,17 @@ export async function executeTool(
 ) {
   if (!env.MCP_RESOURCE_URI) throw new Error("MCP_RESOURCE_URI is not configured.");
   const response = await env.API.fetch(restRequestForTool(name, args, authorization, env.MCP_RESOURCE_URI));
+  if (name === "download_attachment" && response.ok) {
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    const body = {
+      id: String(args.id),
+      content_type: response.headers.get("content-type") ?? "application/octet-stream",
+      size_bytes: bytes.byteLength,
+      content_base64: base64Encode(bytes),
+    };
+    const text = JSON.stringify(body);
+    return { content: [{ type: "text" as const, text }], structuredContent: body };
+  }
   const text = await response.text();
   let body: unknown;
   try {

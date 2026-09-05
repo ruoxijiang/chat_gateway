@@ -1923,6 +1923,33 @@ route, or client-side authorization decision.
   and the reviewed change is deployed to staging.
 - **Depends on:** T15.2, T15.3.
 
+### T15.6 [BUILD] MCP inbound-attachment download
+- **Tests first:** API, policy, and MCP-parity tests prove an explicitly
+  granted `messages:read` caller can retrieve a stored inbound attachment's
+  exact bytes, MIME type, and byte count through `download_attachment`; a
+  missing/other-owner attachment is `404`, an owned client omitted from the
+  grant is `403`, and a token without `messages:read` is rejected before the
+  handler. The tests also prove the REST stream uses private/no-store,
+  nosniff, forced-download headers; no response reveals an R2 key or
+  platform-private reference; and a real OAuth read writes exactly one audit
+  row before its bytes are returned.
+- **Implementation:** add the public, OAuth-protected
+  `GET /v1/attachments/{id}` route, scoped to `messages:read`. Resolve its
+  attachment row then reuse the existing owner/grant client check; stream the
+  R2 object only after that check and write the existing content-access audit
+  entry before returning it. Add the thin `download_attachment` MCP wrapper:
+  it translates `{id}` to that GET and converts only its successful binary
+  response to JSON-safe base64 plus MIME type and byte count. It does not
+  inspect a bearer token, authorize access, make signed URLs, or expose R2/
+  platform identifiers. The existing 10 MiB attachment bound remains the
+  maximum individual MCP result source.
+- **Done when:** an MCP client authorized for a selected WeChat client can
+  retrieve a received image/file attachment by `attachment_id`, decode its
+  bytes faithfully, and cannot retrieve another client's or ungranted media;
+  API/MCP/contract/type/drift checks pass, the reviewed change is deployed to
+  staging, and a staging MCP client can retrieve one received image.
+- **Depends on:** T15.4, T9.2, T14.3.
+
 ---
 
 ## 5. Sequencing summary

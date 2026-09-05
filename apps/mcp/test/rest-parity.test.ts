@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { restRequestForTool } from "../src/index.js";
 
 type ToolCase = {
-  name: "list_clients" | "list_conversations" | "list_messages" | "send_message" | "upload_media" | "list_contacts";
+  name: "list_clients" | "list_conversations" | "list_messages" | "download_attachment" | "send_message" | "upload_media" | "list_contacts";
   args: Record<string, unknown>;
   method: string;
   path: string;
@@ -14,6 +14,7 @@ const CASES: readonly ToolCase[] = [
   { name: "list_clients", args: { cursor: "client-cursor", limit: 7 }, method: "GET", path: "/v1/clients", query: { cursor: "client-cursor", limit: "7" } },
   { name: "list_conversations", args: { id: "client/a", cursor: "conversation-cursor", limit: 8, refresh: true }, method: "GET", path: "/v1/clients/client%2Fa/conversations", query: { cursor: "conversation-cursor", limit: "8", refresh: "true" } },
   { name: "list_messages", args: { id: "conversation/a", cursor: "message-cursor", limit: 9 }, method: "GET", path: "/v1/conversations/conversation%2Fa/messages", query: { cursor: "message-cursor", limit: "9" } },
+  { name: "download_attachment", args: { id: "attachment/a" }, method: "GET", path: "/v1/attachments/attachment%2Fa" },
   { name: "send_message", args: { id: "conversation/a", idempotency_key: "send-1", content: { type: "text", text: "hello" } }, method: "POST", path: "/v1/conversations/conversation%2Fa/messages", body: { content: { type: "text", text: "hello" } } },
   { name: "upload_media", args: { client_id: "client/a", file: "AQID", content_type: "image/png" }, method: "POST", path: "/v1/media" },
   { name: "list_contacts", args: { id: "conversation/a", cursor: "contact-cursor", limit: 10 }, method: "GET", path: "/v1/conversations/conversation%2Fa/contacts", query: { cursor: "contact-cursor", limit: "10" } },

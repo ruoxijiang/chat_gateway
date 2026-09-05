@@ -51,6 +51,13 @@ function auditCases(): Record<keyof typeof CONTENT_ROUTES_REQUIRING_AUDIT, Omit<
       conversationId,
       messageCount: 2,
     },
+    downloadAttachment: {
+      actor: { type: "oauth_client", id: oauthClientId, grantId },
+      targetUserId: ownerId,
+      targetClientId: clientId,
+      conversationId: null,
+      messageCount: null,
+    },
     adminListUserMessages: {
       actor: { type: "admin", id: adminId },
       targetUserId: ownerId,

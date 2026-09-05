@@ -2,7 +2,7 @@
 // Phase 4). Two deliverables:
 //
 //   1. A typed router over C1.2's full route registry (public + auth +
-//      streaming, 25 operations as of T7.2) — matched against `contracts/auth.ts`'s
+//      streaming, 26 operations as of T15.6) — matched against `contracts/auth.ts`'s
 //      `ROUTE_SCOPE_TABLE`, never a second hand-copied route list, so this
 //      file cannot drift from C1.2 the way v1's router-drift guard could
 //      (implementation-plan.md's own retrospective on why C1.2 got a

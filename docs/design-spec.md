@@ -459,7 +459,8 @@ Two distinct auth layers — do not conflate them:
      submit a pairing verify-code — mutating client-lifecycle actions,
      kept separate from `clients:read` so a token that can merely list a
      user's clients can't also disconnect one or complete a pairing),
-     `messages:read`, `messages:send`, `media:write`, or the admin-only
+     `messages:read` (message history and the bytes of inbound message
+     attachments), `messages:send`, `media:write`, or the admin-only
      `admin:metadata` / `admin:content` (see below) — deliberately no
      single scope that bundles read + send, so a token that can read
      history can't necessarily also send as that user;
@@ -586,6 +587,7 @@ POST   /v1/conversations/{id}/messages    send a message (text or attachment ref
 POST   /v1/conversations/{id}/typing      set the typing indicator on/off; maps to the adapter's
                                            setTyping, gated by capabilities.typing (§6) — 501 when false
 POST   /v1/media                          upload media, returns attachment ref + R2 key
+GET    /v1/attachments/{id}                download an authorized stored message attachment
 GET    /v1/conversations/{id}/contacts    read-only participant list
 GET    /v1/clients/{id}/pairing/events    SSE stream of pairing progress for the §11 state machine
 
@@ -638,13 +640,25 @@ only ever replies within a `{id}` the gateway has already observed.
 
 Thin tool wrappers, 1:1 with the REST endpoints above minus the
 admin/management ones that don't make sense as agent tools initially:
-`list_clients`, `list_conversations`, `list_messages`, `send_message`,
-`upload_media`, `list_contacts`. Each tool call carries the caller's
+`list_clients`, `list_conversations`, `list_messages`, `download_attachment`,
+`send_message`, `upload_media`, `list_contacts`. Each tool call carries the caller's
 OAuth token through to the API Worker; the MCP layer does not decide
 what’s allowed.
 
+`download_attachment` wraps `GET /v1/attachments/{id}` and requires the
+same `messages:read` scope as message history. It returns the stored bytes as
+base64 together with their MIME type and byte count: MCP calls are JSON-based,
+while the REST route deliberately streams bytes. The API resolves the
+attachment's owning client before checking the caller's explicit grant; an
+unknown or other-owner attachment is `404`, and an owned attachment outside a
+grant is the ordinary `403 client_not_in_grant`. Neither surface exposes an
+R2 key or platform-private media reference. The API response is `private,
+no-store`, `nosniff`, and forced to download rather than be rendered in an
+MCP client's browser context. Like `list_messages`, every real OAuth read is
+audited before bytes leave the Worker.
+
 **MCP OAuth scope discovery:** the MCP Worker is the protected resource and
-advertises the exact non-admin scopes needed by its six tools:
+advertises the exact non-admin scopes needed by its seven tools:
 `clients:read`, `messages:read`, `messages:send`, and `media:write`. It
 includes that same set in protected-resource metadata and the initial bearer
 challenge, so a general-purpose MCP client can request visible permissions

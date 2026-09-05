@@ -214,6 +214,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/attachments/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download an authorized stored message attachment
+         * @description Resolves an attachment through its owning client and the caller's explicit grant, then streams its stored bytes. This is message content, not an R2-object API: it never returns the R2 key or a platform-private reference. The response is private/no-store, nosniff, and forced to download.
+         */
+        get: operations["downloadAttachment"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/users": {
         parameters: {
             query?: never;
@@ -1157,6 +1177,8 @@ export interface components {
         };
     };
     parameters: {
+        /** @description Gateway `Attachment` id (`attachments.id`). */
+        AttachmentId: string;
         /** @description Gateway `Client` id (`clients.id`). */
         ClientId: string;
         /** @description Gateway `Conversation` id (`conversations.id`) — never a platform `external_id`. The gateway must already have observed this conversation inbound (§2). */
@@ -1536,6 +1558,40 @@ export interface operations {
             404: components["responses"]["NotFound"];
             413: components["responses"]["PayloadTooLarge"];
             415: components["responses"]["UnsupportedMediaType"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    downloadAttachment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Gateway `Attachment` id (`attachments.id`). */
+                id: components["parameters"]["AttachmentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Stored attachment bytes. */
+            200: {
+                headers: {
+                    /** @description Always `attachment` to prevent browser-context rendering. */
+                    "Content-Disposition"?: string;
+                    /** @description Exact stored byte count. */
+                    "Content-Length"?: number;
+                    /** @description Always `nosniff`. */
+                    "X-Content-Type-Options"?: "nosniff";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
         };

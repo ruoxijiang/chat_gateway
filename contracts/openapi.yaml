@@ -709,6 +709,56 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /v1/attachments/{id}:
+    get:
+      x-registry: public
+      tags: [public]
+      operationId: downloadAttachment
+      summary: Download an authorized stored message attachment
+      description: >-
+        Resolves an attachment through its owning client and the caller's
+        explicit grant, then streams its stored bytes. This is message
+        content, not an R2-object API: it never returns the R2 key or a
+        platform-private reference. The response is private/no-store,
+        nosniff, and forced to download.
+      security:
+        - oauth2: [messages:read]
+      parameters:
+        - $ref: '#/components/parameters/AttachmentId'
+      responses:
+        '200':
+          description: Stored attachment bytes.
+          headers:
+            Content-Disposition:
+              description: Always `attachment` to prevent browser-context rendering.
+              schema:
+                type: string
+            Content-Length:
+              description: Exact stored byte count.
+              schema:
+                type: integer
+                minimum: 0
+            X-Content-Type-Options:
+              description: Always `nosniff`.
+              schema:
+                type: string
+                enum: [nosniff]
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   # ----- §8 admin block -------------------------------------------------
   # Split scopes per §7: admin:metadata never implies admin:content, so a
   # routine admin session holds no standing access to message bodies.
@@ -1426,6 +1476,14 @@ components:
         on a public-registry route: the two auth layers do not interchange.
 
   parameters:
+    AttachmentId:
+      name: id
+      in: path
+      required: true
+      description: Gateway `Attachment` id (`attachments.id`).
+      schema:
+        type: string
+        format: uuid
     ClientId:
       name: id
       in: path

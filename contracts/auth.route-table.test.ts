@@ -171,8 +171,8 @@ const openApiSource = readFileSync(OPENAPI_PATH, "utf8");
 const parsedOperations = parseOpenApiOperations(openApiSource);
 
 describe("C1.4 ROUTE_SCOPE_TABLE — independently re-derived from openapi.yaml", () => {
-  it("the hand-scanned parse actually found all 25 operations (sanity check on the scanner itself)", () => {
-    expect(parsedOperations).toHaveLength(25);
+  it("the hand-scanned parse actually found all 26 operations (sanity check on the scanner itself)", () => {
+    expect(parsedOperations).toHaveLength(26);
   });
 
   it("every operation openapi.yaml declares appears in ROUTE_SCOPE_TABLE with matching registry, method, and path", () => {
@@ -195,7 +195,7 @@ describe("C1.4 ROUTE_SCOPE_TABLE — independently re-derived from openapi.yaml"
 
   it("public-registry rows' scopes match openapi.yaml's oauth2 security requirement exactly", () => {
     const publicOps = parsedOperations.filter((o) => o.registry === "public");
-    expect(publicOps).toHaveLength(15);
+    expect(publicOps).toHaveLength(16);
     for (const op of publicOps) {
       const entry = routeScopeEntry(op.operationId as any);
       expect(entry.auth).toBe("oauth2");

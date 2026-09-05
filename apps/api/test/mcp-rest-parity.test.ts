@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject, SELF } from "cloudflare:test";
-import { insertClient, insertConversation, insertUser } from "@chat-gateway/core";
+import { insertAttachment, insertClient, insertConversation, insertUser } from "@chat-gateway/core";
 import { MockAdapter } from "@chat-gateway/adapter-mock";
 import { MCP_DISCOVERABLE_SCOPES } from "@chat-gateway/contracts/mcp-tools";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -8,18 +8,21 @@ import type { ClientSessionDO } from "@chat-gateway/core";
 import mcpWorker from "../../mcp/src/index.js";
 import { testOAuthHeaders } from "./helpers/test-oauth-headers.js";
 
-type ToolName = "list_clients" | "list_conversations" | "list_messages" | "send_message" | "upload_media" | "list_contacts";
+type ToolName = "list_clients" | "list_conversations" | "list_messages" | "download_attachment" | "send_message" | "upload_media" | "list_contacts";
 type ToolCase = {
   name: ToolName;
   args: Record<string, unknown>;
   restRequest: (authorization: string | null) => Request;
   needsConnectedClient?: boolean;
   normalize?: (body: unknown) => unknown;
+  binary?: true;
 };
 
 let userId: string;
 let clientId: string;
 let conversationId: string;
+let attachmentId: string;
+const attachmentBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
 
 beforeEach(async () => {
   userId = crypto.randomUUID();
@@ -38,6 +41,13 @@ beforeEach(async () => {
     id: conversationId, client_id: clientId, type: "direct", external_id: `wechat-${conversationId}`,
     reply_to_user_id: `wechat-${conversationId}`, context_token: "context", display_name: null, participants: "[]",
     created_at: now, updated_at: now,
+  });
+  attachmentId = crypto.randomUUID();
+  const r2Key = `${clientId}/${attachmentId}`;
+  await env.MEDIA.put(r2Key, attachmentBytes, { httpMetadata: { contentType: "image/png" } });
+  await insertAttachment(env.DB, {
+    id: attachmentId, client_id: clientId, r2_key: r2Key, content_type: "image/png", size_bytes: attachmentBytes.byteLength,
+    platform_ref_blob: null, key_id: null, created_at: now,
   });
 });
 
@@ -76,6 +86,12 @@ const toolCases = (): readonly ToolCase[] => [
     name: "list_messages",
     args: { id: conversationId, limit: 2 },
     restRequest: (authorization) => withAuthorization(new Request(`https://example.com/v1/conversations/${conversationId}/messages?limit=2`), authorization),
+  },
+  {
+    name: "download_attachment",
+    args: { id: attachmentId },
+    restRequest: (authorization) => withAuthorization(new Request(`https://example.com/v1/attachments/${attachmentId}`), authorization),
+    binary: true,
   },
   {
     name: "send_message",
@@ -157,18 +173,30 @@ describe("MCP to real REST parity (T9.2)", () => {
     expect(await mcp.json()).toEqual({ error: "unauthenticated" });
   });
 
-  it.each(["list_clients", "list_conversations", "list_messages", "send_message", "upload_media", "list_contacts"] as const)("matches the real %s success body", async (name) => {
+  it.each(["list_clients", "list_conversations", "list_messages", "download_attachment", "send_message", "upload_media", "list_contacts"] as const)("matches the real %s success body", async (name) => {
     const testCase = toolCases().find((entry) => entry.name === name)!;
     if (testCase.needsConnectedClient) await connectClient();
     const authorization = testCase.name === "list_clients"
       ? new Headers(testOAuthHeaders(userId, [])).get("authorization")!
       : toolAuthorization();
     const rest = await SELF.fetch(testCase.restRequest(authorization));
-    const restText = await rest.text();
     const mcp = await callMcpTool(testCase.name, testCase.args, authorization);
 
     expect(rest.ok).toBe(true);
     expect(mcp.result).not.toHaveProperty("isError");
+    if (testCase.binary) {
+      const restBytes = new Uint8Array(await rest.arrayBuffer());
+      const expected = {
+        id: attachmentId,
+        content_type: "image/png",
+        size_bytes: attachmentBytes.byteLength,
+        content_base64: btoa(String.fromCharCode(...restBytes)),
+      };
+      expect(JSON.parse(mcp.result.content[0]!.text)).toEqual(expected);
+      expect(mcp.result.structuredContent).toEqual(expected);
+      return;
+    }
+    const restText = await rest.text();
     const restBody = JSON.parse(restText);
     const mcpBody = JSON.parse(mcp.result.content[0]!.text);
     const normalize = testCase.normalize ?? ((body: unknown) => body);

@@ -43,6 +43,8 @@ Administrative metadata and content access are separate OAuth scopes. Content re
 | GET | `/v1/conversations/{id}/contacts` | `listContacts` | public | Read-only participant list |
 <!-- operationId: uploadMedia method: POST path: /v1/media registry: public -->
 | POST | `/v1/media` | `uploadMedia` | public | Upload media, returning an attachment ref and R2 key |
+<!-- operationId: downloadAttachment method: GET path: /v1/attachments/{id} registry: public -->
+| GET | `/v1/attachments/{id}` | `downloadAttachment` | public | Download an authorized stored message attachment |
 <!-- operationId: adminListUsers method: GET path: /v1/admin/users registry: public -->
 | GET | `/v1/admin/users` | `adminListUsers` | public | List all users (admin) |
 <!-- operationId: adminListUserClients method: GET path: /v1/admin/users/{id}/clients registry: public -->

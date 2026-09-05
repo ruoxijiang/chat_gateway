@@ -29,6 +29,7 @@ import "./handlers/clients.js";
 // (media.js).
 import "./handlers/conversations.js";
 import "./handlers/media.js";
+import "./handlers/attachments.js";
 import "./handlers/admin-content.js";
 
 // Re-exported so wrangler's durable_objects binding (apps/api/wrangler.jsonc)

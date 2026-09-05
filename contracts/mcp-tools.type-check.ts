@@ -65,9 +65,11 @@ import {
   CONTACT_SCHEMA,
   MESSAGE_SCHEMA,
   ATTACHMENT_SCHEMA,
+  ATTACHMENT_DOWNLOAD_SCHEMA,
   LIST_CLIENTS_TOOL,
   LIST_CONVERSATIONS_TOOL,
   LIST_MESSAGES_TOOL,
+  DOWNLOAD_ATTACHMENT_TOOL,
   SEND_MESSAGE_TOOL,
   UPLOAD_MEDIA_TOOL,
   LIST_CONTACTS_TOOL,
@@ -379,7 +381,7 @@ void _toolOnlyUploadMediaKeysIsContentType;
 
 // ---------------------------------------------------------------------------
 // 4. Structural non-goal enforcement (file header §6 / §8 in mcp-tools.ts):
-//    TOOLS' endpoints can only ever be drawn from the six-member closed
+//    TOOLS' endpoints can only ever be drawn from the seven-member closed
 //    union — restated here as a value-level check that the union itself
 //    hasn't silently grown (e.g. a careless edit widening
 //    `McpToolOperationId` back to the full `OperationId`).
@@ -421,13 +423,31 @@ const _excludedOperationIdsAllDocumented: ExcludedOperationIds extends Exclusion
   : never = true;
 void _excludedOperationIdsAllDocumented;
 
-// TOOLS has exactly six entries with the six §9 names — literal-length and
+// TOOLS has exactly seven entries with the seven §9 names — literal-length and
 // literal-name check.
-const _toolCount: 6 = TOOLS.length as 6;
+const _toolCount: 7 = TOOLS.length as 7;
 void _toolCount;
 type ToolNames = (typeof TOOLS)[number]["name"];
 const _toolNamesMatch: KeysEqual<
   ToolNames,
-  "list_clients" | "list_conversations" | "list_messages" | "send_message" | "upload_media" | "list_contacts"
+  "list_clients" | "list_conversations" | "list_messages" | "download_attachment" | "send_message" | "upload_media" | "list_contacts"
 > = true;
 void _toolNamesMatch;
+
+// The REST attachment endpoint is intentionally binary (`format: binary`),
+// whereas the MCP projection is JSON and therefore carries the same bytes as
+// base64. Pin the public operation's only 200 response body to binary while
+// separately proving the MCP wrapper has the documented non-empty projection
+// rather than pretending two different transports share a JSON field shape.
+type DownloadAttachmentResponse = operations["downloadAttachment"]["responses"][200]["content"]["application/octet-stream"];
+const _downloadAttachmentRestIsBinary: DownloadAttachmentResponse extends string ? true : never = true;
+void _downloadAttachmentRestIsBinary;
+const _downloadAttachmentMcpSchemaRequired: KeysEqual<
+  (typeof ATTACHMENT_DOWNLOAD_SCHEMA.required)[number],
+  "id" | "content_type" | "size_bytes" | "content_base64"
+> = true;
+void _downloadAttachmentMcpSchemaRequired;
+const _downloadAttachmentToolUsesProjection: typeof DOWNLOAD_ATTACHMENT_TOOL.outputSchema extends typeof ATTACHMENT_DOWNLOAD_SCHEMA
+  ? true
+  : never = true;
+void _downloadAttachmentToolUsesProjection;

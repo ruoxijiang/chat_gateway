@@ -47,8 +47,9 @@
  *
  * Plus the deliverable implementation-plan.md's C1.4 "Done when" actually
  * names explicitly: the route→required-scope table (§6 below),
- * `ROUTE_SCOPE_TABLE`, covering all 25 operations (T7.2 added
- * `bootstrapAdmin`/`changePassword`, 23 -> 25) across C1.2's three
+ * `ROUTE_SCOPE_TABLE`, covering all 26 operations (T7.2 added
+ * `bootstrapAdmin`/`changePassword`, and T15.6 added `downloadAttachment`)
+ * across C1.2's three
  * registries (auth-registry rows marked `auth: "unauthenticated"` or
  * `auth: "session"`, per C1.2's own security blocks — never invented here).
  * It carries a compile-time exhaustiveness check against C1.2's *generated*
@@ -518,8 +519,9 @@ export interface AuditLogRow {
  * `openapi.yaml`'s route description is the more deliberate, already-shipped
  * commitment (it argues the *why*, not just states the fact), so this file's
  * narrower reading was the one that needed to change, not the other two
- * sources. Three routes now require an audit write: the two that return
- * message bodies (`listMessages`, `adminListUserMessages`), plus
+ * sources. Four routes now require an audit write: the two that return
+ * message bodies (`listMessages`, `adminListUserMessages`), the binary
+ * message-attachment read (`downloadAttachment`), plus
  * `adminListUserConversations` (admin:content access to conversation
  * metadata, `message_count: null` per `AuditLogRow.message_count`'s own doc
  * comment anticipating exactly this case).
@@ -530,6 +532,7 @@ export interface AuditLogRow {
  */
 export type AuditLogAction =
   | "messages:read.list_messages"
+  | "messages:read.download_attachment"
   | "admin:content.list_user_messages"
   | "admin:content.list_user_conversations";
 
@@ -541,9 +544,10 @@ export type AuditLogAction =
  * `openapi.yaml` by eye a second time.
  */
 export const CONTENT_ROUTES_REQUIRING_AUDIT: Readonly<
-  Record<"listMessages" | "adminListUserMessages" | "adminListUserConversations", AuditLogAction>
+  Record<"listMessages" | "downloadAttachment" | "adminListUserMessages" | "adminListUserConversations", AuditLogAction>
 > = {
   listMessages: "messages:read.list_messages",
+  downloadAttachment: "messages:read.download_attachment",
   adminListUserMessages: "admin:content.list_user_messages",
   adminListUserConversations: "admin:content.list_user_conversations",
 };
@@ -606,6 +610,7 @@ export const ROUTE_SCOPE_TABLE = [
   { operationId: "setTyping", registry: "public", method: "POST", path: "/v1/conversations/{id}/typing", scopes: ["messages:send"], auth: "oauth2" },
   { operationId: "listContacts", registry: "public", method: "GET", path: "/v1/conversations/{id}/contacts", scopes: ["clients:read"], auth: "oauth2" },
   { operationId: "uploadMedia", registry: "public", method: "POST", path: "/v1/media", scopes: ["media:write"], auth: "oauth2" },
+  { operationId: "downloadAttachment", registry: "public", method: "GET", path: "/v1/attachments/{id}", scopes: ["messages:read"], auth: "oauth2" },
   { operationId: "adminListUsers", registry: "public", method: "GET", path: "/v1/admin/users", scopes: ["admin:metadata"], auth: "oauth2" },
   { operationId: "adminListUserClients", registry: "public", method: "GET", path: "/v1/admin/users/{id}/clients", scopes: ["admin:metadata"], auth: "oauth2" },
   { operationId: "adminListUserConversations", registry: "public", method: "GET", path: "/v1/admin/users/{id}/clients/{cid}/conversations", scopes: ["admin:content"], auth: "oauth2" },

@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject, SELF } from "cloudflare:test";
-import { insertClient, insertConversation, insertUser } from "@chat-gateway/core";
+import { insertAttachment, insertClient, insertConversation, insertUser } from "@chat-gateway/core";
 import { ROUTE_SCOPE_TABLE } from "@chat-gateway/contracts/auth";
 import { MockAdapter } from "@chat-gateway/adapter-mock";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -18,6 +18,7 @@ let grantedClientId: string;
 let omittedClientId: string;
 let grantedConversationId: string;
 let omittedConversationId: string;
+let grantedAttachmentId: string;
 
 async function seedClient(id: string) {
   const now = Date.now();
@@ -76,6 +77,13 @@ beforeEach(async () => {
   await seedClient(omittedClientId);
   grantedConversationId = await seedConversation(grantedClientId);
   omittedConversationId = await seedConversation(omittedClientId);
+  grantedAttachmentId = crypto.randomUUID();
+  const r2Key = `${grantedClientId}/${grantedAttachmentId}`;
+  await env.MEDIA.put(r2Key, "matrix attachment", { httpMetadata: { contentType: "text/plain" } });
+  await insertAttachment(env.DB, {
+    id: grantedAttachmentId, client_id: grantedClientId, r2_key: r2Key, content_type: "text/plain", size_bytes: 17,
+    platform_ref_blob: null, key_id: null, created_at: Date.now(),
+  });
 });
 
 function multipart(clientId: string): FormData {
@@ -154,6 +162,12 @@ const matrix: ClientGrantCase[] = [
     inGrant: () => request("/v1/media", { method: "POST", headers: devAuthHeaders(userId, [grantedClientId]), body: multipart(grantedClientId) }),
     outGrant: () => request("/v1/media", { method: "POST", headers: devAuthHeaders(userId, []), body: multipart(omittedClientId) }),
     inStatus: 201,
+  },
+  {
+    operationId: "downloadAttachment",
+    inGrant: () => request(`/v1/attachments/${grantedAttachmentId}`, { headers: devAuthHeaders(userId, [grantedClientId], ["messages:read"]) }),
+    outGrant: () => request(`/v1/attachments/${grantedAttachmentId}`, { headers: devAuthHeaders(userId, [], ["messages:read"]) }),
+    inStatus: 200,
   },
   {
     operationId: "streamPairingEvents",
