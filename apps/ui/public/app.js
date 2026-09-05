@@ -448,7 +448,10 @@ async function renderAdmin() {
             clientCard.append(conversations); details.append(clientCard);
           }
           clients.textContent = "Hide client metadata";
-        } catch (cause) { details.replaceChildren(make("p", cause instanceof Error ? cause.message : "Client metadata could not be loaded.")); }
+        } catch (cause) {
+          details.replaceChildren(make("p", cause instanceof Error ? cause.message : "Client metadata could not be loaded."));
+          clients.textContent = "Retry client metadata";
+        }
         finally { clients.disabled = false; }
       });
       card.append(clients, details); panel.append(card);
