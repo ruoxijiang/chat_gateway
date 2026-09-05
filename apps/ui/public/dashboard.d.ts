@@ -4,6 +4,7 @@ export interface DashboardClientView {
   id: string;
   label: string;
   status: string;
+  statusTone: "pairing" | "connected" | "disconnected" | "needs_reauth";
   health: string;
   lastPoll: { text: string; dateTime: string | null };
   healthUpdated: { text: string; dateTime: string | null };

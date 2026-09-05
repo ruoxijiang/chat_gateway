@@ -10,3 +10,6 @@ export interface NavigationItem {
 }
 
 export function navigationItems(viewer: NavigationViewer | undefined, active: NavigationItem["page"]): NavigationItem[];
+export type ApplicationRoute = NavigationItem["page"] | "pairing";
+export function applicationRoute(input: string | URL, origin?: string): ApplicationRoute | null;
+export function isClientRoutableUrl(input: string | URL, origin?: string): boolean;

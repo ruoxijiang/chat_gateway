@@ -684,6 +684,19 @@ what's allowed.
   `health_updated_at`, with distinct never/unknown states; a health update is
   never presented as a successful poll. No message composer is required in v1
   — sending remains an API/MCP capability.
+- **Application shell and responsiveness:** the static UI is a true
+  client-routed SPA after the initial asset load: Dashboard, Inbox, Connected
+  MCP apps, Account, and permitted Admin navigation update browser history and
+  re-render without a document navigation, while login, logout, consent, and
+  external OAuth redirects retain their normal full-navigation semantics. Its
+  framework-free component system follows Material Design patterns (app bar,
+  navigation items, elevated surfaces, labelled fields, clear primary and
+  destructive actions, status chips, and visible keyboard focus) without
+  introducing a second UI runtime. Layouts are responsive from narrow mobile
+  screens through desktop: navigation remains reachable, forms and actions
+  reflow, cards become a grid only when space permits, and inbox media never
+  overflows its reading column. This is presentation only; client-side route
+  state never grants authority and all private API checks remain unchanged.
 - **Named connections and pairing:** the add-connection flow collects an
   optional display label before creating a currently supported WeChat client.
   Every creation surface applies the same canonical rule: trim, Unicode-NFC

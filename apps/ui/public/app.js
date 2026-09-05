@@ -3,7 +3,7 @@ import { pairingView } from "/pairing.js";
 import { openPairingEventStream } from "/pairing-stream.js";
 import { pairingPageUrl } from "/pairing-navigation.js";
 import { collectAdminPages } from "/admin-pagination.js";
-import { navigationItems } from "/navigation.js";
+import { applicationRoute, isClientRoutableUrl, navigationItems } from "/navigation.js";
 import { inboxMessageView } from "/inbox-view.js";
 
 /* The deliberately small UI for the Phase-7 session and consent routes.
@@ -12,6 +12,7 @@ import { inboxMessageView } from "/inbox-view.js";
  * supplied adversarial strings. */
 const app = document.querySelector("#app");
 let currentViewer = null;
+let activePairingStream = null;
 
 function make(tag, text) {
   const node = document.createElement(tag);
@@ -56,20 +57,42 @@ function pageUrl(page, extra = {}) {
   return `${url.pathname}${url.search}`;
 }
 
+function stopPairingStream() {
+  activePairingStream?.close();
+  activePairingStream = null;
+}
+
+function navigate(url, { replace = false } = {}) {
+  const destination = new URL(url, location.origin);
+  if (!isClientRoutableUrl(destination.href, location.origin)) {
+    location.assign(destination.href);
+    return;
+  }
+  history[replace ? "replaceState" : "pushState"]({}, "", `${destination.pathname}${destination.search}${destination.hash}`);
+  window.scrollTo({ top: 0, behavior: "auto" });
+  void renderApplication();
+}
+
 function navigation(active) {
-  const nav = make("nav"); nav.className = "actions";
+  const nav = make("nav"); nav.className = "app-nav"; nav.setAttribute("aria-label", "Application");
+  const brand = make("a", "Chat Gateway"); brand.className = "app-brand"; brand.href = pageUrl("dashboard");
+  brand.addEventListener("click", (event) => { event.preventDefault(); navigate(brand.href); });
+  nav.append(brand);
+  const links = make("div"); links.className = "app-nav-links";
   for (const { page, label, current } of navigationItems(currentViewer, active)) {
     const link = make("a", label); link.href = pageUrl(page);
     if (current) link.setAttribute("aria-current", "page");
-    nav.append(link);
+    link.addEventListener("click", (event) => { event.preventDefault(); navigate(link.href); });
+    links.append(link);
   }
+  nav.append(links);
   const signOut = make("button", "Sign out"); signOut.type = "button";
   signOut.addEventListener("click", async () => {
     signOut.disabled = true;
     try { await fetch("/logout", { method: "POST", headers: { "x-csrf-token": cookie("cg_csrf") || "" } }); }
     finally { location.assign("/login"); }
   });
-  nav.append(signOut);
+  signOut.className = "text-button"; nav.append(signOut);
   return nav;
 }
 
@@ -83,9 +106,9 @@ async function loadViewer() {
 }
 
 function dashboardClient(client) {
-  const card = make("article"); card.className = "client-card";
+  const card = make("article"); card.className = "client-card elevated";
   card.append(make("h2", client.label));
-  const status = make("p", client.status); status.className = "status";
+  const status = make("p", client.status); status.className = `status status-chip status-${client.statusTone}`;
   const health = make("p", client.health); health.className = "muted";
   const lastPoll = make("time", client.lastPoll.text); lastPoll.className = "muted";
   if (client.lastPoll.dateTime) lastPoll.dateTime = client.lastPoll.dateTime;
@@ -95,7 +118,7 @@ function dashboardClient(client) {
   card.append(status, health, lastPoll, healthUpdated, tier);
   const actions = make("div"); actions.className = "actions";
   const inbox = make("button", "Inbox"); inbox.type = "button";
-  inbox.addEventListener("click", () => location.assign(`/?inbox_client_id=${encodeURIComponent(client.id)}`));
+  inbox.addEventListener("click", () => navigate(`/?inbox_client_id=${encodeURIComponent(client.id)}`));
   const repair = make("button", "Re-pair"); repair.type = "button";
   repair.addEventListener("click", async () => {
     repair.disabled = true;
@@ -104,14 +127,14 @@ function dashboardClient(client) {
         method: "POST", headers: { "content-type": "application/json", "x-csrf-token": cookie("cg_csrf") || "" }, body: "{}",
       });
       const paired = await json(response);
-      location.assign(pairingPageUrl(paired.id, response.headers.get("Location"), paired.pairing_session_id, location.origin));
+      navigate(pairingPageUrl(paired.id, response.headers.get("Location"), paired.pairing_session_id, location.origin));
     } catch (cause) { repair.disabled = false; card.append(make("p", cause instanceof Error ? cause.message : "Re-pairing could not start.")); }
   });
-  const remove = make("button", "Remove"); remove.type = "button";
+  const remove = make("button", "Remove"); remove.type = "button"; remove.className = "destructive-button";
   remove.addEventListener("click", async () => {
     if (!confirm(`Remove ${client.label}? Saved messages stay available.`)) return;
     remove.disabled = true;
-    try { await json(await fetch(`/api/clients/${encodeURIComponent(client.id)}`, { method: "DELETE", headers: { "x-csrf-token": cookie("cg_csrf") || "" } })); location.reload(); }
+    try { await json(await fetch(`/api/clients/${encodeURIComponent(client.id)}`, { method: "DELETE", headers: { "x-csrf-token": cookie("cg_csrf") || "" } })); navigate(pageUrl("dashboard"), { replace: true }); }
     catch (cause) { remove.disabled = false; card.append(make("p", cause instanceof Error ? cause.message : "Removal failed.")); }
   });
   actions.append(inbox, repair, remove); card.append(actions);
@@ -152,7 +175,7 @@ async function renderDashboard() {
       const label = nameInput.value;
       const response = await fetch("/api/clients", { method: "POST", headers: { "content-type": "application/json", "x-csrf-token": cookie("cg_csrf") || "" }, body: JSON.stringify({ platform: "wechat", ...(label ? { label } : {}) }) });
       const created = await json(response);
-      location.assign(pairingPageUrl(created.id, response.headers.get("Location"), created.pairing_session_id, location.origin));
+      navigate(pairingPageUrl(created.id, response.headers.get("Location"), created.pairing_session_id, location.origin));
     } catch (cause) { add.disabled = false; panel.append(make("p", cause instanceof Error ? cause.message : "Pairing could not start.")); }
   });
   panel.append(
@@ -200,7 +223,6 @@ function renderPairing() {
   const detail = make("p", "Connecting to WeChat…");
   const content = make("div");
   panel.append(title, detail, content); app.replaceChildren(panel);
-  let stream;
   function render(event) {
     const view = pairingView(event);
     title.textContent = view.title; detail.textContent = view.detail; content.replaceChildren();
@@ -221,9 +243,9 @@ function renderPairing() {
       } catch (cause) { content.append(make("p", cause instanceof Error ? cause.message : "The code could not be submitted.")); submit.disabled = false; } });
       content.append(form);
     }
-    if (view.terminal) stream?.close();
+    if (view.terminal) stopPairingStream();
   }
-  stream = openPairingEventStream(clientId, pairingSessionId, {
+  activePairingStream = openPairingEventStream(clientId, pairingSessionId, {
     onEvent: render,
     onMalformedEvent: () => { detail.textContent = "Pairing data could not be read."; },
     onReconnect: () => { detail.textContent = "Reconnecting to pairing…"; },
@@ -254,8 +276,8 @@ async function renderInbox() {
     let firstPage = true;
     function messageView(message) {
       const view = inboxMessageView(message);
-      const row = make("article"); row.className = "message";
-      const heading = make("p", `${view.direction} · ${view.status}`);
+      const row = make("article"); row.className = `message message-${message.direction}`;
+      const heading = make("p", `${view.direction} · ${view.status}`); heading.className = "message-meta status-chip";
       const when = make("time", `${new Date(message.sentAt).toLocaleString()} (${view.relativeAge})`); when.dateTime = view.dateTime;
       row.append(heading, when);
       if (view.body) row.append(make("p", view.body));
@@ -289,7 +311,7 @@ async function renderInbox() {
       if (firstPage && !conversations.data.length) { panel.append(make("p", "No observed conversations yet.")); return; }
       firstPage = false;
       for (const conversation of conversations.data) {
-      const article = make("article"); article.className = "client-card";
+      const article = make("article"); article.className = "client-card elevated";
       article.append(make("h2", conversation.display_name || conversation.external_id));
         const messageContainer = make("div"); article.append(messageContainer);
         await appendMessages(conversation, messageContainer, null);
@@ -329,7 +351,7 @@ async function renderAdmin() {
       users.replaceChildren();
       if (!rows.length) users.append(make("p", "No ordinary users yet."));
       for (const user of rows) {
-        const card = make("article"); card.className = "client-card";
+        const card = make("article"); card.className = "client-card elevated";
         card.append(make("h3", user.email), make("p", user.disabled ? "Deactivated" : "Active"));
         const actions = make("div"); actions.className = "actions";
         const reset = make("button", "Reset password"); reset.type = "button";
@@ -342,6 +364,7 @@ async function renderAdmin() {
           finally { reset.disabled = false; }
         });
         const lifecycle = make("button", user.disabled ? "Reactivate" : "Deactivate"); lifecycle.type = "button";
+        if (!user.disabled) lifecycle.className = "destructive-button";
         lifecycle.addEventListener("click", async () => {
           if (!user.disabled && !confirm(`Deactivate ${user.email}? Their saved data will remain.`)) return;
           lifecycle.disabled = true;
@@ -368,7 +391,7 @@ async function renderAdmin() {
     const users = await all("/api/admin/users");
     if (!users.length) { panel.append(make("p", "No users found.")); return; }
     for (const user of users) {
-      const card = make("article"); card.className = "client-card";
+      const card = make("article"); card.className = "client-card elevated";
       card.append(make("h2", user.email));
       const clients = make("button", "View client metadata"); clients.type = "button";
       clients.addEventListener("click", async () => {
@@ -437,10 +460,10 @@ async function renderMcpApps() {
     const grants = await json(await fetch("/api/mcp-grants", { headers: { accept: "application/json" } }));
     if (!grants.length) { panel.append(make("p", "No MCP apps are connected.")); return; }
     for (const grant of grants) {
-      const card = make("article"); card.className = "client-card";
+      const card = make("article"); card.className = "client-card elevated";
       const connections = grant.clients.map((client) => client.label || `${client.platform} connection`).join(", ") || "none";
       card.append(make("h2", grant.application.name), make("p", `Permissions: ${grant.scopes.join(", ") || "none"}`), make("p", `Connections: ${connections}`));
-      const revoke = make("button", "Revoke access"); revoke.type = "button";
+      const revoke = make("button", "Revoke access"); revoke.type = "button"; revoke.className = "destructive-button";
       revoke.addEventListener("click", async () => {
         if (!confirm(`Revoke ${grant.application.name}'s access?`)) return;
         revoke.disabled = true;
@@ -471,7 +494,7 @@ function renderLogin() {
     try {
       const response = await fetch("/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: data.get("email"), password: data.get("password") }) });
       if (!response.ok) await json(response);
-      location.assign(returnTo);
+      navigate(returnTo);
     } catch (cause) {
       error.hidden = false; showError(error, cause instanceof Error ? cause.message : "Sign-in failed.");
       submit.disabled = false;
@@ -540,19 +563,21 @@ async function renderConsent() {
 }
 
 async function renderApplication() {
+  stopPairingStream();
   if (location.pathname === "/login") return renderLogin();
   if (location.pathname === "/consent") return renderConsent();
   try { currentViewer = await loadViewer(); } catch (cause) {
     app.replaceChildren(make("p", cause instanceof Error ? cause.message : "Your session could not be verified.")); return;
   }
   if (!currentViewer) return;
-  const params = new URL(location.href).searchParams;
-  if (params.has("pairing_client_id")) return renderPairing();
-  if (params.has("inbox_client_id") || params.get("page") === "inbox") return renderInbox();
-  if (params.get("page") === "mcp") return renderMcpApps();
-  if (params.get("page") === "account") return renderAccount();
-  if (params.get("page") === "admin" || params.has("admin")) return renderAdmin();
+  const route = applicationRoute(location.href, location.origin);
+  if (route === "pairing") return renderPairing();
+  if (route === "inbox") return renderInbox();
+  if (route === "mcp") return renderMcpApps();
+  if (route === "account") return renderAccount();
+  if (route === "admin") return renderAdmin();
   return renderDashboard();
 }
 
+window.addEventListener("popstate", () => { void renderApplication(); });
 void renderApplication();

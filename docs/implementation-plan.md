@@ -1831,6 +1831,34 @@ hard user deletion are deliberately out of scope.
 
 ---
 
+## Phase 15 — Responsive Material application shell
+
+This presentation-only follow-on modernizes the existing private UI without
+adding a second frontend runtime or changing its service-binding/API authority
+boundaries. It does not add a message composer, platform capability, public
+route, or client-side authorization decision.
+
+### T15.1 [BUILD] Material-pattern responsive SPA refresh
+- **Tests first:** pure navigation tests prove same-origin application routes
+  are recognized as client-routable while login/consent/external destinations
+  retain full navigation; the existing server-derived Admin-entry rule remains
+  unchanged. Presentation tests pin route labels and accessible status metadata
+  without coupling to implementation-specific DOM structure.
+- **Implementation:** replace document navigation between application sections
+  with History API navigation and `popstate` re-rendering; use a local
+  Material-inspired component vocabulary (app bar, responsive nav, cards,
+  buttons, fields, chips, elevation, focus states, and bounded media) in the
+  existing framework-free static assets. Reflow grids, forms, actions, and
+  message content for narrow touch screens and desktop widths.
+- **Done when:** Dashboard, Inbox, Connected MCP apps, Account, and an
+  authorized Admin page transition without a full document load; Back/Forward
+  restores the selected app section; the same private endpoint/CSRF behavior
+  remains intact; CSS has narrow-screen and desktop layouts; UI/API tests and
+  a manual staging viewport smoke pass.
+- **Depends on:** T14.6.
+
+---
+
 ## 5. Sequencing summary
 
 ```

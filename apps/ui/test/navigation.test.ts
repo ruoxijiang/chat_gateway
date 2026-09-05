@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { navigationItems } from "../public/navigation.js";
+import { applicationRoute, isClientRoutableUrl, navigationItems } from "../public/navigation.js";
 
 describe("T14.4 application navigation", () => {
   it("keeps each user-facing section reachable without treating query state as admin authority", () => {
@@ -16,5 +16,16 @@ describe("T14.4 application navigation", () => {
     expect(navigationItems({ email: "admin@example.test", isAdmin: true }, "admin")).toContainEqual(
       { page: "admin", label: "Admin", current: true },
     );
+  });
+
+  it("recognizes only same-origin application routes for History API navigation", () => {
+    const origin = "https://ui.example.test";
+    expect(applicationRoute("/?page=inbox", origin)).toBe("inbox");
+    expect(applicationRoute("/?inbox_client_id=client", origin)).toBe("inbox");
+    expect(applicationRoute("/?pairing_client_id=client&pairing_session_id=session", origin)).toBe("pairing");
+    expect(applicationRoute("/login", origin)).toBeNull();
+    expect(applicationRoute("https://other.example.test/?page=account", origin)).toBeNull();
+    expect(isClientRoutableUrl("/?page=account", origin)).toBe(true);
+    expect(isClientRoutableUrl("/consent?consent_id=opaque", origin)).toBe(false);
   });
 });

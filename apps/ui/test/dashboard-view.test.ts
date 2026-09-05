@@ -38,6 +38,7 @@ describe("T10.1 dashboard view", () => {
         id: connectedClient.id,
         label: "Alice's WeChat",
         status: "Connected",
+        statusTone: "connected",
         health: "Healthy — last poll succeeded",
         pollTier: "Warm polling",
       }),

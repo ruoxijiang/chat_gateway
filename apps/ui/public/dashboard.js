@@ -32,6 +32,7 @@ export function dashboardView(page, now = Date.now()) {
     id: client.id,
     label: client.label ?? `${client.platform === "wechat" ? "WeChat" : client.platform} client`,
     status: STATUS_LABELS[client.status],
+    statusTone: client.status,
     health: healthLabel(client),
     lastPoll: freshness(client.last_successful_poll_at, "Last successful poll", now),
     healthUpdated: freshness(client.health_updated_at, "Health updated", now),
