@@ -13,6 +13,7 @@ import { inboxMessageView } from "/inbox-view.js";
 const app = document.querySelector("#app");
 let currentViewer = null;
 let activePairingStream = null;
+let activeRenderGeneration = 0;
 
 function make(tag, text) {
   const node = document.createElement(tag);
@@ -60,6 +61,10 @@ function pageUrl(page, extra = {}) {
 function stopPairingStream() {
   activePairingStream?.close();
   activePairingStream = null;
+}
+
+function isActiveRender(generation) {
+  return generation === activeRenderGeneration;
 }
 
 function navigate(url, { replace = false } = {}) {
@@ -147,15 +152,17 @@ async function fetchDashboardPage(cursor) {
   return json(response);
 }
 
-async function renderDashboard() {
+async function renderDashboard(generation) {
   app.replaceChildren(make("p", "Loading your clients…"));
   let page;
   try {
     page = await fetchDashboardPage(null);
     if (!page) return;
   } catch (cause) {
-    app.replaceChildren(make("p", cause instanceof Error ? cause.message : "Your clients could not be loaded.")); return;
+    if (isActiveRender(generation)) app.replaceChildren(make("p", cause instanceof Error ? cause.message : "Your clients could not be loaded."));
+    return;
   }
+  if (!isActiveRender(generation)) return;
   const view = dashboardView(page);
   const panel = make("section"); panel.className = "panel";
   panel.append(navigation("dashboard"), make("h1", view.heading));
@@ -265,7 +272,9 @@ async function renderInbox() {
       const choices = make("div"); choices.className = "client-list";
       for (const client of page.data) {
         const link = make("a", client.label || `${client.platform} client`);
-        link.href = pageUrl("inbox", { inbox_client_id: client.id }); choices.append(link);
+        link.href = pageUrl("inbox", { inbox_client_id: client.id });
+        link.addEventListener("click", (event) => { event.preventDefault(); navigate(link.href); });
+        choices.append(link);
       }
       panel.append(choices);
     } catch (cause) { panel.append(make("p", cause instanceof Error ? cause.message : "The inbox could not be loaded.")); }
@@ -494,7 +503,7 @@ function renderLogin() {
     try {
       const response = await fetch("/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: data.get("email"), password: data.get("password") }) });
       if (!response.ok) await json(response);
-      navigate(returnTo);
+      location.assign(returnTo);
     } catch (cause) {
       error.hidden = false; showError(error, cause instanceof Error ? cause.message : "Sign-in failed.");
       submit.disabled = false;
@@ -563,20 +572,22 @@ async function renderConsent() {
 }
 
 async function renderApplication() {
+  const generation = ++activeRenderGeneration;
   stopPairingStream();
   if (location.pathname === "/login") return renderLogin();
   if (location.pathname === "/consent") return renderConsent();
   try { currentViewer = await loadViewer(); } catch (cause) {
-    app.replaceChildren(make("p", cause instanceof Error ? cause.message : "Your session could not be verified.")); return;
+    if (isActiveRender(generation)) app.replaceChildren(make("p", cause instanceof Error ? cause.message : "Your session could not be verified."));
+    return;
   }
-  if (!currentViewer) return;
+  if (!isActiveRender(generation) || !currentViewer) return;
   const route = applicationRoute(location.href, location.origin);
   if (route === "pairing") return renderPairing();
   if (route === "inbox") return renderInbox();
   if (route === "mcp") return renderMcpApps();
   if (route === "account") return renderAccount();
   if (route === "admin") return renderAdmin();
-  return renderDashboard();
+  return renderDashboard(generation);
 }
 
 window.addEventListener("popstate", () => { void renderApplication(); });
