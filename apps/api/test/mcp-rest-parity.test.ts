@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { runInDurableObject, SELF } from "cloudflare:test";
 import { insertClient, insertConversation, insertUser } from "@chat-gateway/core";
 import { MockAdapter } from "@chat-gateway/adapter-mock";
+import { MCP_DISCOVERABLE_SCOPES } from "@chat-gateway/contracts/mcp-tools";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { ClientSessionDO } from "@chat-gateway/core";
 import mcpWorker from "../../mcp/src/index.js";
@@ -151,7 +152,7 @@ describe("MCP to real REST parity (T9.2)", () => {
     expect(rest.status).toBe(401);
     expect(mcp.status).toBe(401);
     expect(mcp.headers.get("WWW-Authenticate")).toBe(
-      'Bearer resource_metadata="https://example.com/.well-known/oauth-protected-resource"',
+      `Bearer resource_metadata="https://example.com/.well-known/oauth-protected-resource", scope="${MCP_DISCOVERABLE_SCOPES.join(" ")}"`,
     );
     expect(await mcp.json()).toEqual({ error: "unauthenticated" });
   });

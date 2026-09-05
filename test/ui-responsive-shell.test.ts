@@ -9,7 +9,7 @@ describe("T15.1 responsive Material-pattern SPA shell", () => {
     expect(app).toContain("history[replace ? \"replaceState\" : \"pushState\"]");
     expect(app).toContain('window.addEventListener("popstate"');
     expect(app).toContain("location.assign(returnTo)");
-    expect(app).toContain("link.addEventListener(\"click\", (event) => { event.preventDefault(); navigate(link.href); });");
+    expect(app).toContain("if (isPlainPrimaryClick(event)) { event.preventDefault(); navigate(link.href); }");
     expect(app).not.toContain("location.reload");
   });
 
