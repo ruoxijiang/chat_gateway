@@ -27,7 +27,10 @@ authenticated staging browser check after deployment.
 
 ## Staging viewport evidence
 
-Pending deployment and authenticated manual execution of the T15.1 staging
-responsive SPA smoke runbook. This record must be completed with observed
-facts only; it must not claim the manual viewport check has passed before it
-has been performed.
+- **Deployment:** staging UI version `6598e6dd-3689-4f8a-8e23-f4d301fcfda4`
+  deployed at 2026-09-05T01:28:36Z. Wrangler uploaded six modified static
+  assets and retained the existing staging KV, D1, and API bindings.
+- **Authenticated viewport smoke:** pending manual execution of the T15.1
+  staging responsive SPA smoke runbook. This record must be completed with
+  observed facts only; it must not claim the desktop/mobile viewport checks
+  have passed before they have been performed.
