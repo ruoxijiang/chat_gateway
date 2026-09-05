@@ -23,6 +23,7 @@ export const PRIVATE_UI_ROUTE_CONTRACTS = [
   { method: "POST", path: "/ui/users/:id/deactivate", authority: "session_admin", csrf: true, response: "empty" },
   { method: "POST", path: "/ui/users/:id/reactivate", authority: "session_admin", csrf: true, response: "empty" },
   { method: "GET", path: "/ui/mcp-grants", authority: "session", csrf: false, response: "ConnectedMcpApp[]" },
+  { method: "PATCH", path: "/ui/mcp-grants/:grantId/display-name", authority: "session_owner", csrf: true, request: "UpdateMcpAppDisplayNameRequest", response: "McpAppDisplayName" },
   { method: "DELETE", path: "/ui/mcp-grants/:grantId", authority: "session_owner", csrf: true, response: "empty" },
   // Cross-user IDs return the ordinary not_found response. This route does
   // not confer admin content viewing; that stays on the audited admin path.
@@ -112,7 +113,10 @@ export interface ConnectedMcpApp {
   grantId: string;
   application: {
     id: string;
+    /** Client-reported OAuth registration metadata. Never owner-editable. */
     name: string;
+    /** Optional, owner-private display preference for this OAuth client. */
+    displayName: string | null;
   };
   scopes: Scope[];
   clientIds: string[];
@@ -120,6 +124,16 @@ export interface ConnectedMcpApp {
    * connection display metadata so a human can distinguish named accounts. */
   clients: Array<{ id: string; label: string | null; platform: string }>;
   createdAt: number;
+}
+
+/** Empty/whitespace input clears the optional name using the canonical label
+ * normalizer; it never changes the OAuth client's provider-reported name. */
+export interface UpdateMcpAppDisplayNameRequest {
+  displayName: string | null;
+}
+
+export interface McpAppDisplayName {
+  displayName: string | null;
 }
 
 /** Private projection for an inbox attachment. `caption` is intentionally

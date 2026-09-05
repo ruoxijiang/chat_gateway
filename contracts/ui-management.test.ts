@@ -20,6 +20,17 @@ describe("T14.1 private management contract", () => {
     }
   });
 
+  it("makes MCP display-name updates owner-only private mutations", () => {
+    expect(PRIVATE_UI_ROUTE_CONTRACTS).toContainEqual({
+      method: "PATCH",
+      path: "/ui/mcp-grants/:grantId/display-name",
+      authority: "session_owner",
+      csrf: true,
+      request: "UpdateMcpAppDisplayNameRequest",
+      response: "McpAppDisplayName",
+    });
+  });
+
   it("pins the private media safety policy", () => {
     expect(PRIVATE_ATTACHMENT_HEADERS).toEqual({ cacheControl: "private, no-store", contentTypeOptions: "nosniff" });
     expect(INLINE_ATTACHMENT_CONTENT_TYPES).toContain("image/png");

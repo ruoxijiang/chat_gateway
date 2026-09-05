@@ -110,6 +110,16 @@ function cases(): OrphanCase[] {
       params: () => [crypto.randomUUID(), oauthClientId, BOGUS, now()],
     },
     {
+      name: "oauth_client_user_preferences.user_id -> users(id)",
+      sql: "INSERT INTO oauth_client_user_preferences (user_id, oauth_client_id, display_name, updated_at) VALUES (?, ?, 'name', ?)",
+      params: () => [BOGUS, oauthClientId, now()],
+    },
+    {
+      name: "oauth_client_user_preferences.oauth_client_id -> oauth_clients(id)",
+      sql: "INSERT INTO oauth_client_user_preferences (user_id, oauth_client_id, display_name, updated_at) VALUES (?, ?, 'name', ?)",
+      params: () => [userId, BOGUS, now()],
+    },
+    {
       name: "oauth_grant_clients.grant_id -> oauth_grants(id)",
       sql: "INSERT INTO oauth_grant_clients (grant_id, client_id) VALUES (?, ?)",
       params: () => [BOGUS, clientId],
