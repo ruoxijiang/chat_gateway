@@ -5,6 +5,7 @@ import { pairingPageUrl } from "/pairing-navigation.js";
 import { collectAdminPages } from "/admin-pagination.js";
 import { applicationRoute, isClientRoutableUrl, isPlainPrimaryClick, navigationItems } from "/navigation.js";
 import { inboxMessageView } from "/inbox-view.js";
+import { adminClientMetadataView } from "/admin-client-metadata.js";
 
 /* The deliberately small UI for the Phase-7 session and consent routes.
  * Dynamic values always use textContent (not HTML interpolation): OAuth
@@ -402,12 +403,25 @@ async function renderAdmin() {
     for (const user of users) {
       const card = make("article"); card.className = "client-card elevated";
       card.append(make("h2", user.email));
-      const clients = make("button", "View client metadata"); clients.type = "button";
+      const clients = make("button", "Show client metadata"); clients.type = "button";
+      const details = make("div"); details.className = "admin-client-details"; details.hidden = true;
+      details.id = `admin-client-metadata-${user.id}`; details.setAttribute("aria-live", "polite");
+      clients.setAttribute("aria-controls", details.id); clients.setAttribute("aria-expanded", "false");
       clients.addEventListener("click", async () => {
+        if (details.dataset.loaded === "true") {
+          details.hidden = !details.hidden;
+          clients.textContent = details.hidden ? "Show client metadata" : "Hide client metadata";
+          clients.setAttribute("aria-expanded", String(!details.hidden));
+          return;
+        }
         clients.disabled = true;
+        details.hidden = false; details.replaceChildren(make("p", "Loading client metadata…"));
+        clients.setAttribute("aria-expanded", "true");
         try {
           const page = await all(`/api/admin/users/${encodeURIComponent(user.id)}/clients`);
-          const list = make("div");
+          const view = adminClientMetadataView(page);
+          details.replaceChildren(); details.dataset.loaded = "true";
+          if (view.empty) details.append(make("p", view.message));
           for (const client of page) {
             const clientCard = make("section"); clientCard.append(make("h3", client.label || `${client.platform} client`), make("p", client.status));
             const conversations = make("button", "View conversations (audited)"); conversations.type = "button";
@@ -431,12 +445,13 @@ async function renderAdmin() {
                 clientCard.append(conversationList);
               } catch (cause) { conversations.disabled = false; clientCard.append(make("p", cause instanceof Error ? cause.message : "Conversations could not be loaded.")); }
             });
-            clientCard.append(conversations); list.append(clientCard);
+            clientCard.append(conversations); details.append(clientCard);
           }
-          card.append(list);
-        } catch (cause) { clients.disabled = false; card.append(make("p", cause instanceof Error ? cause.message : "Client metadata could not be loaded.")); }
+          clients.textContent = "Hide client metadata";
+        } catch (cause) { details.replaceChildren(make("p", cause instanceof Error ? cause.message : "Client metadata could not be loaded.")); }
+        finally { clients.disabled = false; }
       });
-      card.append(clients); panel.append(card);
+      card.append(clients, details); panel.append(card);
     }
   } catch (cause) { panel.append(make("p", cause instanceof Error ? cause.message : "Administration is unavailable.")); }
 }

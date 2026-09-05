@@ -721,7 +721,8 @@ what's allowed.
 - **Admin UI**: everything in the user UI, plus a cross-user client
   browser (uses the admin-scoped API, not a separate backend; splits
   `admin:metadata` views from the separate `admin:content` action per
-  §7). The browser reaches those same API-Worker operations through narrow,
+  §7). A metadata lookup with no connected client records displays an explicit
+  empty state rather than a blank result. The browser reaches those same API-Worker operations through narrow,
   session-authenticated private bridges because its host-only UI session is
   not an OAuth bearer token. The bridge verifies `users.is_admin` on every
   request, exposes metadata and content on distinct routes, and creates no

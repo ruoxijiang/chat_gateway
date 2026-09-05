@@ -70,6 +70,8 @@ legend { color: var(--md-on-surface-variant); font-weight: 700; padding: 0 .4rem
 .message img, .message video { border-radius: .75rem; display: block; height: auto; margin-top: .75rem; max-width: 100%; }
 .message audio { margin-top: .75rem; max-width: 100%; }
 .message a, .client-card a, .panel a { color: var(--md-primary); font-weight: 650; }
+.admin-client-details { display: grid; gap: .75rem; margin-top: 1rem; }
+.admin-client-details > section { border-top: 1px solid color-mix(in srgb, var(--md-outline) 24%, transparent); padding-top: 1rem; }
 img { max-width: 100%; }
 form { max-width: 40rem; }
 form > button { margin-top: .5rem; }
