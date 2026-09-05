@@ -439,7 +439,7 @@ void _toolNamesMatch;
 // base64. Pin the public operation's only 200 response body to binary while
 // separately proving the MCP wrapper has the documented non-empty projection
 // rather than pretending two different transports share a JSON field shape.
-type DownloadAttachmentResponse = operations["downloadAttachment"]["responses"][200]["content"]["application/octet-stream"];
+type DownloadAttachmentResponse = operations["downloadAttachment"]["responses"][200]["content"]["*/*"];
 const _downloadAttachmentRestIsBinary: DownloadAttachmentResponse extends string ? true : never = true;
 void _downloadAttachmentRestIsBinary;
 const _downloadAttachmentMcpSchemaRequired: KeysEqual<

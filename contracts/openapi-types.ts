@@ -1581,12 +1581,14 @@ export interface operations {
                     "Content-Disposition"?: string;
                     /** @description Exact stored byte count. */
                     "Content-Length"?: number;
+                    /** @description Always `private, no-store`. */
+                    "Cache-Control"?: "private, no-store";
                     /** @description Always `nosniff`. */
                     "X-Content-Type-Options"?: "nosniff";
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/octet-stream": string;
+                    "*/*": string;
                 };
             };
             401: components["responses"]["Unauthenticated"];
