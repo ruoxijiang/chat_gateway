@@ -566,18 +566,28 @@ function selection(legend, items, checked, prefix) {
   section.append(choices); return section;
 }
 
-async function renderConsent() {
+async function renderConsent(generation) {
+  app.replaceChildren(make("p", "Loading your session…"));
+  try { currentViewer = await loadViewer(); } catch (cause) {
+    if (isActiveRender(generation)) app.replaceChildren(make("p", cause instanceof Error ? cause.message : "Your session could not be verified."));
+    return;
+  }
+  if (!isActiveRender(generation) || !currentViewer) return;
   const consentId = new URL(location.href).searchParams.get("consent_id");
-  if (!consentId) { app.replaceChildren(make("p", "This consent request is missing its identifier.")); return; }
-  app.replaceChildren(make("p", "Loading consent request…"));
+  const panel = make("section"); panel.className = "panel";
+  panel.append(navigation(), make("h1", "Approve access"));
+  app.replaceChildren(panel);
+  if (!consentId) { panel.append(make("p", "This consent request is missing its identifier.")); return; }
+  panel.append(make("p", "Loading consent request…"));
   let request;
   try {
     request = await json(await fetch(`/consent?consent_id=${encodeURIComponent(consentId)}`, { headers: { accept: "application/json" } }));
   } catch (cause) {
-    app.replaceChildren(make("p", cause instanceof Error ? cause.message : "The consent request could not be loaded.")); return;
+    if (isActiveRender(generation)) panel.replaceChildren(navigation(), make("h1", "Approve access"), make("p", cause instanceof Error ? cause.message : "The consent request could not be loaded."));
+    return;
   }
-  const panel = make("section"); panel.className = "panel";
-  panel.append(make("h1", "Approve access"), make("p", `${request.oauth_client.name} is requesting access to the clients you select below.`));
+  if (!isActiveRender(generation)) return;
+  panel.replaceChildren(navigation(), make("h1", "Approve access"), make("p", `${request.oauth_client.name} is requesting access to the clients you select below.`));
   panel.append(make("p", "Each checked client is granted individually. Clients you add later are never included automatically."));
   const selectedClients = new Set(request.preselected_client_ids || []);
   const permissionView = consentPermissionView(request.requested_scopes || []);
@@ -618,7 +628,7 @@ async function renderApplication() {
   const generation = ++activeRenderGeneration;
   stopPairingStream();
   if (location.pathname === "/login") return renderLogin();
-  if (location.pathname === "/consent") return renderConsent();
+  if (location.pathname === "/consent") return renderConsent(generation);
   try { currentViewer = await loadViewer(); } catch (cause) {
     if (isActiveRender(generation)) app.replaceChildren(make("p", cause instanceof Error ? cause.message : "Your session could not be verified."));
     return;

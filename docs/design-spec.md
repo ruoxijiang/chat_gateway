@@ -714,6 +714,12 @@ what's allowed.
   reflow, cards become a grid only when space permits, and inbox media never
   overflows its reading column. This is presentation only; client-side route
   state never grants authority and all private API checks remain unchanged.
+- **Consent recovery shell:** after session validation, every consent-screen
+  state—including missing, expired, denied, or unavailable consent—retains the
+  standard signed-in application navigation. Navigation leaves the OAuth
+  consent route deliberately; it does not approve, resume, or alter a pending
+  authorization request. This prevents a stale consent link from trapping a
+  user away from Dashboard, Inbox, Connected MCP apps, or Account.
 - **Named connections and pairing:** the add-connection flow collects an
   optional display label before creating a currently supported WeChat client.
   Every creation surface applies the same canonical rule: trim, Unicode-NFC

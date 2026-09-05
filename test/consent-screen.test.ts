@@ -25,6 +25,13 @@ describe("T7.5 consent screen", () => {
     expect(consentApp).toContain("if (!permissionView.canApprove) approve.disabled = true");
   });
 
+  it("keeps signed-in navigation available for every consent outcome", () => {
+    expect(consentApp).toContain("async function renderConsent(generation)");
+    expect(consentApp).toContain('panel.append(navigation(), make("h1", "Approve access"))');
+    expect(consentApp).toContain('panel.replaceChildren(navigation(), make("h1", "Approve access")');
+    expect(consentApp).toContain("if (!isActiveRender(generation)) return;");
+  });
+
   it("keeps login continuation same-origin even for browser backslash URL parsing", () => {
     // WHATWG treats `/\\evil.example` as a network-path reference. The
     // continuation must therefore be resolved and origin-checked, not merely

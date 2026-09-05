@@ -1878,6 +1878,20 @@ route, or client-side authorization decision.
   API/UI, type, and drift checks pass.
 - **Depends on:** T15.1, T7.5, T14.3.
 
+### T15.3 [BUILD] Signed-in consent recovery navigation
+- **Tests first:** consent-shell tests prove a session-derived application nav
+  appears before successful and failed consent content, while unauthenticated
+  login/OAuth redirects retain their existing full-navigation behavior.
+- **Implementation:** load the existing viewer-safe identity before rendering
+  consent content, render the shared signed-in navigation for all consent
+  outcomes, and discard a delayed consent response if the user has navigated
+  elsewhere in the SPA.
+- **Done when:** a signed-in user can leave successful, missing, expired, or
+  unavailable consent states for Dashboard, Inbox, Connected MCP apps, and
+  Account without changing any authorization decision; UI/API/type/drift
+  checks pass.
+- **Depends on:** T15.1, T7.5.
+
 ---
 
 ## 5. Sequencing summary
