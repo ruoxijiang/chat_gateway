@@ -30,6 +30,11 @@ authenticated staging browser check after deployment.
 - **Deployment:** staging UI version `6598e6dd-3689-4f8a-8e23-f4d301fcfda4`
   deployed at 2026-09-05T01:28:36Z. Wrangler uploaded six modified static
   assets and retained the existing staging KV, D1, and API bindings.
+- **Admin empty-state follow-up:** staging UI version
+  `87b16f2d-6f5f-4708-b777-f931ec476d2e` deployed at 2026-09-05T01:35:26Z.
+  It adds an explicit no-connected-client outcome, loading/retry feedback, and
+  Show/Hide details to the Admin cross-user metadata lookup; the same staging
+  bindings were retained.
 - **Authenticated viewport smoke:** pending manual execution of the T15.1
   staging responsive SPA smoke runbook. This record must be completed with
   observed facts only; it must not claim the desktop/mobile viewport checks
