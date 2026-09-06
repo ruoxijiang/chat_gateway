@@ -24,8 +24,13 @@ capacity, cost, pairing, or message-delivery behavior.
 4. Repeat the shell navigation and Inbox check in the narrow viewport. The app
    bar remains reachable, controls can be tapped without horizontal page
    overflow, cards/actions reflow, and media stays within the reading column.
-5. Keyboard-check one desktop page: focus is visibly identifiable for a nav
-   item, form field, and button.
+5. With a deliberately long Inbox, Dashboard connection list, or Connected
+   MCP-app list, scroll the list. The app bar and page heading remain in
+   place; the browser document does not acquire a second vertical scrollbar.
+   Repeat with an empty Inbox or connection list in a short/narrow viewport to
+   confirm its message and controls remain reachable.
+6. Keyboard-check one desktop page: focus is visibly identifiable for a nav
+   item, form field, button, and the named list region.
 
 ## Record
 
