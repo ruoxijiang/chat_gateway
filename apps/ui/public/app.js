@@ -166,8 +166,10 @@ async function renderDashboard(generation) {
   }
   if (!isActiveRender(generation)) return;
   const view = dashboardView(page);
-  const panel = make("section"); panel.className = "panel";
+  const panel = make("section"); panel.className = "panel app-page dashboard-page";
   panel.append(navigation("dashboard"), make("h1", view.heading));
+  const content = make("section"); content.className = "dashboard-client-list";
+  content.setAttribute("role", "region"); content.setAttribute("aria-label", "WeChat connections"); content.tabIndex = 0;
   // This is the affirmative acknowledgement recorded immediately before a
   // pairing attempt. Keep the wording tied to the disclosure shown beside it:
   // a generic "Add" button would make the acknowledgement too implicit.
@@ -185,19 +187,19 @@ async function renderDashboard(generation) {
       const response = await fetch("/api/clients", { method: "POST", headers: { "content-type": "application/json", "x-csrf-token": cookie("cg_csrf") || "" }, body: JSON.stringify({ platform: "wechat", ...(label ? { label } : {}) }) });
       const created = await json(response);
       navigate(pairingPageUrl(created.id, response.headers.get("Location"), created.pairing_session_id, location.origin));
-    } catch (cause) { add.disabled = false; panel.append(make("p", cause instanceof Error ? cause.message : "Pairing could not start.")); }
+    } catch (cause) { add.disabled = false; content.append(make("p", cause instanceof Error ? cause.message : "Pairing could not start.")); }
   });
-  panel.append(
+  content.append(
     make("p", "Pairing connects this bot to your personal WeChat identity. Automated or high-volume behavior can trigger restrictions against your personal account."),
     make("p", "Only the paired WeChat owner can send inbound messages in this version."),
     addForm,
   );
   addForm.append(connectionName, add);
-  if (view.emptyMessage) panel.append(make("p", view.emptyMessage));
+  if (view.emptyMessage) content.append(make("p", view.emptyMessage));
   else {
     const clients = make("div"); clients.className = "client-list";
     for (const client of view.clients) clients.append(dashboardClient(client));
-    panel.append(clients);
+    content.append(clients);
     let nextCursor = view.nextCursor;
     if (nextCursor) {
       const more = make("button", "Load more clients"); more.type = "button";
@@ -213,12 +215,13 @@ async function renderDashboard(generation) {
           else more.disabled = false;
         } catch (cause) {
           more.disabled = false;
-          app.append(make("p", cause instanceof Error ? cause.message : "More clients could not be loaded."));
+          content.append(make("p", cause instanceof Error ? cause.message : "More clients could not be loaded."));
         }
       });
-      panel.append(more);
+      content.append(more);
     }
   }
+  panel.append(content);
   app.replaceChildren(panel);
 }
 
@@ -263,14 +266,17 @@ function renderPairing() {
 
 async function renderInbox() {
   const clientId = new URL(location.href).searchParams.get("inbox_client_id");
-  const panel = make("section"); panel.className = "panel";
+  const panel = make("section"); panel.className = "panel app-page inbox-page";
   panel.append(navigation("inbox"), make("h1", "Inbox")); app.replaceChildren(panel);
   if (!clientId) {
+    const connections = make("section"); connections.className = "inbox-list";
+    connections.setAttribute("role", "region"); connections.setAttribute("aria-label", "WeChat connections"); connections.tabIndex = 0;
+    panel.append(connections);
     try {
       const page = await fetchDashboardPage(null);
       if (!page) return;
-      if (!page.data.length) { panel.append(make("p", "Add a WeChat connection before opening its inbox.")); return; }
-      panel.append(make("p", "Choose a connection to view its observed conversations."));
+      if (!page.data.length) { connections.append(make("p", "Add a WeChat connection before opening its inbox.")); return; }
+      connections.append(make("p", "Choose a connection to view its observed conversations."));
       const choices = make("div"); choices.className = "client-list";
       for (const client of page.data) {
         const link = make("a", client.label || `${client.platform} client`);
@@ -278,12 +284,15 @@ async function renderInbox() {
         link.addEventListener("click", (event) => { if (isPlainPrimaryClick(event)) { event.preventDefault(); navigate(link.href); } });
         choices.append(link);
       }
-      panel.append(choices);
-    } catch (cause) { panel.append(make("p", cause instanceof Error ? cause.message : "The inbox could not be loaded.")); }
+      connections.append(choices);
+    } catch (cause) { connections.append(make("p", cause instanceof Error ? cause.message : "The inbox could not be loaded.")); }
     return;
   }
+  let conversationsContainer;
   try {
-    const conversationsContainer = make("div");
+    conversationsContainer = make("div"); conversationsContainer.className = "inbox-list";
+    conversationsContainer.setAttribute("role", "region"); conversationsContainer.setAttribute("aria-label", "Conversations and messages");
+    conversationsContainer.tabIndex = 0;
     let firstPage = true;
     function messageView(message) {
       const view = inboxMessageView(message);
@@ -319,7 +328,7 @@ async function renderInbox() {
     async function appendConversations(cursor) {
       const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
       const conversations = await json(await fetch(`/api/clients/${encodeURIComponent(clientId)}/conversations${query}`));
-      if (firstPage && !conversations.data.length) { panel.append(make("p", "No observed conversations yet.")); return; }
+      if (firstPage && !conversations.data.length) { conversationsContainer.append(make("p", "No observed conversations yet.")); return; }
       firstPage = false;
       for (const conversation of conversations.data) {
       const article = make("article"); article.className = "client-card elevated";
@@ -333,14 +342,14 @@ async function renderInbox() {
         more.addEventListener("click", async () => {
           more.disabled = true;
           try { await appendConversations(conversations.next_cursor); more.remove(); }
-          catch (cause) { more.disabled = false; panel.append(make("p", cause instanceof Error ? cause.message : "More conversations could not be loaded.")); }
+          catch (cause) { more.disabled = false; conversationsContainer.append(make("p", cause instanceof Error ? cause.message : "More conversations could not be loaded.")); }
         });
         conversationsContainer.append(more);
       }
     }
     panel.append(conversationsContainer);
     await appendConversations(null);
-  } catch (cause) { panel.append(make("p", cause instanceof Error ? cause.message : "The inbox could not be loaded.")); }
+  } catch (cause) { (conversationsContainer || panel).append(make("p", cause instanceof Error ? cause.message : "The inbox could not be loaded.")); }
 }
 
 async function renderAdmin() {
@@ -481,12 +490,15 @@ function renderAccount() {
 }
 
 async function renderMcpApps() {
-  const panel = make("section"); panel.className = "panel";
-  panel.append(navigation("mcp"), make("h1", "Connected MCP apps"), make("p", "These apps have an active, client-specific authorization grant. Revoking access immediately denies the gateway grant."));
+  const panel = make("section"); panel.className = "panel app-page mcp-page";
+  const grantsContainer = make("section"); grantsContainer.className = "mcp-grant-list";
+  grantsContainer.setAttribute("role", "region"); grantsContainer.setAttribute("aria-label", "Connected MCP apps"); grantsContainer.tabIndex = 0;
+  grantsContainer.append(make("p", "These apps have an active, client-specific authorization grant. Revoking access immediately denies the gateway grant."));
+  panel.append(navigation("mcp"), make("h1", "Connected MCP apps"), grantsContainer);
   app.replaceChildren(panel);
   try {
     const grants = await json(await fetch("/api/mcp-grants", { headers: { accept: "application/json" } }));
-    if (!grants.length) { panel.append(make("p", "No MCP apps are connected.")); return; }
+    if (!grants.length) { grantsContainer.append(make("p", "No MCP apps are connected.")); return; }
     for (const grant of grants) {
       const card = make("article"); card.className = "client-card elevated";
       const connections = grant.clients.map((client) => client.label || `${client.platform} connection`).join(", ") || "none";
@@ -519,9 +531,9 @@ async function renderMcpApps() {
         try { await json(await fetch(`/api/mcp-grants/${encodeURIComponent(grant.grantId)}`, { method: "DELETE", headers: { "x-csrf-token": cookie("cg_csrf") || "" } })); card.remove(); }
         catch (cause) { revoke.disabled = false; card.append(make("p", cause instanceof Error ? cause.message : "Access could not be revoked.")); }
       });
-      card.append(revoke); panel.append(card);
+      card.append(revoke); grantsContainer.append(card);
     }
-  } catch (cause) { panel.append(make("p", cause instanceof Error ? cause.message : "Connected apps could not be loaded.")); }
+  } catch (cause) { grantsContainer.append(make("p", cause instanceof Error ? cause.message : "Connected apps could not be loaded.")); }
 }
 
 function renderLogin() {

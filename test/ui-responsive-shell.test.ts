@@ -27,4 +27,20 @@ describe("T15.1 responsive Material-pattern SPA shell", () => {
     expect(css).toContain(".message img, .message video");
     expect(css).toContain("@media (max-width: 42rem)");
   });
+
+  it("keeps the document viewport fixed while long signed-in lists scroll in their own regions", () => {
+    expect(css).toContain("overflow: hidden");
+    expect(css).toContain("height: 100dvh");
+    expect(css).toContain("main > .panel.app-page { overflow-y: hidden; }");
+    expect(css).toContain(".inbox-list");
+    expect(css).toContain(".dashboard-client-list");
+    expect(css).toContain(".mcp-grant-list");
+    expect(app).toContain('conversationsContainer.className = "inbox-list"');
+    expect(app).toContain('conversationsContainer.setAttribute("role", "region")');
+    expect(app).toContain('conversationsContainer.setAttribute("aria-label", "Conversations and messages")');
+    expect(app).toContain('content.setAttribute("role", "region")');
+    expect(app).toContain('grantsContainer.setAttribute("role", "region")');
+    expect(app).not.toContain('app.append(make("p", cause instanceof Error ? cause.message : "More clients could not be loaded."))');
+    expect(app).not.toContain('panel.append(make("p", "No observed conversations yet."))');
+  });
 });

@@ -1975,6 +1975,23 @@ route, or client-side authorization decision.
   staging reply smoke records the observed latency.
 - **Depends on:** T3.3, T4.3, T9.2.
 
+### T15.8 [BUILD] Viewport-bounded application scrolling
+- **Tests first:** static UI-shell coverage proves the document viewport is
+  non-scrolling and that Inbox exposes a separately labelled, keyboard-focusable
+  conversation/message scroll region. Dashboard and connected-MCP lists must
+  retain their own bounded list regions rather than extending the application
+  shell.
+- **Implementation:** make the signed-in SPA shell viewport-bounded, preserving
+  the navigation and page heading while an overflowing list scrolls inside its
+  own region. Keep mobile support with dynamic viewport units, avoid clipping
+  short or empty states, and retain visible keyboard focus treatment. Do not
+  change API routes, pagination, or message ordering.
+- **Done when:** a long Inbox scrolls only its conversation/message region,
+  long dashboard and MCP lists remain bounded within the shell, and ordinary
+  short pages remain usable on mobile and desktop. UI tests and the reviewed
+  staging smoke pass.
+- **Depends on:** T15.1, T15.5.
+
 ---
 
 ## 5. Sequencing summary
