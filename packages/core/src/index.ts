@@ -13,6 +13,7 @@
 export const CORE_PACKAGE_NAME = "@chat-gateway/core";
 
 export { ClientSessionDO } from "./do/client-session-do.js";
+export { ACTIVE_INTERACTION_TTL_MS } from "./do/poll-scheduler.js";
 
 export * from "./db/schema-types.js";
 export * from "./db/repository.js";

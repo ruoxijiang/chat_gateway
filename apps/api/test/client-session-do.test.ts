@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
-import { encryptCredential, generateMasterKeyMaterial, getAttachment, getClient, insertAttachment, insertClient, insertConversation, insertUser } from "@chat-gateway/core";
+import { ACTIVE_INTERACTION_TTL_MS, encryptCredential, generateMasterKeyMaterial, getAttachment, getClient, insertAttachment, insertClient, insertConversation, insertUser } from "@chat-gateway/core";
 import { MockAdapter } from "@chat-gateway/adapter-mock";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ClientSessionDO } from "@chat-gateway/core";
@@ -1596,6 +1596,9 @@ describe("inbound event production (T3.4: DO producer half of the inbound queue 
     expect(envelope.conversation.replyToUserExternalId).toBe("wx-bot-1");
     expect(envelope.receivedAt).toBe(1_700_000_000_000);
     expect(envelope.producer).toMatchObject({ incarnation: 1, cycle: 0 });
+
+    const state = await runInDurableObject<ClientSessionDO, DebugState>(stub, (instance) => instance.getDebugStateForTesting());
+    expect(state.interestExpiresAt).toBeGreaterThanOrEqual(Date.now() + ACTIVE_INTERACTION_TTL_MS - 1_000);
   });
 
   it("a second scripted message advances producer.cycle without changing incarnation", async () => {
@@ -1738,6 +1741,9 @@ describe("inbound event production (T3.4: DO producer half of the inbound queue 
 
     const health = await stub.getHealth({ clientId });
     expect(health.ok).toBe(true);
+
+    const state = await runInDurableObject<ClientSessionDO, DebugState>(stub, (instance) => instance.getDebugStateForTesting());
+    expect(state.interestExpiresAt).toBeNull();
   });
 });
 
@@ -1807,6 +1813,107 @@ describe("alarm() — demand-scaled poll loop (T3.3, design-spec §4.1/§4.2)", 
     await expect(runDurableObjectAlarm(stub)).resolves.toBe(true);
     expect(refreshPresence).toHaveBeenCalledOnce();
     expect(pollOnce).not.toHaveBeenCalled();
+  });
+
+  it("an interaction wake makes a WeChat client poll now instead of only refreshing presence", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    const adapter = new MockAdapter({ platform: "wechat" }) as MockAdapter & { refreshPresence?: () => Promise<void> };
+    adapter.refreshPresence = vi.fn(async () => undefined);
+    const originalPollOnce = adapter.pollOnce.bind(adapter);
+    const pollOnce = vi.fn(originalPollOnce);
+    adapter.pollOnce = pollOnce;
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => instance.configureAdapterFactory(() => adapter));
+    await stub.connectClient({ clientId, reason: "user_request" });
+
+    // Prove the precondition: a normal early WeChat alarm is presence-only.
+    await runDurableObjectAlarm(stub);
+    expect(pollOnce).not.toHaveBeenCalled();
+
+    const result = await stub.registerInterest({ clientId, ttlMs: ACTIVE_INTERACTION_TTL_MS });
+    expect(result.ok).toBe(true);
+    // The immediate alarm is delivered by Miniflare asynchronously, so
+    // observe its completed effect rather than racing it with a manual run.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    // Hot tier is a bounded multi-cycle firing; MockAdapter returns each
+    // cycle immediately, so assert that it polled rather than pinning the
+    // production ceiling's exact number of cycles here.
+    expect(pollOnce.mock.calls.length).toBeGreaterThan(0);
+    const state = await runInDurableObject<ClientSessionDO, DebugState>(stub, (instance) => instance.getDebugStateForTesting());
+    expect(state.health.nextPollAt! - Date.now()).toBeLessThan(60_000);
+  });
+
+  it("does not let a presence refresh overwrite a concurrent interaction's immediate poll wake", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    const adapter = new MockAdapter({ platform: "wechat" }) as MockAdapter & { refreshPresence?: () => Promise<void> };
+    let releaseRefresh: (() => void) | undefined;
+    const refreshEntered = new Promise<void>((resolve) => {
+      adapter.refreshPresence = async () => {
+        resolve();
+        await new Promise<void>((resume) => { releaseRefresh = resume; });
+      };
+    });
+    const originalPollOnce = adapter.pollOnce.bind(adapter);
+    const pollOnce = vi.fn(originalPollOnce);
+    adapter.pollOnce = pollOnce;
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => instance.configureAdapterFactory(() => adapter));
+    await stub.connectClient({ clientId, reason: "user_request" });
+
+    await runInDurableObject<ClientSessionDO, void>(stub, async (instance) => {
+      const oldAlarm = instance.alarm();
+      await refreshEntered;
+      const result = await instance.registerInterest({ clientId, ttlMs: ACTIVE_INTERACTION_TTL_MS });
+      expect(result.ok).toBe(true);
+      releaseRefresh?.();
+      await oldAlarm;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    expect(pollOnce.mock.calls.length).toBeGreaterThan(0);
+  });
+
+  it("does not let a post-plan alarm rearm overwrite a concurrent interaction's immediate wake", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    const adapter = new MockAdapter();
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => instance.configureAdapterFactory(() => adapter));
+    await stub.connectClient({ clientId, reason: "user_request" });
+
+    let releasePersist: (() => void) | undefined;
+    let signalPersist: (() => void) | undefined;
+    const persistEntered = new Promise<void>((resolve) => { signalPersist = resolve; });
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => {
+      const target = instance as unknown as {
+        persistHealth: (changed: boolean) => Promise<void>;
+      };
+      const original = target.persistHealth.bind(instance);
+      let first = true;
+      target.persistHealth = async (changed) => {
+        if (first) {
+          first = false;
+          signalPersist?.();
+          await new Promise<void>((resume) => { releasePersist = resume; });
+        }
+        await original(changed);
+      };
+    });
+
+    await runInDurableObject<ClientSessionDO, void>(stub, async (instance) => {
+      const oldAlarm = instance.alarm();
+      // The first persistHealth call above is the final alarm rearm's yield.
+      // Wait until it is paused before registering the fresh interaction.
+      await persistEntered;
+      const result = await instance.registerInterest({ clientId, ttlMs: ACTIVE_INTERACTION_TTL_MS });
+      expect(result.ok).toBe(true);
+      releasePersist?.();
+      await oldAlarm;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    const state = await runInDurableObject<ClientSessionDO, DebugState>(stub, (instance) => instance.getDebugStateForTesting());
+    expect(state.health.nextPollAt! - Date.now()).toBeLessThan(60_000);
   });
 
   it("a failure partway through a bounded firing does not discard the cursor progress from the cycles that already succeeded (rule 3: persisted per-cycle, not batched at exit)", async () => {
@@ -2005,11 +2112,13 @@ describe("alarm() — demand-scaled poll loop (T3.3, design-spec §4.1/§4.2)", 
     expect(backoffMs).toBeGreaterThan(35_000);
   });
 
-  it("an interest-free client stays on idle cadence — a firing with no interest runs exactly one cycle and re-arms minutes out, not seconds", async () => {
+  it("a client with neither interest nor inbound activity stays on idle cadence — a quiet firing re-arms minutes out, not seconds", async () => {
     await seedClient();
     const stub = stubFor(clientId);
     const adapter = new MockAdapter();
-    adapter.scriptPollCycles([[pollMessage(0)]]);
+    // A received message itself now creates interaction interest (T15.7),
+    // so use a quiet poll to exercise the genuine idle branch.
+    adapter.scriptPollCycles([[]]);
     await runInDurableObject<ClientSessionDO, void>(stub, (instance) => instance.configureAdapterFactory(() => adapter));
     const connect = await stub.connectClient({ clientId, reason: "user_request" });
     expect(connect.ok).toBe(true);
@@ -2018,7 +2127,8 @@ describe("alarm() — demand-scaled poll loop (T3.3, design-spec §4.1/§4.2)", 
     await runDurableObjectAlarm(stub);
 
     const after = await runInDurableObject<ClientSessionDO, DebugState>(stub, (instance) => instance.getDebugStateForTesting());
-    expect(after.pollCursor).toBe("1"); // exactly one cycle ran
+    expect(after.pollCursor).toBe("1");
+    expect(after.health.lastSuccessfulPollAt).not.toBeNull(); // one quiet cycle ran
     const cadenceMs = after.health.nextPollAt! - Date.now();
     expect(cadenceMs).toBeGreaterThan(60_000); // idle (5 min), not hot (35s) or warm (60s)
   });

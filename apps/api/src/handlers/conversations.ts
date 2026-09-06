@@ -15,6 +15,7 @@
 // wall-clock for it (§4.2)." sendMessage/setTyping always go through the
 // DO (§4: "the API Worker never talks to a platform directly").
 import {
+  ACTIVE_INTERACTION_TTL_MS,
   getAttachment,
   getMessage,
   getMessageByIdempotencyKey,
@@ -26,6 +27,7 @@ import {
 import { buildApiError } from "@chat-gateway/core/errors";
 import { checkCapability } from "@chat-gateway/core/capability-gate";
 import type { OutboundContent } from "@chat-gateway/contracts/adapter";
+import type { ClientSessionRpc } from "@chat-gateway/contracts/wire";
 import type { components } from "@chat-gateway/contracts/openapi-types";
 import { buildContactWire, buildConversationWire, buildMessageWire } from "../conversation-view.js";
 import { writeContentAccessAudit } from "../content-audit.js";
@@ -41,6 +43,22 @@ import {
 } from "../handler-helpers.js";
 import { decodeCursor, encodeCursor } from "../pagination.js";
 import { clientSessionStub, jsonError, registerHandler } from "../router.js";
+
+/** A successful fresh inline platform send opens a bounded reply window.
+ * This is deliberately best-effort: the send has already been committed by
+ * the owning DO, so an interest-registration transport failure must not turn
+ * a 202 receipt into an error or weaken idempotent replay semantics. */
+export async function registerSuccessfulSendReplyWindow(
+  session: Pick<ClientSessionRpc, "registerInterest">,
+  clientId: string,
+): Promise<void> {
+  try {
+    await session.registerInterest({ clientId, ttlMs: ACTIVE_INTERACTION_TTL_MS });
+  } catch {
+    // The next ordinary scheduler cycle remains correct; this only affects
+    // responsiveness/cost tier, never message acceptance or durability.
+  }
+}
 
 function parseLimit(url: URL): number | Response {
   let limit = 50;
@@ -252,7 +270,8 @@ registerHandler("sendMessage", async (request, env, params, body) => {
     };
   }
 
-  const result = await clientSessionStub(env, client.id).send({
+  const session = clientSessionStub(env, client.id);
+  const result = await session.send({
     clientId: client.id,
     conversationId,
     content: outboundContent,
@@ -262,6 +281,12 @@ registerHandler("sendMessage", async (request, env, params, body) => {
 
   const row = await getMessage(env.DB, result.messageId);
   if (!row) throw new Error("sendMessage: DO reported success but the message row is missing");
+  // A queued fallback has not reached the platform yet. Its successful retry
+  // renews interaction inside ClientSessionDO; do not make this early API
+  // receipt look like a delivered gateway message.
+  if (!result.deduplicated && !result.queued) {
+    await registerSuccessfulSendReplyWindow(session, client.id);
+  }
   return jsonOk(202, buildMessageWire(row));
 });
 

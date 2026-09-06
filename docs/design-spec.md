@@ -302,6 +302,25 @@ any cadence SLA quoted to a caller (§13's `nextPollAt`) must be read as
 operator-facing consequence of §4.1's rule 3 keeping data safe across an
 eviction, not of eviction being free.
 
+**Correction (T15.7, 2026-09-06) — active-conversation reply-window
+interest.** The original T3.3 wording correctly left every transient REST/MCP
+interest source unwired, which made a normally interactive WeChat reply wait
+for the idle five-minute poll even immediately after the gateway had sent a
+message. A successful `POST /v1/conversations/{id}/messages` now registers a
+five-minute interest lease on that conversation's owning client. A successfully
+accepted inbound platform message renews that same lease after it is safely
+handed to the inbound queue. Each renewal wakes an idle client immediately and
+makes it hot; either side sending another accepted message overwrites the
+expiry with five minutes from that activity. Thus an active user↔gateway/MCP
+back-and-forth remains at the ~35-second WeChat long-poll cadence without
+turning every connected client into an always-on poller. A replayed idempotency
+key, a rejected/failed outbound send, and an inbound message that cannot be
+accepted by the queue do not renew the lease. Five minutes after the last
+accepted interaction, the client falls through the existing 2-minute warm
+grace and then idle cadence. This is an optimization only: an
+interest-registration failure must not retract an already accepted outbound or
+inbound message, or weaken its idempotency/result contract.
+
 ## 5. Core domain model (platform-agnostic)
 
 | Entity | Notes |

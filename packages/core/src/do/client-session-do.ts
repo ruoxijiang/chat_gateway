@@ -88,7 +88,7 @@ import { redactString } from "../redact/redact.js";
 import { SafeLogger } from "../redact/safe-logger.js";
 import { shouldWriteThroughHealth } from "./health-throttle.js";
 import { InMemoryPairingRegistry } from "./pairing-registry.js";
-import { nextPollPlan, type InterestState, type PollSchedulerState } from "./poll-scheduler.js";
+import { ACTIVE_INTERACTION_TTL_MS, nextPollPlan, type InterestState, type PollSchedulerState } from "./poll-scheduler.js";
 import {
   DEFAULT_SEND_RATE_LIMIT,
   takeSendPermit,
@@ -268,6 +268,13 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
   /** T3.3: design-spec §4.2's interest TTL — `registerInterest()`'s only
    * effect. `null` = no active registration (idle/warm tier applies). */
   private interestExpiresAt: number | null = null;
+
+  /** Monotonically advances only when a connected client's interaction
+   * registration has armed an immediate wake. An already-running alarm uses
+   * it to avoid overwriting that wake with a stale rearm deadline after an
+   * await. Heap-local is sufficient: it protects only concurrent methods in
+   * this incarnation; the interest expiry and alarm themselves are durable. */
+  private interestWakeGeneration = 0;
   /** T6.2: a durable subscription is an interest source with no TTL. It is
    * maintained only by the API subscription lifecycle service, separately
    * from transient REST/MCP `registerInterest()` leases. */
@@ -542,6 +549,29 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
   // ==========================================================================
   // Internal helpers
   // ==========================================================================
+
+  /** Persist a bounded transient-interest lease and promptly re-plan a live
+   * client. Shared by the public registration RPC and the accepted-inbound
+   * callback so both sources have identical wake-up semantics. */
+  private async setInterestExpiry(ttlMs: number): Promise<void> {
+    const now = Date.now();
+    this.interestExpiresAt = now + ttlMs;
+    await this.ctx.storage.put("interestExpiresAt", this.interestExpiresAt);
+    // Wake a currently-idle/warm client onto hot cadence right away rather
+    // than waiting out whatever (possibly multi-minute) alarm is already
+    // armed. A no-op if the client isn't connected — setStatus() owns
+    // arming/cancelling the alarm for that case.
+    if (this.status === "connected") {
+      // A WeChat presence refresh runs before any poll while nextPollAt is
+      // still in the future. Mark the existing idle deadline due as part of
+      // the same durable transition, otherwise an immediate wake merely
+      // refreshes presence and re-arms the old five-minute poll deadline.
+      this.health.nextPollAt = now;
+      await this.persistHealth(false);
+      this.interestWakeGeneration += 1;
+      await this.ctx.storage.setAlarm(now);
+    }
+  }
 
   /** `nextPollPlan`'s two mutable inputs, read live off DO state every time
    * — never snapshotted and reused across an `await` (review round 1,
@@ -864,6 +894,20 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
       // contentType: "text", not the default "json" — see the INBOUND_QUEUE
       // binding's own doc comment (declare global block above) for why.
       await queue.send(JSON.stringify(envelope), { contentType: "text" });
+
+      // An inbound message that has reached the durable queue represents an
+      // active user↔gateway conversation. Renew only after queue acceptance:
+      // when the enqueue fails, the upstream cursor must remain retryable and
+      // we must not bill a five-minute hot window for work we did not accept.
+      // This is best-effort after acceptance: a storage/alarm failure must
+      // not make the pull adapter replay an event the queue already owns.
+      try {
+        await this.setInterestExpiry(ACTIVE_INTERACTION_TTL_MS);
+      } catch (e) {
+        SafeLogger.warn("ClientSessionDO: failed to renew inbound interaction interest", {
+          detail: detailFromError(e),
+        });
+      }
     } catch (e) {
       SafeLogger.error("ClientSessionDO: failed to enqueue inbound event", {
         detail: detailFromError(e),
@@ -1508,6 +1552,8 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     if (rateLimitError) return { ok: false, error: rateLimitError };
 
     const adapter = await this.getOrCreateAdapter();
+    let delivered: boolean;
+    let externalId: string | undefined;
     try {
       const target = {
         conversationExternalId: conversation.external_id,
@@ -1516,16 +1562,32 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
         replyToUserExternalId: conversation.reply_to_user_id,
       } as const;
       const receipt = await adapter.sendMessage(target, await this.prepareOutboundAttachment(adapter, target, args.content), args.idempotencyKey);
-      const delivered = await markOutboundSentIfQueued(
+      delivered = await markOutboundSentIfQueued(
         this.env.DB,
         args.clientId,
         args.idempotencyKey,
         receipt.externalId ?? null,
       );
-      return { ok: true, delivered, externalId: receipt.externalId };
+      externalId = receipt.externalId;
     } catch (e) {
       return errResult("platform_rejected", true, detailFromError(e));
     }
+
+    // A retry that actually wins the queued -> sent transition is a real
+    // gateway message, even though its original API request was earlier.
+    // This is deliberately outside the delivery try/catch: a storage/alarm
+    // problem after the platform send and guarded D1 transition must never
+    // report a retryable platform error or cause a duplicate resend.
+    if (delivered) {
+      try {
+        await this.setInterestExpiry(ACTIVE_INTERACTION_TTL_MS);
+      } catch (e) {
+        SafeLogger.warn("ClientSessionDO: failed to renew delivered retry interaction interest", {
+          detail: detailFromError(e),
+        });
+      }
+    }
+    return { ok: true, delivered, externalId };
   }
 
   /** The consumer's "give up" action — `markOutboundSendFailed`, C1.5. See
@@ -1615,18 +1677,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     const mismatch = this.clientIdMismatch<RegisterInterestOk>(args.clientId);
     if (mismatch) return mismatch;
 
-    this.interestExpiresAt = Date.now() + args.ttlMs;
-    await this.ctx.storage.put("interestExpiresAt", this.interestExpiresAt);
-    // Wake a currently-idle/warm client onto hot cadence right away rather
-    // than waiting out whatever (possibly multi-minute) alarm is already
-    // armed — design-spec §4.2's whole point is bounding cost for
-    // uninterested clients, which cuts both ways: registering interest
-    // should make a client responsive immediately, not up to 5 minutes
-    // later. A no-op if the client isn't connected — setStatus() already
-    // owns arming/cancelling the alarm for that case.
-    if (this.status === "connected") {
-      await this.ctx.storage.setAlarm(Date.now());
-    }
+    await this.setInterestExpiry(args.ttlMs);
     return { ok: true };
   }
 
@@ -1742,6 +1793,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     // idle `getupdates` poll may be five minutes away, so use the same DO
     // alarm to refresh presence without performing an early platform poll.
     const pollDueAt = this.health.nextPollAt;
+    const presenceWakeGeneration = this.interestWakeGeneration;
     if (pollDueAt !== null && Date.now() < pollDueAt && this.isWechatPresenceRefresher(adapter)) {
       try {
         await this.refreshWechatPresence(adapter);
@@ -1750,7 +1802,12 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
         // poll schedule intact and retry the refresh at the next short wake.
         SafeLogger.error("ClientSessionDO: failed to refresh WeChat presence", { detail: detailFromError(error) });
       }
-      if (this.status === "connected") await this.ctx.storage.setAlarm(this.nextWakeAt(pollDueAt));
+      // A concurrent interaction registration has already armed its own
+      // immediate alarm. Never replace it with this branch's stale presence
+      // refresh deadline after awaiting refreshWechatPresence().
+      if (this.status === "connected" && this.interestWakeGeneration === presenceWakeGeneration) {
+        await this.ctx.storage.setAlarm(this.nextWakeAt(pollDueAt));
+      }
       return;
     }
     await this.reconcileWebhookInterestFromD1();
@@ -1817,6 +1874,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     // cadence: doing so only queues redundant DO work while the provider
     // cannot produce an earlier answer (T5.3, design-spec §4.1).
     const nextPollAt = Date.now() + Math.max(rearmPlan.cadenceMs, platformLongPollTimeoutMs ?? 0);
+    const rearmWakeGeneration = this.interestWakeGeneration;
     this.health.nextPollAt = nextPollAt;
     // persistHealth() awaits (a storage.put, sometimes a D1 write too) —
     // another concurrent disconnect() can still complete during THIS await
@@ -1829,6 +1887,10 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     // API typed to reject it.
     await this.persistHealth(false);
     if (this.status !== "connected") return;
+    // setInterestExpiry() may have run while persistHealth() yielded, put
+    // nextPollAt at "now", and armed an immediate hot wake. This older alarm
+    // must not clobber that correct wake with its stale local rearm time.
+    if (this.interestWakeGeneration !== rearmWakeGeneration) return;
     await this.ctx.storage.setAlarm(this.nextWakeAt(nextPollAt));
   }
 

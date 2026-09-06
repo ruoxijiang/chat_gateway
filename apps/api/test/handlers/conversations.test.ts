@@ -1,10 +1,11 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject, SELF } from "cloudflare:test";
-import { insertConversation, insertUser, insertClient, insertContact, insertAttachment, insertMessage } from "@chat-gateway/core";
+import { ACTIVE_INTERACTION_TTL_MS, insertConversation, insertUser, insertClient, insertContact, insertAttachment, insertMessage } from "@chat-gateway/core";
 import { MockAdapter } from "@chat-gateway/adapter-mock";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { ClientSessionDO } from "@chat-gateway/core";
 import { testOAuthHeaders as devAuthHeaders } from "../helpers/test-oauth-headers.js";
+import { registerSuccessfulSendReplyWindow } from "../../src/handlers/conversations.js";
 
 // T4.3 "Tests first": a repeated POST with the same Idempotency-Key returns
 // the original receipt and produces exactly one adapter sendMessage; a
@@ -238,6 +239,12 @@ describe("listMessages (GET /v1/conversations/{id}/messages)", () => {
 });
 
 describe("sendMessage (POST /v1/conversations/{id}/messages)", () => {
+  it("keeps an accepted send successful when reply-window registration is unavailable", async () => {
+    await expect(registerSuccessfulSendReplyWindow({
+      registerInterest: async () => { throw new Error("simulated DO RPC outage"); },
+    }, clientId)).resolves.toBeUndefined();
+  });
+
   it("401 unauthenticated with no credential", async () => {
     const conversationId = await seedConversation();
     const response = await SELF.fetch(`https://example.com/v1/conversations/${conversationId}/messages`, {
@@ -271,7 +278,8 @@ describe("sendMessage (POST /v1/conversations/{id}/messages)", () => {
 
   it("202s and persists a queued/sent message on a fresh Idempotency-Key", async () => {
     const conversationId = await seedConversation();
-    await connectClient();
+    const stub = await connectClient();
+    const before = Date.now();
     const idempotencyKey = crypto.randomUUID();
     const response = await SELF.fetch(`https://example.com/v1/conversations/${conversationId}/messages`, {
       method: "POST",
@@ -283,6 +291,33 @@ describe("sendMessage (POST /v1/conversations/{id}/messages)", () => {
     expect(body.body).toBe("hello");
     expect(body.idempotency_key).toBe(idempotencyKey);
     expect(["sent", "queued"]).toContain(body.status);
+
+    const state = await runInDurableObject<ClientSessionDO, Awaited<ReturnType<ClientSessionDO["getDebugStateForTesting"]>>>(stub, (instance) => instance.getDebugStateForTesting());
+    expect(state.interestExpiresAt).toBeGreaterThanOrEqual(before + ACTIVE_INTERACTION_TTL_MS);
+  });
+
+  it("does not activate an interaction window when initial platform delivery is queued for retry", async () => {
+    const conversationId = await seedConversation();
+    const stub = await connectClient();
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => {
+      instance.configureAdapterFactory(() => {
+        const adapter = new MockAdapter();
+        adapter.injectSendFailure();
+        return adapter;
+      });
+    });
+    await stub.connectClient({ clientId, reason: "user_request" });
+
+    const response = await SELF.fetch(`https://example.com/v1/conversations/${conversationId}/messages`, {
+      method: "POST",
+      headers: { ...devAuthHeaders(userId, [clientId]), "content-type": "application/json", "Idempotency-Key": crypto.randomUUID() },
+      body: JSON.stringify({ content: { type: "text", text: "retry this" } }),
+    });
+    expect(response.status).toBe(202);
+    expect((await response.json()) as unknown).toMatchObject({ status: "queued" });
+
+    const state = await runInDurableObject<ClientSessionDO, Awaited<ReturnType<ClientSessionDO["getDebugStateForTesting"]>>>(stub, (instance) => instance.getDebugStateForTesting());
+    expect(state.interestExpiresAt).toBeNull();
   });
 
   it("returns 429 and Retry-After after the client-specific send ceiling without persisting the excess", async () => {
@@ -352,6 +387,12 @@ describe("sendMessage (POST /v1/conversations/{id}/messages)", () => {
     const secondBody = (await second.json()) as { id: string };
     expect(secondBody.id).toBe(firstBody.id);
     expect(sendMessageCalls).toBe(1);
+
+    const afterFirst = await runInDurableObject<ClientSessionDO, Awaited<ReturnType<ClientSessionDO["getDebugStateForTesting"]>>>(stub, (instance) => instance.getDebugStateForTesting());
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    await SELF.fetch(`https://example.com/v1/conversations/${conversationId}/messages`, requestInit);
+    const afterReplay = await runInDurableObject<ClientSessionDO, Awaited<ReturnType<ClientSessionDO["getDebugStateForTesting"]>>>(stub, (instance) => instance.getDebugStateForTesting());
+    expect(afterReplay.interestExpiresAt).toBe(afterFirst.interestExpiresAt);
   });
 
   it("a repeated Idempotency-Key with a different body is 409 idempotency_key_conflict", async () => {

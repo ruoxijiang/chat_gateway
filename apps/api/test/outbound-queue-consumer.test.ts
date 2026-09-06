@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { createExecutionContext, createMessageBatch, getQueueResult, runInDurableObject, waitOnExecutionContext } from "cloudflare:test";
-import { insertClient, insertConversation, insertUser } from "@chat-gateway/core";
+import { ACTIVE_INTERACTION_TTL_MS, insertClient, insertConversation, insertUser } from "@chat-gateway/core";
 import { MockAdapter } from "@chat-gateway/adapter-mock";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { ClientSessionDO } from "@chat-gateway/core";
@@ -217,10 +217,34 @@ describe("handleOutboundQueueBatch", () => {
     expect(row?.status).toBe("sent");
     expect(row?.idempotency_key).toBe(idempotencyKey);
 
+    const stub = env.CLIENT_SESSION.getByName(clientId);
+    const state = await runInDurableObject<ClientSessionDO, Awaited<ReturnType<ClientSessionDO["getDebugStateForTesting"]>>>(stub, (instance) => instance.getDebugStateForTesting());
+    expect(state.interestExpiresAt).toBeGreaterThanOrEqual(Date.now() + ACTIVE_INTERACTION_TTL_MS - 1_000);
+
     const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM messages WHERE client_id = ? AND idempotency_key = ?")
       .bind(clientId, idempotencyKey)
       .first<{ n: number }>();
     expect(count?.n).toBe(1);
+  });
+
+  it("acks a delivered queued retry even if the optional reply-window renewal fails", async () => {
+    const { envelope, idempotencyKey } = await seedQueuedSend();
+    const stub = env.CLIENT_SESSION.getByName(clientId);
+    await runInDurableObject<ClientSessionDO, void>(stub, (instance) => {
+      // Deliberately exercise the post-delivery optimization boundary. This
+      // is a runtime-only test seam: setInterestExpiry is private in the
+      // production type but can fail at either DO storage/alarm call.
+      (instance as unknown as { setInterestExpiry: () => Promise<void> }).setInterestExpiry = async () => {
+        throw new Error("simulated reply-window persistence outage");
+      };
+    });
+
+    const delivery = await runBatch([{ body: envelope, attempts: 1 }], fakeDlq());
+    expect(delivery.explicitAcks).toHaveLength(1);
+    expect(delivery.retryMessages).toHaveLength(0);
+    const row = await env.DB.prepare("SELECT status FROM messages WHERE client_id = ? AND idempotency_key = ?")
+      .bind(clientId, idempotencyKey).first<{ status: string }>();
+    expect(row?.status).toBe("sent");
   });
 
   it("a permanently failing send reaches the DLQ and flips the message to 'failed' with a surfaced reason", async () => {

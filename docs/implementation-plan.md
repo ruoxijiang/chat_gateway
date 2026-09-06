@@ -1950,6 +1950,31 @@ route, or client-side authorization decision.
   staging, and a staging MCP client can retrieve one received image.
 - **Depends on:** T15.4, T9.2, T14.3.
 
+### T15.7 [BUILD] Active-conversation reply-window polling
+- **Tests first:** API/DO integration tests prove a successful message send
+  moves its selected connected client from idle to hot immediately and that a
+  later successful send renews the bounded lease. A successfully queued inbound
+  platform message must renew it too. A replayed idempotency key,
+  rejected/failed outbound send, and inbound queue failure must not create or
+  renew interest; an interest-registration failure must not turn an already
+  accepted inbound or outbound message into an error. Existing scheduler tests continue to
+  prove expiry cools through warm to idle.
+- **Implementation:** after a fresh successful `sendMessage` result, ask the
+  owning ClientSessionDO to register a five-minute transient interest lease.
+  In the DO, renew the same lease only after an inbound message has been
+  accepted by the inbound queue. Keep the lease entirely inside the existing
+  DO scheduler: it wakes a connected idle client now, uses the existing
+  ~35-second hot long poll, and overwrites rather than accumulates expiry. Do
+  not add a client-controlled cadence endpoint, a new OAuth scope, or a
+  permanent always-on setting.
+- **Done when:** gateway/MCP sends and accepted user replies no longer wait
+  for an idle five-minute alarm; ongoing successful back-and-forth remains hot
+  while either side continues interacting, then automatically returns to the
+  existing warm/idle cost envelope after activity stops. API/DO/type/drift
+  checks pass, the reviewed API change is deployed to staging, and a one-client
+  staging reply smoke records the observed latency.
+- **Depends on:** T3.3, T4.3, T9.2.
+
 ---
 
 ## 5. Sequencing summary
