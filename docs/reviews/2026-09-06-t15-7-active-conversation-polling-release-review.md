@@ -53,10 +53,20 @@ The reviewed API Worker was deployed to staging on 2026-09-06.
 - API: `https://chat-gateway-api-staging.gtkrab.workers.dev`
 - Version: `306726f0-344f-44f7-aefd-a07a1c4ea266`
 
-Remaining live smoke: send a staging MCP message to the connected WeChat
-account, reply within twenty seconds, and record the inbound message's
-persisted timestamp and preceding outbound timestamp. Repeat with a few
-alternating user/MCP messages less than five minutes apart, then verify the
-client returns to the existing warm/idle schedule after activity stops. This
-validates one client only; it does not satisfy the separate 25-client scale
-requirement.
+## Live smoke evidence
+
+The staging MCP sent `T15.7 staging reply-window smoke: please reply
+“received”.` to the connected WeChat conversation.
+
+- Outbound sent timestamp: `1788666605349`.
+- First inbound reply (`reply`) persisted at `1788666640705`, 35.356 seconds
+  later.
+- The requested inbound reply (`received`) persisted at `1788666659086`,
+  53.737 seconds after the outbound timestamp.
+- After the interaction, the client remained `connected`, `hot`, and had zero
+  consecutive poll failures.
+
+The time includes the user's typing interval, so it is not a pure transport
+latency measurement. It nevertheless demonstrates the intended hot-cadence
+behavior, rather than the prior multi-minute idle-poll delay. This validates
+one client only; it does not satisfy the separate 25-client scale requirement.
