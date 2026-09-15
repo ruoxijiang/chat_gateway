@@ -148,7 +148,7 @@ describe("WechatAdapter", () => {
     const target = { conversationExternalId: "bot-user", conversationType: "direct" as const, replyToUserExternalId: "bot-user", contextToken: "ctx" };
     const prepared = await adapter.prepareAttachment(target, { id: "attachment", contentType: "text/plain", sizeBytes: 5, fileName: "project-plan.txt" }, streamOf("hello"));
     await adapter.sendMessage(target, { type: "file", attachment: prepared }, "idem");
-    expect(transport.getUploadUrl).toHaveBeenCalledWith(expect.objectContaining({ to_user_id: "bot-user", filekey: "attachment" }));
+    expect(transport.getUploadUrl).toHaveBeenCalledWith(expect.objectContaining({ to_user_id: "bot-user", filekey: "cg-attachment" }));
     expect(transport.uploadToCdn).toHaveBeenCalledTimes(1);
     expect(transport.sendMessage).toHaveBeenCalledWith(expect.objectContaining({ item_list: [expect.objectContaining({ file_item: expect.objectContaining({ file_name: "project-plan.txt", media: expect.objectContaining({ encrypt_query_param: "query" }) }) })] }));
   });

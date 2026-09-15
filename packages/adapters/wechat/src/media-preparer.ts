@@ -6,6 +6,14 @@ import type { CDNMedia, IlinkTransport } from "@chat-gateway/contracts/adapter-w
 import { MAX_WECHAT_MEDIA_BYTES } from "./media-crypto.js";
 import { uploadWechatMedia, type WechatMediaReference } from "./media-uploader.js";
 
+/** iLink's live media pre-sign fixture used a letter-prefixed `filekey`.
+ * Attachment IDs are UUIDs and may begin with a digit, so derive a stable,
+ * opaque vendor key instead of leaking that accidental formatting choice into
+ * the provider request. This is not a display name or an R2 key. */
+export function wechatMediaFileKey(attachmentId: string): string {
+  return `cg-${attachmentId}`;
+}
+
 function isCdnMedia(value: unknown): value is CDNMedia {
   if (!value || typeof value !== "object") return false;
   const media = value as Partial<CDNMedia>;
@@ -57,13 +65,14 @@ export class WechatMediaPreparer {
     if (existing) return { ...attachment, platformRef: JSON.stringify(existing) };
 
     const plaintext = await readAtMost(bytes, MAX_WECHAT_MEDIA_BYTES);
+    const fileKey = wechatMediaFileKey(attachment.id);
     const uploaded = await uploadWechatMedia(this.transport, {
       toUserId: target.replyToUserExternalId,
       plaintext,
       mime: attachment.contentType,
-      fileKey: attachment.id,
+      fileKey,
     });
-    const reference: WechatMediaReference = { fileKey: attachment.id, media: uploaded.media };
+    const reference: WechatMediaReference = { fileKey, media: uploaded.media };
     return { ...attachment, sizeBytes: plaintext.byteLength, platformRef: JSON.stringify(reference) };
   }
 }
