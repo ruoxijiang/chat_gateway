@@ -172,14 +172,14 @@ describe("uploadMedia (POST /v1/media)", () => {
 describe("two-step media upload (T15.11)", () => {
   it("keeps bytes out of the creator call, then accepts one exact raw PUT with the requested filename", async () => {
     await connectClient();
-    const created = await SELF.fetch("https://example.com/v1/media/uploads", {
+    const created = await SELF.fetch("https://chat-gateway-mcp.example/v1/media/uploads", {
       method: "POST",
       headers: { ...devAuthHeaders(userId, [clientId]), "content-type": "application/json" },
       body: JSON.stringify({ client_id: clientId, file_name: "报告.pdf", content_type: "application/pdf", size_bytes: 3 }),
     });
     expect(created.status).toBe(201);
     const capability = await created.json() as { attachment_id: string; upload_url: string; upload_capability: string };
-    expect(capability.upload_url).toBe(`https://example.com/v1/media/uploads/${capability.attachment_id}`);
+    expect(capability.upload_url).toBe(`https://chat-gateway-api-dev.gtkrab.workers.dev/v1/media/uploads/${capability.attachment_id}`);
     expect(capability.upload_capability).toMatch(/^Bearer [A-Za-z0-9_-]{43}$/);
 
     const uploaded = await SELF.fetch(capability.upload_url, {
@@ -203,7 +203,7 @@ describe("two-step media upload (T15.11)", () => {
     const unsafe = await SELF.fetch("https://example.com/v1/media/uploads", {
       method: "POST",
       headers: { ...devAuthHeaders(userId, [clientId]), "content-type": "application/json" },
-      body: JSON.stringify({ client_id: clientId, file_name: "../secret.txt", content_type: "text/plain", size_bytes: 1 }),
+      body: JSON.stringify({ client_id: clientId, file_name: "unsafe\u202E.txt", content_type: "text/plain", size_bytes: 1 }),
     });
     expect(unsafe.status).toBe(400);
 

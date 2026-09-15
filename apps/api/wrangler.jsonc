@@ -36,7 +36,8 @@
         "ALERT_ENVIRONMENT": "dev",
         "ALERT_DLQ_DEPTH_ENABLED": "true",
         "ALERT_METRICS_DATASET": "chat_gateway_observability_dev",
-        "ALERT_METRICS_ACCOUNT_ID": "60787e940303de7a71f7551168476eaa"
+        "ALERT_METRICS_ACCOUNT_ID": "60787e940303de7a71f7551168476eaa",
+        "API_PUBLIC_ORIGIN": "https://chat-gateway-api-dev.gtkrab.workers.dev"
       },
       "send_email": [{
         "name": "ALERT_EMAIL",
@@ -129,7 +130,8 @@
         "ALERT_ENVIRONMENT": "staging",
         "ALERT_DLQ_DEPTH_ENABLED": "false",
         "ALERT_METRICS_DATASET": "chat_gateway_observability_staging",
-        "ALERT_METRICS_ACCOUNT_ID": "60787e940303de7a71f7551168476eaa"
+        "ALERT_METRICS_ACCOUNT_ID": "60787e940303de7a71f7551168476eaa",
+        "API_PUBLIC_ORIGIN": "https://chat-gateway-api-staging.gtkrab.workers.dev"
       },
       "send_email": [{
         "name": "ALERT_EMAIL",
@@ -203,7 +205,8 @@
         "ALERT_ENVIRONMENT": "prod",
         "ALERT_DLQ_DEPTH_ENABLED": "true",
         "ALERT_METRICS_DATASET": "chat_gateway_observability_prod",
-        "ALERT_METRICS_ACCOUNT_ID": "60787e940303de7a71f7551168476eaa"
+        "ALERT_METRICS_ACCOUNT_ID": "60787e940303de7a71f7551168476eaa",
+        "API_PUBLIC_ORIGIN": "https://chat-gateway-api-prod.gtkrab.workers.dev"
       },
       "send_email": [{
         "name": "ALERT_EMAIL",

@@ -2410,6 +2410,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
         id: stored.id,
         contentType: stored.content_type,
         sizeBytes: stored.size_bytes,
+        ...(stored.file_name ? { fileName: stored.file_name } : {}),
         r2Key: stored.r2_key,
       },
     }, target);

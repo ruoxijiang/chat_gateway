@@ -43,7 +43,7 @@ function capabilityUnavailable(): Response {
 
 function validDisplayFileName(value: string): string | null {
   const normalized = value.normalize("NFC");
-  if (normalized.length === 0 || /[\\/\u0000-\u001f\u007f\u2028\u2029]/u.test(normalized)) return null;
+  if (normalized.length === 0 || /[\\/\p{Cc}\p{Cf}]/u.test(normalized)) return null;
   if (new TextEncoder().encode(normalized).byteLength > 255) return null;
   return normalized;
 }
@@ -168,7 +168,11 @@ registerHandler("beginMediaUpload", async (request, env, _params, body) => {
        (id, attachment_id, client_id, token_digest, content_type, file_name, size_bytes, expires_at, claimed_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
   ).bind(crypto.randomUUID(), id, client.id, await digest(token), mime, fileName, sizeBytes, expiresAt).run();
-  const uploadUrl = new URL(`/v1/media/uploads/${encodeURIComponent(id)}`, request.url).toString();
+  // Service bindings preserve the caller's request URL. An MCP proxy therefore
+  // arrives here with its *MCP* origin, which cannot consume this API-only raw
+  // PUT. Deployments configure the canonical public API origin explicitly.
+  const origin = env.API_PUBLIC_ORIGIN ?? new URL(request.url).origin;
+  const uploadUrl = new URL(`/v1/media/uploads/${encodeURIComponent(id)}`, origin).toString();
   return jsonOk(201, { attachment_id: id, upload_url: uploadUrl, upload_capability: `Bearer ${token}`, expires_at: expiresAt });
 });
 

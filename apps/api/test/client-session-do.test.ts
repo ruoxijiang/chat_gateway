@@ -748,6 +748,7 @@ describe("recipient-bound attachment preparation (T5.5)", () => {
       client_id: clientId,
       r2_key: r2Key,
       content_type: "text/plain",
+      file_name: "recipient-visible.txt",
       size_bytes: bytes.byteLength,
       platform_ref_blob: null,
       key_id: null,
@@ -760,6 +761,7 @@ describe("recipient-bound attachment preparation (T5.5)", () => {
       preparedFor: string[] = [];
       override async prepareAttachment(target: ReplyTarget, attachment: AttachmentRef, body: ReadableStream): Promise<AttachmentRef> {
         this.prepareCalls += 1;
+        expect(attachment.fileName).toBe("recipient-visible.txt");
         this.preparedFor.push(`${target.replyToUserExternalId}:${attachment.platformRef ?? "new"}`);
         if (attachment.platformRef) return attachment;
         expect(await new Response(body).text()).toBe("recipient-bound media");
