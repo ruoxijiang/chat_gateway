@@ -37,8 +37,8 @@ export function wechatCdnFileKey(attachmentId: string): string {
 function uploadUrlFromResponse(upload: GetUploadUrlResponse, cdnBaseUrl: string, fileKey: string): string | undefined {
   const direct = upload.upload_full_url?.trim();
   if (direct) return direct;
-  const uploadParam = upload.upload_param?.trim();
-  if (!uploadParam) return undefined;
+  const uploadParam = upload.upload_param;
+  if (!uploadParam || uploadParam.trim().length === 0) return undefined;
   const base = new URL(cdnBaseUrl);
   if (base.protocol !== "https:") throw new Error("iLink CDN base URL must use HTTPS");
   base.pathname = `${base.pathname.replace(/\/$/u, "")}/upload`;

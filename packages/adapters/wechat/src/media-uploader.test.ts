@@ -26,7 +26,7 @@ describe("uploadWechatMedia", () => {
 
   it("builds the configured CDN URL from an opaque upload_param when full URL is absent", async () => {
     const transport = {
-      getUploadUrl: vi.fn().mockResolvedValue({ upload_param: "opaque+capability" }),
+      getUploadUrl: vi.fn().mockResolvedValue({ upload_param: " opaque+capability " }),
       uploadToCdn: vi.fn().mockResolvedValue({ encryptedQueryParam: "download-query" }),
     } as unknown as IlinkTransport;
 
@@ -36,7 +36,7 @@ describe("uploadWechatMedia", () => {
     });
 
     expect(transport.uploadToCdn).toHaveBeenCalledWith(
-      "https://cdn.example/c2c/upload?encrypted_query_param=opaque%2Bcapability&filekey=00112233445566778899aabbccddeeff",
+      "https://cdn.example/c2c/upload?encrypted_query_param=+opaque%2Bcapability+&filekey=00112233445566778899aabbccddeeff",
       expect.any(Uint8Array),
     );
   });
