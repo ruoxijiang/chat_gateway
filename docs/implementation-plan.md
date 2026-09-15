@@ -2062,18 +2062,20 @@ route, or client-side authorization decision.
   gateway attachment UUID as the R2/retry identity, derive its dashless 32-hex
   form only for WeChat CDN, and make the CDN base a non-secret per-environment
   variable. Never log the opaque upload parameter or constructed pre-signed URL.
-- **DEVIATION (staging, 2026-09-16):** the transcript-free capability itself
-  completed a 59-byte raw PUT (`201`) through the authenticated user-level MCP,
-  and a same-conversation text control was sent by WeChat. The following
-  recipient-bound WeChat `getuploadurl` call, however, returned a successful
-  response with no `upload_full_url`, `ret`, or `errcode` on the inline attempt
-  and all three bounded queue retries. The gateway therefore marked the file
-  sends failed before any provider CDN upload or WeChat FILE render. This is
-  recorded as an iLink staging-provider blocker, not treated as a successful
-  filename smoke or as evidence that the 10 MiB path fails. The adapter emits
-  only those safe numeric status codes when present; it never logs response
-  bodies, pre-signed URLs, or credentials. Do not mark this task complete until
-  a live provider response yields an upload URL and the named file is observed.
+- **Staging evidence (2026-09-16):** the transcript-free capability completed
+  a 59-byte raw PUT (`201`) through the authenticated user-level MCP, and a
+  same-conversation text control was sent by WeChat. The initial file attempt
+  then failed before CDN upload because its recipient-bound `getuploadurl`
+  response omitted `upload_full_url`, `ret`, and `errcode`. After adopting the
+  vendored client's `upload_param` fallback and compact 32-hex CDN key,
+  staging Worker version `536c5fa5-4e40-4d08-a98b-9638151b937a` accepted a
+  retry of that uploaded attachment through MCP and recorded it `sent`. Worker
+  tail showed a clean MCP request and session alarm path. This resolves the
+  gateway-side pre-sign blocker, but is not yet evidence of the recipient's
+  displayed filename or of the 10 MiB boundary: retain those as pending live
+  observations. The adapter emits only safe numeric status codes when present;
+  it never logs response bodies, opaque upload parameters, constructed upload
+  URLs, or credentials.
 - **Done when:** a host-local `curl --data-binary @file` can stage a named file
   from a returned MCP upload capability without exposing file bytes to the MCP
   transcript; an authorized send displays the intended WeChat filename; expiry,
