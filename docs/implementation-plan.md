@@ -2056,6 +2056,18 @@ route, or client-side authorization decision.
   its session on success. Keep the 10 MiB WeChat bound; do not accept a local
   path or remote URL. Persist optional filename separately from opaque R2/CDN
   identifiers and pass it only to WeChat FILE rendering.
+- **DEVIATION (staging, 2026-09-16):** the transcript-free capability itself
+  completed a 59-byte raw PUT (`201`) through the authenticated user-level MCP,
+  and a same-conversation text control was sent by WeChat. The following
+  recipient-bound WeChat `getuploadurl` call, however, returned a successful
+  response with no `upload_full_url`, `ret`, or `errcode` on the inline attempt
+  and all three bounded queue retries. The gateway therefore marked the file
+  sends failed before any provider CDN upload or WeChat FILE render. This is
+  recorded as an iLink staging-provider blocker, not treated as a successful
+  filename smoke or as evidence that the 10 MiB path fails. The adapter emits
+  only those safe numeric status codes when present; it never logs response
+  bodies, pre-signed URLs, or credentials. Do not mark this task complete until
+  a live provider response yields an upload URL and the named file is observed.
 - **Done when:** a host-local `curl --data-binary @file` can stage a named file
   from a returned MCP upload capability without exposing file bytes to the MCP
   transcript; an authorized send displays the intended WeChat filename; expiry,
