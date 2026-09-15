@@ -32,4 +32,16 @@ describe("uploadWechatMedia", () => {
     expect(transport.getUploadUrl).not.toHaveBeenCalled();
     expect(transport.uploadToCdn).not.toHaveBeenCalled();
   });
+
+  it("reports only numeric provider status codes when media pre-signing omits its URL", async () => {
+    const transport = {
+      getUploadUrl: vi.fn().mockResolvedValue({ ret: -1, errcode: 12345 }),
+      uploadToCdn: vi.fn(),
+    } as unknown as IlinkTransport;
+
+    await expect(uploadWechatMedia(transport, {
+      toUserId: "bot", plaintext: new Uint8Array([1]), mime: "text/plain", fileKey: "attachment-id",
+    })).rejects.toThrow("iLink getuploadurl response omitted upload_full_url (ret=-1, errcode=12345)");
+    expect(transport.uploadToCdn).not.toHaveBeenCalled();
+  });
 });

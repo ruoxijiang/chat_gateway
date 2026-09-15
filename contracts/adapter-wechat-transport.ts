@@ -230,6 +230,9 @@ export interface GetUploadUrlParams {
 export interface GetUploadUrlResponse {
   upload_full_url?: string;
   upload_param?: string;
+  /** Provider status fields are optional on successful fixture responses. */
+  ret?: number;
+  errcode?: number;
 }
 
 /**

@@ -1,4 +1,4 @@
-import type { CDNMedia, IlinkTransport } from "@chat-gateway/contracts/adapter-wechat-transport";
+import type { CDNMedia, GetUploadUrlResponse, IlinkTransport } from "@chat-gateway/contracts/adapter-wechat-transport";
 import { encryptWechatMedia, makeCdnMedia, type EncryptedWechatMedia } from "./media-crypto.js";
 
 export interface UploadedWechatMedia {
@@ -20,6 +20,16 @@ function mediaTypeForMime(mime: string): 1 | 2 | 3 | 4 {
   if (mime.startsWith("video/")) return 2;
   if (mime === "audio/silk") return 4;
   return 3;
+}
+
+/** Retain only provider status codes in an error: URLs, response bodies, and
+ * request credentials are deliberately never included in logs. */
+function missingUploadUrlError(upload: GetUploadUrlResponse): Error {
+  const codes = [
+    typeof upload.ret === "number" ? `ret=${upload.ret}` : undefined,
+    typeof upload.errcode === "number" ? `errcode=${upload.errcode}` : undefined,
+  ].filter((value): value is string => value !== undefined);
+  return new Error(`iLink getuploadurl response omitted upload_full_url${codes.length > 0 ? ` (${codes.join(", ")})` : ""}`);
 }
 
 /** Complete `getuploadurl` → AES-ECB → CDN POST flow. `fileKey` must be
@@ -50,7 +60,7 @@ export async function uploadWechatMedia(
     no_need_thumb: true,
     aeskey: encrypted.aesKeyHex,
   });
-  if (!upload.upload_full_url) throw new Error("iLink getuploadurl response omitted upload_full_url");
+  if (!upload.upload_full_url) throw missingUploadUrlError(upload);
   const uploaded = await transport.uploadToCdn(upload.upload_full_url, encrypted.ciphertext);
   return { media: makeCdnMedia(uploaded.encryptedQueryParam, encrypted.aesKeyHex), encrypted };
 }

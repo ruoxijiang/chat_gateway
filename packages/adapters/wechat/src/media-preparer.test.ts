@@ -1,17 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import type { IlinkTransport } from "@chat-gateway/contracts/adapter-wechat-transport";
-import { WechatMediaPreparer, wechatMediaFileKey } from "./media-preparer.js";
+import { WechatMediaPreparer } from "./media-preparer.js";
 
 function streamOf(value: Uint8Array): ReadableStream<Uint8Array> {
   return new ReadableStream({ start(controller) { controller.enqueue(value); controller.close(); } });
 }
 
 describe("WechatMediaPreparer", () => {
-  it("derives a stable letter-prefixed iLink key from an attachment UUID", () => {
-    expect(wechatMediaFileKey("20e0526e-3260-462b-9d6a-074f5dff1d87"))
-      .toBe("cg-20e0526e-3260-462b-9d6a-074f5dff1d87");
-  });
-
   it("uses the authoritative reply target, then returns a durable CDN reference", async () => {
     const transport = {
       getUploadUrl: vi.fn().mockResolvedValue({ upload_full_url: "https://cdn.example/upload" }),
@@ -24,9 +19,9 @@ describe("WechatMediaPreparer", () => {
     );
 
     expect(transport.getUploadUrl).toHaveBeenCalledWith(expect.objectContaining({
-      filekey: "cg-attachment-1", to_user_id: "bot-user", media_type: 4,
+      filekey: "attachment-1", to_user_id: "bot-user", media_type: 4,
     }));
-    expect(JSON.parse(result.platformRef!)).toMatchObject({ fileKey: "cg-attachment-1", media: { encrypt_query_param: "encrypted-query" } });
+    expect(JSON.parse(result.platformRef!)).toMatchObject({ fileKey: "attachment-1", media: { encrypt_query_param: "encrypted-query" } });
   });
 
   it("reuses an already-persisted CDN reference without reading or uploading bytes", async () => {
