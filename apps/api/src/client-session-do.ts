@@ -21,7 +21,7 @@ export class ClientSessionDO extends CoreClientSessionDO {
       this.configureAdapterFactory(() => new MockAdapter());
       return;
     }
-    const productionEnv = env as unknown as Cloudflare.Env & { ILINK_APP_ID: string; MEDIA: R2Bucket; ALERT_ENVIRONMENT?: string; T12_4_FAULT_MODE?: string };
+    const productionEnv = env as unknown as Cloudflare.Env & { ILINK_APP_ID: string; ILINK_CDN_BASE_URL: string; MEDIA: R2Bucket; ALERT_ENVIRONMENT?: string; T12_4_FAULT_MODE?: string };
     this.configureAdapterFactory((platform) => {
       if (platform !== "wechat") {
         throw new Error(`platform \"${platform}\" is not implemented in this deployment`);
@@ -63,6 +63,7 @@ export class ClientSessionDO extends CoreClientSessionDO {
               .map((row) => ({ id: row.id, externalId: row.external_id, displayName: row.display_name ?? undefined }));
           },
         },
+        cdnBaseUrl: productionEnv.ILINK_CDN_BASE_URL,
         pairing: {
           clientId,
           store: {

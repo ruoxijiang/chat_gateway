@@ -229,6 +229,8 @@ export interface GetUploadUrlParams {
 
 export interface GetUploadUrlResponse {
   upload_full_url?: string;
+  /** Opaque CDN query capability. When the provider omits `upload_full_url`,
+   * combine this with the configured CDN origin and `filekey`; never log it. */
   upload_param?: string;
   /** Provider status fields are optional on successful fixture responses. */
   ret?: number;

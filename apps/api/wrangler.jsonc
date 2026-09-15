@@ -31,6 +31,7 @@
       // them independently for dev/staging/prod without a code edit.
       "vars": {
         "ILINK_APP_ID": "bot",
+        "ILINK_CDN_BASE_URL": "https://novac2c.cdn.weixin.qq.com/c2c",
         "ALERT_FROM": "watchdog@worker.gtkrab.com",
         "ALERT_TO": "rjiang@lazycakestudios.net",
         "ALERT_ENVIRONMENT": "dev",
@@ -125,6 +126,7 @@
       "name": "chat-gateway-api-staging",
       "vars": {
         "ILINK_APP_ID": "bot",
+        "ILINK_CDN_BASE_URL": "https://novac2c.cdn.weixin.qq.com/c2c",
         "ALERT_FROM": "watchdog@worker.gtkrab.com",
         "ALERT_TO": "rjiang@lazycakestudios.net",
         "ALERT_ENVIRONMENT": "staging",
@@ -200,6 +202,7 @@
       "name": "chat-gateway-api-prod",
       "vars": {
         "ILINK_APP_ID": "bot",
+        "ILINK_CDN_BASE_URL": "https://novac2c.cdn.weixin.qq.com/c2c",
         "ALERT_FROM": "watchdog@worker.gtkrab.com",
         "ALERT_TO": "rjiang@lazycakestudios.net",
         "ALERT_ENVIRONMENT": "prod",

@@ -2056,6 +2056,12 @@ route, or client-side authorization decision.
   its session on success. Keep the 10 MiB WeChat bound; do not accept a local
   path or remote URL. Persist optional filename separately from opaque R2/CDN
   identifiers and pass it only to WeChat FILE rendering.
+- **Correction (2026-09-16):** investigation of the vendored reference client
+  after staging returned no `upload_full_url` showed it accepts iLink's
+  `upload_param` fallback and derives a 32-hex provider file key. Preserve the
+  gateway attachment UUID as the R2/retry identity, derive its dashless 32-hex
+  form only for WeChat CDN, and make the CDN base a non-secret per-environment
+  variable. Never log the opaque upload parameter or constructed pre-signed URL.
 - **DEVIATION (staging, 2026-09-16):** the transcript-free capability itself
   completed a 59-byte raw PUT (`201`) through the authenticated user-level MCP,
   and a same-conversation text control was sent by WeChat. The following

@@ -1,6 +1,8 @@
 import type { CDNMedia, GetUploadUrlResponse, IlinkTransport } from "@chat-gateway/contracts/adapter-wechat-transport";
 import { encryptWechatMedia, makeCdnMedia, type EncryptedWechatMedia } from "./media-crypto.js";
 
+export const DEFAULT_ILINK_CDN_BASE_URL = "https://novac2c.cdn.weixin.qq.com/c2c";
+
 export interface UploadedWechatMedia {
   media: CDNMedia;
   encrypted: EncryptedWechatMedia;
@@ -22,6 +24,31 @@ function mediaTypeForMime(mime: string): 1 | 2 | 3 | 4 {
   return 3;
 }
 
+/** iLink's reference client uses a 16-byte random value rendered as exactly
+ * 32 lowercase hex characters. Attachment UUIDs already carry 16 random
+ * bytes, so removing their dashes gives a stable provider-only key without
+ * changing the gateway attachment/R2 identity. */
+export function wechatCdnFileKey(attachmentId: string): string {
+  const key = attachmentId.replaceAll("-", "").toLowerCase();
+  if (!/^[0-9a-f]{32}$/u.test(key)) throw new Error("WeChat CDN file key requires a UUID attachment id");
+  return key;
+}
+
+function uploadUrlFromResponse(upload: GetUploadUrlResponse, cdnBaseUrl: string, fileKey: string): string | undefined {
+  const direct = upload.upload_full_url?.trim();
+  if (direct) return direct;
+  const uploadParam = upload.upload_param?.trim();
+  if (!uploadParam) return undefined;
+  const base = new URL(cdnBaseUrl);
+  if (base.protocol !== "https:") throw new Error("iLink CDN base URL must use HTTPS");
+  base.pathname = `${base.pathname.replace(/\/$/u, "")}/upload`;
+  base.search = "";
+  base.hash = "";
+  base.searchParams.set("encrypted_query_param", uploadParam);
+  base.searchParams.set("filekey", fileKey);
+  return base.toString();
+}
+
 /** Retain only provider status codes in an error: URLs, response bodies, and
  * request credentials are deliberately never included in logs. */
 function missingUploadUrlError(upload: GetUploadUrlResponse): Error {
@@ -29,14 +56,14 @@ function missingUploadUrlError(upload: GetUploadUrlResponse): Error {
     typeof upload.ret === "number" ? `ret=${upload.ret}` : undefined,
     typeof upload.errcode === "number" ? `errcode=${upload.errcode}` : undefined,
   ].filter((value): value is string => value !== undefined);
-  return new Error(`iLink getuploadurl response omitted upload_full_url${codes.length > 0 ? ` (${codes.join(", ")})` : ""}`);
+  return new Error(`iLink getuploadurl response omitted upload location${codes.length > 0 ? ` (${codes.join(", ")})` : ""}`);
 }
 
 /** Complete `getuploadurl` → AES-ECB → CDN POST flow. `fileKey` must be
  * stable for a retry of the same gateway attachment. */
 export async function uploadWechatMedia(
   transport: IlinkTransport,
-  args: { toUserId: string; plaintext: Uint8Array; mime: string; fileKey: string; aesKeyHex?: string; existing?: WechatMediaReference },
+  args: { toUserId: string; plaintext: Uint8Array; mime: string; fileKey: string; cdnBaseUrl?: string; aesKeyHex?: string; existing?: WechatMediaReference },
 ): Promise<UploadedWechatMedia> {
   if (!args.fileKey) throw new Error("a stable fileKey is required for WeChat media upload");
   if (args.existing) {
@@ -60,7 +87,8 @@ export async function uploadWechatMedia(
     no_need_thumb: true,
     aeskey: encrypted.aesKeyHex,
   });
-  if (!upload.upload_full_url) throw missingUploadUrlError(upload);
-  const uploaded = await transport.uploadToCdn(upload.upload_full_url, encrypted.ciphertext);
+  const uploadUrl = uploadUrlFromResponse(upload, args.cdnBaseUrl ?? DEFAULT_ILINK_CDN_BASE_URL, args.fileKey);
+  if (!uploadUrl) throw missingUploadUrlError(upload);
+  const uploaded = await transport.uploadToCdn(uploadUrl, encrypted.ciphertext);
   return { media: makeCdnMedia(uploaded.encryptedQueryParam, encrypted.aesKeyHex), encrypted };
 }

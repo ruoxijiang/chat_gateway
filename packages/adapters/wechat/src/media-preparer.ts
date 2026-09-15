@@ -4,7 +4,7 @@
 import type { AttachmentRef, ReplyTarget } from "@chat-gateway/contracts/adapter";
 import type { CDNMedia, IlinkTransport } from "@chat-gateway/contracts/adapter-wechat-transport";
 import { MAX_WECHAT_MEDIA_BYTES } from "./media-crypto.js";
-import { uploadWechatMedia, type WechatMediaReference } from "./media-uploader.js";
+import { DEFAULT_ILINK_CDN_BASE_URL, uploadWechatMedia, wechatCdnFileKey, type WechatMediaReference } from "./media-uploader.js";
 
 function isCdnMedia(value: unknown): value is CDNMedia {
   if (!value || typeof value !== "object") return false;
@@ -48,7 +48,7 @@ async function readAtMost(stream: ReadableStream, maximum: number): Promise<Uint
 }
 
 export class WechatMediaPreparer {
-  constructor(private readonly transport: IlinkTransport) {}
+  constructor(private readonly transport: IlinkTransport, private readonly cdnBaseUrl = DEFAULT_ILINK_CDN_BASE_URL) {}
 
   async prepare(target: ReplyTarget, attachment: AttachmentRef, bytes: ReadableStream): Promise<AttachmentRef> {
     if (!attachment.id) throw new Error("a persisted attachment id is required for WeChat media");
@@ -57,13 +57,15 @@ export class WechatMediaPreparer {
     if (existing) return { ...attachment, platformRef: JSON.stringify(existing) };
 
     const plaintext = await readAtMost(bytes, MAX_WECHAT_MEDIA_BYTES);
+    const fileKey = wechatCdnFileKey(attachment.id);
     const uploaded = await uploadWechatMedia(this.transport, {
       toUserId: target.replyToUserExternalId,
       plaintext,
       mime: attachment.contentType,
-      fileKey: attachment.id,
+      fileKey,
+      cdnBaseUrl: this.cdnBaseUrl,
     });
-    const reference: WechatMediaReference = { fileKey: attachment.id, media: uploaded.media };
+    const reference: WechatMediaReference = { fileKey, media: uploaded.media };
     return { ...attachment, sizeBytes: plaintext.byteLength, platformRef: JSON.stringify(reference) };
   }
 }

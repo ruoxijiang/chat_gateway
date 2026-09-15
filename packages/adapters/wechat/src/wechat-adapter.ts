@@ -44,6 +44,9 @@ export interface WechatAdapterOptions {
   pairing?: PairingOptions;
   inboundMedia?: { bucket: R2Bucket; injectWriteFailureOnce?: boolean };
   cache: WechatCacheReader;
+  /** Non-secret per-deployment origin used only when iLink returns an opaque
+   * `upload_param` rather than a complete CDN URL. */
+  cdnBaseUrl?: string;
   now?: () => number;
 }
 
@@ -91,7 +94,7 @@ export class WechatAdapter implements PlatformAdapter {
 
   constructor(private readonly options: WechatAdapterOptions) {
     this.sender = new WechatOutboundSender({ transport: options.transport, now: options.now });
-    this.mediaPreparer = new WechatMediaPreparer(options.transport);
+    this.mediaPreparer = new WechatMediaPreparer(options.transport, options.cdnBaseUrl);
     for (const value of options.inbound.getAllowFrom()) this.allowFrom.add(value);
     this.pendingInboundMediaWriteFailure = options.inboundMedia?.injectWriteFailureOnce ?? false;
     this.channel = new WechatInboundChannel({

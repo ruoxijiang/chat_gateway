@@ -14,14 +14,14 @@ describe("WechatMediaPreparer", () => {
     } as unknown as IlinkTransport;
     const result = await new WechatMediaPreparer(transport).prepare(
       { conversationExternalId: "group", conversationType: "group", replyToUserExternalId: "bot-user" },
-      { id: "attachment-1", contentType: "audio/silk", sizeBytes: 5, r2Key: "client/attachment-1" },
+      { id: "20e0526e-3260-462b-9d6a-074f5dff1d87", contentType: "audio/silk", sizeBytes: 5, r2Key: "client/attachment-1" },
       streamOf(new TextEncoder().encode("silk!")),
     );
 
     expect(transport.getUploadUrl).toHaveBeenCalledWith(expect.objectContaining({
-      filekey: "attachment-1", to_user_id: "bot-user", media_type: 4,
+      filekey: "20e0526e3260462b9d6a074f5dff1d87", to_user_id: "bot-user", media_type: 4,
     }));
-    expect(JSON.parse(result.platformRef!)).toMatchObject({ fileKey: "attachment-1", media: { encrypt_query_param: "encrypted-query" } });
+    expect(JSON.parse(result.platformRef!)).toMatchObject({ fileKey: "20e0526e3260462b9d6a074f5dff1d87", media: { encrypt_query_param: "encrypted-query" } });
   });
 
   it("reuses an already-persisted CDN reference without reading or uploading bytes", async () => {

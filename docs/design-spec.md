@@ -737,8 +737,19 @@ them on consent.
   optional immutable display filename. It is normalized and validated as
   metadata only (no path separators or controls; never an R2 key, platform
   reference, or authorization input). WeChat FILE sends use it as
-  `file_item.file_name`, while the opaque attachment ID remains the stable CDN
-  file key for retries.
+  `file_item.file_name`.
+
+  **Correction (T15.11, 2026-09-16):** the original text said the dashed UUID
+  attachment ID itself was the WeChat CDN `filekey`. The vendored
+  `openclaw-weixin` client instead uses a 16-byte random value rendered as 32
+  lowercase hexadecimal characters, and supports both forms of the iLink
+  pre-sign response: direct `upload_full_url` or `upload_param` used to build
+  `{ILINK_CDN_BASE_URL}/upload?encrypted_query_param=...&filekey=...`.
+  Gateway WeChat sends therefore derive a deterministic 32-hex CDN file key by
+  removing dashes from the UUID attachment ID. The attachment ID remains the
+  durable gateway/R2 identity and retry key; the derived CDN key is a
+  provider-only reference. The configured CDN base is non-secret and
+  per-environment; `upload_full_url`, when supplied, remains preferred.
 - **DO storage** (not KV): pairing-flow state (QR code, poll cursor,
   verify-code prompts, per §4.1/§11) and per-client rate-limit counters.
   KV's eventual consistency and non-atomic increments make it a poor
@@ -1073,8 +1084,9 @@ an MCP/UI transformation, so REST and MCP read the same corrected stored body.
 
 **Media upload:** compute plaintext size+MD5 and AES-128-ECB ciphertext
 size for the file (and its thumbnail, if image/video) → `getuploadurl`
-→ encrypt with AES-128-ECB → **`POST`** (not `PUT` — corrected below) to
-the returned upload URL → build a `CDNMedia` reference
+→ use its direct `upload_full_url`, or construct the configured CDN fallback
+from its opaque `upload_param` and the derived 32-hex file key → encrypt with
+AES-128-ECB → **`POST`** (not `PUT` — corrected below) to that URL → build a `CDNMedia` reference
 (`encrypt_query_param` + `aes_key` + `encrypt_type`) and attach it to
 the outbound `MessageItem`. Inbound media arrives the same way in
 reverse (`CDNMedia.full_url` + `aes_key` to decrypt on download).
