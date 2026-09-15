@@ -737,11 +737,13 @@ export const BEGIN_MEDIA_UPLOAD_TOOL = {
       },
       file_name: {
         type: ["string", "null"],
+        minLength: 1,
         maxLength: 255,
         description: "Optional user-facing filename. It is metadata only and becomes WeChat's displayed file name.",
       },
       content_type: {
         type: "string",
+        minLength: 1,
         maxLength: 255,
         description: "MIME type for the exact raw PUT that follows.",
       },

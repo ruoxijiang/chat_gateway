@@ -147,6 +147,13 @@ describe("C1.6 — endpoint/scope annotations", () => {
   });
 });
 
+it("begin_media_upload mirrors REST's non-empty filename and MIME metadata constraints", () => {
+  const tool = TOOLS.find((entry) => entry.name === "begin_media_upload");
+  if (!tool) throw new Error("begin_media_upload missing");
+  expect(tool.inputSchema.properties.file_name).toMatchObject({ minLength: 1, maxLength: 255 });
+  expect(tool.inputSchema.properties.content_type).toMatchObject({ minLength: 1, maxLength: 255 });
+});
+
 // ---------------------------------------------------------------------------
 // 3. TOOLS ∪ MCP_SURFACE_EXCLUSIONS covers every x-registry: public
 //    operation in openapi.yaml, independently re-derived from source text
