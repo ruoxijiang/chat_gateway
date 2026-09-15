@@ -4,6 +4,10 @@ import { parseInboundMessage } from "./inbound-parser.js";
 
 const base = { message_id: 42, from_user_id: "sender", to_user_id: "bot", message_type: 1, message_state: 2, context_token: "context", item_list: [{ type: 1 as const, text_item: { text: "hello" } }] } satisfies WeixinInboundMessage;
 
+function latin1ByteString(value: string): string {
+  return String.fromCharCode(...new TextEncoder().encode(value));
+}
+
 describe("parseInboundMessage", () => {
   it("parses stable direct and group text messages with the reply context", () => {
     expect(parseInboundMessage(base, 10)).toEqual({ kind: "message", message: { conversationExternalId: "sender", conversationType: "direct", replyToUserExternalId: "sender", fromContactExternalId: "sender", content: { type: "text", text: "hello" }, externalId: "42", contextToken: "context", receivedAt: 10 } });
@@ -14,6 +18,25 @@ describe("parseInboundMessage", () => {
     const second = { ...base, from_user_id: "another-sender", message_id: 43 };
     expect(parseInboundMessage(base, 10)).toMatchObject({ kind: "message", message: { conversationExternalId: "sender", replyToUserExternalId: "sender" } });
     expect(parseInboundMessage(second, 11)).toMatchObject({ kind: "message", message: { conversationExternalId: "another-sender", replyToUserExternalId: "another-sender" } });
+  });
+
+  it("recovers Chinese UTF-8 text delivered by iLink as a Latin-1 byte string", () => {
+    for (const source of ["给我解读一下这个报告。尤其，我听说最近的低容 MLCC 现货价格开始下跌了。", "中"]) {
+      const result = parseInboundMessage({ ...base, item_list: [{ type: 1, text_item: { text: latin1ByteString(source) } }] }, 10);
+      expect(result).toMatchObject({ kind: "message", message: { content: { type: "text", text: source } } });
+    }
+  });
+
+  it("does not guess at ordinary, non-byte, malformed, ambiguous, or Latin-Extended text", () => {
+    for (const text of ["café", "正常中文", "\u00c3", "\u00c2\u0080", latin1ByteString("Ā")]) {
+      const result = parseInboundMessage({ ...base, item_list: [{ type: 1, text_item: { text } }] }, 10);
+      expect(result).toMatchObject({ kind: "message", message: { content: { type: "text", text } } });
+    }
+  });
+
+  it("deliberately prefers recovered Han text for the unavoidably ambiguous Latin-1 lookalike", () => {
+    const result = parseInboundMessage({ ...base, item_list: [{ type: 1, text_item: { text: "ä¸­" } }] }, 10);
+    expect(result).toMatchObject({ kind: "message", message: { content: { type: "text", text: "中" } } });
   });
   it("defers generating output and ignores TOOL_CALL or malformed media items", () => {
     expect(parseInboundMessage({ ...base, message_state: 1 }, 10)).toEqual({ kind: "ignored", reason: "generating" });

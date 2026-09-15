@@ -1027,6 +1027,21 @@ and `item_list: MessageItem[]` where each item is `TEXT`/`IMAGE`/
 reflecting the protocol's AI-agent-bot origin — not relevant to a plain
 messaging gateway).
 
+**Correction (T15.9, 2026-09-15):** The prior text implicitly treated every
+`text_item.text` value returned by the iLink JSON decoder as already-normalized
+Unicode. A live staging inbound Chinese message was instead represented as a
+Latin-1 byte string (`ç»…`-style mojibake) while outbound Unicode on the same
+connection remained correct. The WeChat inbound parser therefore performs one
+strict UTF-8 recovery before persistence: only a string made solely of
+byte-valued code units that includes a non-ASCII byte is eligible; decoding
+must be valid UTF-8 and must yield Han-script text. This representation cannot
+be distinguished from an intentionally typed Latin-1 lookalike such as
+`ä¸­`; for the WeChat text field, the observed platform failure and a recovered
+Han script value make recovery the safer interpretation. Ordinary Latin text,
+non-byte Unicode, malformed UTF-8, and non-Han recoveries are retained
+verbatim. This is an ingress normalization, not
+an MCP/UI transformation, so REST and MCP read the same corrected stored body.
+
 **Media upload:** compute plaintext size+MD5 and AES-128-ECB ciphertext
 size for the file (and its thumbnail, if image/video) → `getuploadurl`
 → encrypt with AES-128-ECB → **`POST`** (not `PUT` — corrected below) to

@@ -1992,6 +1992,30 @@ route, or client-side authorization decision.
   staging smoke pass.
 - **Depends on:** T15.1, T15.5.
 
+### T15.9 [BUILD] WeChat inbound mojibake recovery
+- **Tests first:** parser tests reproduce a Chinese UTF-8 string received as
+  Latin-1 byte characters (including a valid three-byte Han character with no
+  C1 byte) and prove it is persisted as the original Unicode text. Ordinary
+  Latin text (including Latin Extended), non-byte Unicode, malformed UTF-8
+  byte strings, and non-Han recoveries must remain unchanged. The one
+  unavoidable exception is a byte-valued Latin-1 lookalike that strictly
+  decodes to Han text (for example `ä¸­`): because iLink provides no encoding
+  signal, the gateway deliberately prefers the recovered Han value and tests
+  that ruling. An affected inbound message must round-trip through the WeChat
+  poll/parser, queue, D1, REST, and MCP projection.
+- **Implementation:** normalize only the observed iLink text-field failure at
+  the WeChat ingress boundary, before the inbound queue and D1 persistence.
+  Require a conservative, lossless byte-to-UTF-8 round trip rather than a
+  heuristic charset guess. Correct the one confirmed staging record by its
+  immutable message ID after the deployment is verified; preserve its message
+  identity, ordering, status, and all unrelated rows.
+- **Done when:** new affected WeChat inbound messages are stored as readable
+  Unicode and are therefore returned correctly through REST, UI, and MCP;
+  normal text is never rewritten; tests and independent review pass; the
+  reviewed adapter is deployed to staging and the confirmed historic record is
+  corrected with a scoped, recorded operation.
+- **Depends on:** T5.3, T9.2.
+
 ---
 
 ## 5. Sequencing summary

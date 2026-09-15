@@ -1,11 +1,15 @@
 import { env } from "cloudflare:workers";
-import { runInDurableObject, SELF } from "cloudflare:test";
+import { createExecutionContext, createMessageBatch, getQueueResult, runInDurableObject, SELF, waitOnExecutionContext } from "cloudflare:test";
 import { insertAttachment, insertClient, insertConversation, insertUser } from "@chat-gateway/core";
 import { MockAdapter } from "@chat-gateway/adapter-mock";
+import { pollInboundOnce } from "@chat-gateway/adapter-wechat";
 import { MCP_DISCOVERABLE_SCOPES } from "@chat-gateway/contracts/mcp-tools";
+import type { IlinkTransport } from "@chat-gateway/contracts/adapter-wechat-transport";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { ClientSessionDO } from "@chat-gateway/core";
+import type { InboundEventEnvelope } from "@chat-gateway/contracts/wire";
 import mcpWorker from "../../mcp/src/index.js";
+import { handleInboundQueueBatch } from "../src/inbound-queue-consumer.js";
 import { testOAuthHeaders } from "./helpers/test-oauth-headers.js";
 
 type ToolName = "list_clients" | "list_conversations" | "list_messages" | "download_attachment" | "send_message" | "upload_media" | "list_contacts";
@@ -206,5 +210,46 @@ describe("MCP to real REST parity (T9.2)", () => {
     // two requests, so only the deterministic routes can compare their raw
     // response bytes across the two executions.
     if (!testCase.normalize) expect(mcp.result.content[0]!.text).toBe(restText);
+  });
+
+  it("persists a recovered WeChat Chinese body and returns it unchanged through REST and MCP", async () => {
+    const source = "中";
+    const now = Date.now();
+    const received = [] as import("@chat-gateway/contracts/adapter").InboundMessage[];
+    await pollInboundOnce(null, {
+      transport: { getUpdates: async () => ({ ret: 0, get_updates_buf: "next", msgs: [{
+        message_id: 77, from_user_id: "wechat-owner", to_user_id: "bot", message_type: 1, message_state: 2,
+        context_token: "unicode-context", item_list: [{ type: 1, text_item: { text: String.fromCharCode(...new TextEncoder().encode(source)) } }],
+      }] }) } as unknown as IlinkTransport,
+      allowFrom: new Set(["wechat-owner"]), onInboundMessage: (message) => { received.push(message); }, onUnauthorizedDrop: () => undefined, now: () => now,
+    });
+    const message = received[0]!;
+    if (message.content.type !== "text") throw new Error("expected a text message");
+    const envelope: InboundEventEnvelope = {
+      v: 1, kind: "inbound_message", envelopeId: crypto.randomUUID(), clientId, userId, platform: "wechat",
+      conversation: { externalId: message.conversationExternalId, type: message.conversationType, replyToUserExternalId: message.replyToUserExternalId, participantExternalIds: [message.fromContactExternalId] },
+      fromContactExternalId: message.fromContactExternalId,
+      message: { externalId: message.externalId, contentType: "text", body: message.content.text, sentAt: message.receivedAt },
+      contextToken: message.contextToken, receivedAt: message.receivedAt, producer: { incarnation: 1, cycle: 0, producedAt: now },
+    };
+    const batch = createMessageBatch<string>("chat-gateway-inbound-dev", [{ id: "unicode", timestamp: new Date(now), attempts: 1, body: JSON.stringify(envelope) }]);
+    const context = createExecutionContext();
+    const deadLetters: string[] = [];
+    const inboundDlq = { send: async (body: string) => {
+      deadLetters.push(body);
+      return { metadata: { metrics: { backlogCount: 0, backlogBytes: 0 } } };
+    } };
+    await handleInboundQueueBatch(batch, { DB: env.DB, CLIENT_SESSION: env.CLIENT_SESSION, INBOUND_DLQ: inboundDlq });
+    await waitOnExecutionContext(context);
+    expect((await getQueueResult(batch, context)).explicitAcks).toHaveLength(1);
+    expect(deadLetters).toHaveLength(0);
+    const authorization = toolAuthorization();
+    const persistedConversation = await env.DB.prepare("SELECT id FROM conversations WHERE client_id = ? AND external_id = ?").bind(clientId, message.conversationExternalId).first<{ id: string }>();
+    const rest = await SELF.fetch(new Request(`https://example.com/v1/conversations/${persistedConversation!.id}/messages?limit=2`, { headers: { authorization } }));
+    const mcp = await callMcpTool("list_messages", { id: persistedConversation!.id, limit: 2 }, authorization);
+    const restBody = await rest.json() as { data: { body: string | null }[] };
+    const mcpBody = JSON.parse(mcp.result.content[0]!.text) as { data: { body: string | null }[] };
+    expect(restBody.data[0]!.body).toBe(source);
+    expect(mcpBody.data[0]!.body).toBe(source);
   });
 });

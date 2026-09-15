@@ -92,6 +92,28 @@ function mimeFor(contentType: AttachmentContent["type"]): string {
   return "application/octet-stream";
 }
 
+/** iLink has been observed returning a UTF-8 Chinese text payload as a string
+ * whose UTF-8 bytes were instead mapped one-for-one to Latin-1 code units.
+ * Do not perform a broad charset guess: a legitimate Latin string must survive
+ * untouched. A non-ASCII byte string that strictly decodes to Han text is the
+ * narrowest lossless recovery for the observed failure shape. */
+function recoverUtf8ByteString(value: string): string {
+  if (!/[\u0080-\u00ff]/.test(value)) return value;
+  const codeUnits: number[] = [];
+  for (let index = 0; index < value.length; index += 1) {
+    const codeUnit = value.charCodeAt(index);
+    if (codeUnit > 0xff) return value;
+    codeUnits.push(codeUnit);
+  }
+  let recovered: string;
+  try {
+    recovered = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(new Uint8Array(codeUnits));
+  } catch {
+    return value;
+  }
+  return /\p{Script=Han}/u.test(recovered) ? recovered : value;
+}
+
 export function parseInboundMessage(raw: WeixinInboundMessage, receivedAt: number): InboundParseResult {
   if (raw.message_state === 1) return { kind: "ignored", reason: "generating" };
   // 1 = USER, 2 = BOT. Never feed the gateway's own reply back through the
@@ -115,7 +137,7 @@ export function parseInboundMessage(raw: WeixinInboundMessage, receivedAt: numbe
         conversationType: raw.group_id ? "group" : "direct",
         replyToUserExternalId: raw.group_id ? raw.to_user_id : raw.from_user_id,
         fromContactExternalId: raw.from_user_id,
-        content: { type: "text", text: item.text_item.text },
+        content: { type: "text", text: recoverUtf8ByteString(item.text_item.text) },
         externalId: String(raw.message_id),
         contextToken: raw.context_token,
         receivedAt,
