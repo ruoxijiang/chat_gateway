@@ -1050,6 +1050,21 @@ the returned upload URL → build a `CDNMedia` reference
 the outbound `MessageItem`. Inbound media arrives the same way in
 reverse (`CDNMedia.full_url` + `aes_key` to decrypt on download).
 
+**Correction (T15.10, 2026-09-15) — inbound media descriptor shape.** The
+previous sentence was too easy to read as meaning that inbound media repeats the
+complete outbound envelope. A live staging PDF was skipped while a later text
+message on the same healthy cursor was persisted. The verified Tencent reference
+types and downloader instead treat inbound `encrypt_query_param`, `full_url`, and
+`encrypt_type` as optional fields: a file is downloadable when it has an AES key
+and either a full CDN URL or an encrypted query from which the URL can be formed.
+`encrypt_type: 1` remains required when **sending** media, but is not an inbound
+acceptance requirement. The adapter normalizes every accepted inbound media item
+to its internal complete descriptor before decryption; it still rejects an empty
+URL/query, a missing AES key, or a key outside the two verified AES-128
+encodings before it reaches the CDN. It must examine the complete `item_list` rather than
+assuming the first protocol item is the user-facing content, because iLink can
+place control or metadata items ahead of a file.
+
 **Runtime implications, not just protocol description:**
 
 - Size+MD5 must be known *before* the upload request, so the file must

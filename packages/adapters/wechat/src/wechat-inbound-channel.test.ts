@@ -17,7 +17,7 @@ describe("WechatInboundChannel", () => {
   });
 
   it("persists inbound media before exposing it to a queue handoff", async () => {
-    const transport = { getUpdates: vi.fn().mockResolvedValue({ ret: 0, get_updates_buf: "next", msgs: [{ message_id: 1, from_user_id: "owner", to_user_id: "bot", message_type: 1, message_state: 2, item_list: [{ type: 4, file_item: { file_name: "x", len: "2", media: { encrypt_query_param: "q", aes_key: "a", encrypt_type: 1, full_url: "https://cdn.example/download" } } }] }] }) } as unknown as IlinkTransport;
+    const transport = { getUpdates: vi.fn().mockResolvedValue({ ret: 0, get_updates_buf: "next", msgs: [{ message_id: 1, from_user_id: "owner", to_user_id: "bot", message_type: 1, message_state: 2, item_list: [{ type: 4, file_item: { file_name: "x", len: "2", media: { encrypt_query_param: "q", aes_key: "MDAxMTIyMzM0NDU1NjY3Nzg4OTlhYWJiY2NkZGVlZmY=", encrypt_type: 1, full_url: "https://cdn.example/download" } } }] }] }) } as unknown as IlinkTransport;
     const persistInboundAttachment = vi.fn(async (message) => ({
       ...message,
       content: message.content.type === "text"

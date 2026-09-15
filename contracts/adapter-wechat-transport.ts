@@ -84,6 +84,20 @@ export interface CDNMedia {
   full_url?: string;
 }
 
+/**
+ * iLink does not mirror the strict outbound `CDNMedia` envelope in
+ * `getUpdates`. Its reference types mark every inbound descriptor field
+ * optional: a downloadable item needs an AES key and either its full URL or
+ * encrypted query. The adapter normalizes this untrusted wire shape before it
+ * reaches the decrypt-and-store boundary.
+ */
+export interface InboundCDNMedia {
+  encrypt_query_param?: string;
+  aes_key?: string;
+  encrypt_type?: number;
+  full_url?: string;
+}
+
 export interface WeixinMessageItem {
   type: (typeof MessageItemType)[keyof typeof MessageItemType];
   text_item?: { text: string };
@@ -109,6 +123,18 @@ export interface WeixinMessageItem {
      * rather than in media.full_url. */
     url?: string;
   };
+}
+
+/** Permissive `getUpdates` item shape. It is deliberately separate from the
+ * strict outbound send shape above: treating inbound omissions as invalid
+ * outbound media caused real WeChat files to be dropped before persistence. */
+export interface WeixinInboundMessageItem {
+  type?: number;
+  text_item?: { text?: string };
+  file_item?: { media?: InboundCDNMedia; file_name?: string; len?: string };
+  image_item?: { media?: InboundCDNMedia; aeskey?: string; url?: string; mid_size?: number };
+  voice_item?: { media?: InboundCDNMedia; playtime?: number };
+  video_item?: { media?: InboundCDNMedia; video_size?: number };
 }
 
 /**
@@ -163,7 +189,7 @@ export interface WeixinInboundMessage {
    * item is not yet a stable inbound message and T5.3 deliberately defers it. */
   message_state?: number;
   context_token?: string;
-  item_list?: WeixinMessageItem[];
+  item_list?: WeixinInboundMessageItem[];
 }
 
 export interface GetUpdatesResponse {

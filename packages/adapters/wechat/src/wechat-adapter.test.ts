@@ -104,7 +104,7 @@ describe("WechatAdapter", () => {
           type: 2,
           image_item: { media: {
             encrypt_query_param: "query",
-            aes_key: "key",
+            aes_key: "MDAxMTIyMzM0NDU1NjY3Nzg4OTlhYWJiY2NkZGVlZmY=",
             encrypt_type: 1,
             full_url: "https://cdn.example/download",
           } },

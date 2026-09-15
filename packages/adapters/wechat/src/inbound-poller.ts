@@ -39,13 +39,17 @@ export async function pollInboundOnce(cursor: string | null, options: InboundPol
     const parsed = parseInboundMessage(raw, (options.now ?? Date.now)());
     if (parsed.kind !== "message") {
       if (parsed.detail === "incomplete_media") {
-        const item = raw.item_list?.[0];
-        const image = item?.image_item;
+        const item = raw.item_list?.find((candidate) => candidate.type === 2 || candidate.type === 3 || candidate.type === 4 || candidate.type === 5);
+        const media = item?.type === 2 ? item.image_item?.media
+          : item?.type === 3 ? item.voice_item?.media
+            : item?.type === 4 ? item.file_item?.media
+              : item?.video_item?.media;
         SafeLogger.warn("WeChat inbound media omitted incomplete CDN descriptor", {
           itemType: item?.type,
-          hasImageMedia: Boolean(image?.media),
-          hasImageAesKey: Boolean(image?.aeskey),
-          hasImageUrl: Boolean(image?.url),
+          hasMedia: Boolean(media),
+          hasMediaAesKey: Boolean(media?.aes_key) || Boolean(item?.type === 2 && item.image_item?.aeskey),
+          hasMediaUrl: Boolean(media?.full_url) || Boolean(item?.type === 2 && item.image_item?.url),
+          hasMediaEncryptedQuery: Boolean(media?.encrypt_query_param),
         });
       }
       continue;

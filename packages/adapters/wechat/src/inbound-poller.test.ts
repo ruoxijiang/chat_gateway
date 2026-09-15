@@ -51,7 +51,18 @@ describe("pollInboundOnce", () => {
     }] }) } as unknown as IlinkTransport;
     await pollInboundOnce(null, { transport, allowFrom: new Set(["owner"]), onInboundMessage: () => undefined, onUnauthorizedDrop: () => undefined });
     expect(logger).toHaveBeenCalledWith("WeChat inbound media omitted incomplete CDN descriptor", {
-      itemType: 2, hasImageMedia: true, hasImageAesKey: false, hasImageUrl: false,
+      itemType: 2, hasMedia: true, hasMediaAesKey: false, hasMediaUrl: true, hasMediaEncryptedQuery: false,
     });
+  });
+
+  it("skips malformed file media and persists the cursor for the later message", async () => {
+    const transport = { getUpdates: vi.fn().mockResolvedValue({ ret: 0, get_updates_buf: "next", msgs: [
+      { message_id: 1, from_user_id: "owner", to_user_id: "bot", message_type: 1, message_state: 2, item_list: [{ type: 4, file_item: { media: { encrypt_query_param: "", aes_key: "MDAxMTIyMzM0NDU1NjY3Nzg4OTlhYWJiY2NkZGVlZmY=", full_url: "" } } }] },
+      { message_id: 2, from_user_id: "owner", to_user_id: "bot", message_type: 1, message_state: 2, item_list: [{ type: 1, text_item: { text: "later" } }] },
+    ] }) } as unknown as IlinkTransport;
+    const received: string[] = [];
+    await expect(pollInboundOnce(null, { transport, allowFrom: new Set(["owner"]), onInboundMessage: (message) => { received.push(message.externalId!); }, onUnauthorizedDrop: () => undefined, now: () => 5 }))
+      .resolves.toMatchObject({ cursor: "next", delivered: 1 });
+    expect(received).toEqual(["2"]);
   });
 });

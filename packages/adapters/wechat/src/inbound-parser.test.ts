@@ -51,11 +51,64 @@ describe("parseInboundMessage", () => {
   });
   it("passes observed file CDN descriptors to the inbound persistence boundary", () => {
     const result = parseInboundMessage({ ...base, item_list: [{
-      type: 4, file_item: { file_name: "note.txt", len: "12", media: { encrypt_query_param: "q", aes_key: "a", encrypt_type: 1, full_url: "https://cdn.example/download" } },
+      type: 4, file_item: { file_name: "note.txt", len: "12", media: { encrypt_query_param: "q", aes_key: "MDAxMTIyMzM0NDU1NjY3Nzg4OTlhYWJiY2NkZGVlZmY=", encrypt_type: 1, full_url: "https://cdn.example/download" } },
     }] }, 10);
     expect(result).toMatchObject({ kind: "message", message: { content: { type: "file", attachment: { contentType: "application/octet-stream", sizeBytes: 12 } } } });
     if (result.kind !== "message" || result.message.content.type === "text") throw new Error("unreachable");
     expect(JSON.parse(result.message.content.attachment.platformRef!)).toEqual({ media: expect.objectContaining({ full_url: "https://cdn.example/download" }) });
+  });
+
+  it("accepts an inbound file without outbound-only encrypt_type", () => {
+    const result = parseInboundMessage({ ...base, item_list: [{
+      type: 4,
+      file_item: { file_name: "report.pdf", len: "12", media: { encrypt_query_param: "query", aes_key: "MDAxMTIyMzM0NDU1NjY3Nzg4OTlhYWJiY2NkZGVlZmY=", full_url: "https://cdn.example/report" } },
+    } as unknown as WeixinMessageItem] }, 10);
+    expect(result).toMatchObject({ kind: "message", message: { content: { type: "file", attachment: { sizeBytes: 12 } } } });
+    if (result.kind !== "message" || result.message.content.type === "text") throw new Error("unreachable");
+    expect(JSON.parse(result.message.content.attachment.platformRef!).media).toMatchObject({
+      full_url: "https://cdn.example/report", encrypt_type: 1,
+    });
+  });
+
+  it("builds a file download URL from its encrypted query when no full URL is sent", () => {
+    const result = parseInboundMessage({ ...base, item_list: [{
+      type: 4,
+      file_item: { file_name: "report.pdf", len: "12", media: { encrypt_query_param: "query+/=", aes_key: "MDAxMTIyMzM0NDU1NjY3Nzg4OTlhYWJiY2NkZGVlZmY=" } },
+    } as unknown as WeixinMessageItem] }, 10);
+    if (result.kind !== "message" || result.message.content.type === "text") throw new Error("unreachable");
+    expect(JSON.parse(result.message.content.attachment.platformRef!).media.full_url)
+      .toBe("https://novac2c.cdn.weixin.qq.com/c2c/download?encrypted_query_param=query%2B%2F%3D");
+  });
+
+  it("rejects files with missing/malformed keys or no usable download reference", () => {
+    for (const media of [
+      { encrypt_query_param: "query", aes_key: undefined, full_url: "https://cdn.example/report" },
+      { encrypt_query_param: "query", aes_key: "not-base64", full_url: "https://cdn.example/report" },
+      { encrypt_query_param: "", aes_key: "MDAxMTIyMzM0NDU1NjY3Nzg4OTlhYWJiY2NkZGVlZmY=", full_url: "" },
+    ]) {
+      expect(parseInboundMessage({ ...base, item_list: [{
+        type: 4,
+        file_item: { media },
+      } as unknown as WeixinMessageItem] }, 10)).toEqual({
+        kind: "ignored", reason: "unsupported_content", detail: "incomplete_media",
+      });
+    }
+  });
+
+  it("finds a supported media item after a leading protocol-control item", () => {
+    const result = parseInboundMessage({ ...base, item_list: [
+      { type: 99 },
+      { type: 4, file_item: { file_name: "report.pdf", len: "12", media: { encrypt_query_param: "query", aes_key: "MDAxMTIyMzM0NDU1NjY3Nzg4OTlhYWJiY2NkZGVlZmY=", full_url: "https://cdn.example/report" } } },
+    ] as unknown as WeixinMessageItem[] }, 10);
+    expect(result).toMatchObject({ kind: "message", message: { content: { type: "file" } } });
+  });
+
+  it("continues past an incomplete media item to a later complete item of the same type", () => {
+    const result = parseInboundMessage({ ...base, item_list: [
+      { type: 4, file_item: { media: { full_url: "https://cdn.example/incomplete" } } },
+      { type: 4, file_item: { file_name: "report.pdf", len: "12", media: { encrypt_query_param: "query", aes_key: "MDAxMTIyMzM0NDU1NjY3Nzg4OTlhYWJiY2NkZGVlZmY=", full_url: "https://cdn.example/report" } } },
+    ] as unknown as WeixinMessageItem[] }, 10);
+    expect(result).toMatchObject({ kind: "message", message: { content: { type: "file", attachment: { sizeBytes: 12 } } } });
   });
 
   it("normalizes an inbound image's top-level AES key and URL", () => {

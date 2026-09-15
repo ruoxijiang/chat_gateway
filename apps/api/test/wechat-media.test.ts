@@ -32,7 +32,9 @@ describe("WeChat inbound media persistence (L1)", () => {
         get_updates_buf: "next",
         msgs: [{
           message_id: 9, from_user_id: "owner", to_user_id: "bot", message_type: 1, message_state: 2,
-          item_list: [{ type: 4, file_item: { file_name: "in.txt", len: String(plaintext.byteLength), media: { ...makeCdnMedia("q", encrypted.aesKeyHex), full_url: "https://cdn.example/download" } } }],
+          // Tencent omits outbound-only encrypt_type on real inbound file
+          // descriptors. The adapter must still normalize and persist it.
+          item_list: [{ type: 4, file_item: { file_name: "in.pdf", len: String(plaintext.byteLength), media: { encrypt_query_param: "q", aes_key: Buffer.from(encrypted.aesKeyHex).toString("base64"), full_url: "https://cdn.example/download" } } }],
         }],
       }),
       downloadFromCdn: vi.fn().mockResolvedValue(encrypted.ciphertext),

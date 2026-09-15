@@ -2016,6 +2016,26 @@ route, or client-side authorization decision.
   corrected with a scoped, recorded operation.
 - **Depends on:** T5.3, T9.2.
 
+### T15.10 [BUILD] WeChat inbound file descriptor normalization
+- **Tests first:** parser and poll-path tests reproduce an inbound `FILE` whose
+  CDN media has an AES key and either `full_url` or `encrypt_query_param`, but
+  omits outbound-only `encrypt_type`. They prove the attachment reaches the
+  decrypt-and-store boundary, persists, and is projected to REST/MCP with its
+  attachment ID. Coverage also proves a missing/malformed AES key or empty
+  URL/query remains rejected while the cursor advances, and that a supported
+  media item following a non-content protocol item is found.
+- **Implementation:** model the permissive inbound iLink item shape separately
+  from the strict outbound send envelope. Normalize accepted image, voice, file,
+  and video descriptors into the canonical internal CDN form before persistence;
+  retain the outbound requirement that `encrypt_type: 1` is sent. Do not log CDN
+  URLs, AES keys, file names, or message body while diagnosing rejected media.
+- **Done when:** a received WeChat PDF that omits outbound-only descriptor fields
+  is safely downloaded, decrypted, stored in R2, and visible to an authorized
+  MCP client as a downloadable attachment; malformed media remains fail-closed,
+  tests and independent review pass, and the reviewed adapter is deployed to
+  staging for a live PDF smoke.
+- **Depends on:** T15.6, T15.9.
+
 ---
 
 ## 5. Sequencing summary

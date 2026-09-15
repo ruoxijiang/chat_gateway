@@ -2,7 +2,7 @@
  * the alarm/DO caller; this function only turns a stable iLink wire message
  * into the platform-neutral C1.3 inbound shape. */
 import type { AttachmentContent, InboundMessage } from "@chat-gateway/contracts/adapter";
-import type { WeixinInboundMessage } from "@chat-gateway/contracts/adapter-wechat-transport";
+import type { WeixinInboundMessage, WeixinInboundMessageItem } from "@chat-gateway/contracts/adapter-wechat-transport";
 
 export type InboundParseResult =
   | { kind: "message"; message: InboundMessage }
@@ -20,55 +20,59 @@ export type InboundParseResult =
  * the only values it can emit. */
 const USER_CONTENT_TYPES = new Set([1, 2, 3, 4, 5]);
 
-/** A URL alone is not a downloadable WeChat attachment. The decryptor also
- * needs the encrypted-query parameter, AES key, and encryption mode. Reject
- * incomplete platform items here, before they reach the persistence boundary
- * and turn an unsupported attachment into a retrying poll failure. */
-function isInboundCdnMedia(value: unknown): value is {
+type CanonicalInboundCdnMedia = {
   full_url: string;
   encrypt_query_param: string;
   aes_key: string;
   encrypt_type: 1;
-} {
-  if (!value || typeof value !== "object") return false;
-  const media = value as {
-    full_url?: unknown;
-    encrypt_query_param?: unknown;
-    aes_key?: unknown;
-    encrypt_type?: unknown;
-  };
-  return typeof media.full_url === "string" &&
-    typeof media.encrypt_query_param === "string" &&
-    typeof media.aes_key === "string" &&
-    media.encrypt_type === 1;
+};
+
+function nonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0;
 }
 
-/** Normalizes the alternate inbound-image fields into the CDN shape consumed
- * by the decrypt-and-store boundary. Tencent's current iLink types allow an
- * image to keep its raw hex AES key and download URL on image_item instead of
- * duplicating them inside media. */
-function normalizeInboundImageMedia(
+/** `decryptWechatMedia` supports the two iLink key encodings: base64 of raw
+ * AES-128 bytes (inbound image form) and base64 of a 32-character hex string
+ * (outbound/file form). Validate before yielding a message so a malformed
+ * provider record is skipped, rather than failing after its CDN download and
+ * preventing the poll cursor from advancing. */
+function isSupportedInboundAesKey(value: unknown): value is string {
+  if (!nonEmptyString(value)) return false;
+  // Buffer.from is forgiving (it silently discards non-base64 characters),
+  // which is unsuitable for an ingress validator. Require canonical standard
+  // base64 before interpreting either supported key payload.
+  const decoded = Buffer.from(value, "base64");
+  if (decoded.toString("base64") !== value) return false;
+  const decodedText = decoded.toString("utf8");
+  return decoded.byteLength === 16 || /^[0-9a-f]{32}$/i.test(decodedText);
+}
+
+/** Normalizes iLink's permissive inbound descriptor into the complete CDN
+ * shape consumed by decrypt-and-store. `encrypt_type` is outbound-only: real
+ * FILE updates omit it, while still carrying the key and download reference. */
+function normalizeInboundMedia(
   value: unknown,
-  imageAesKey: unknown,
-  imageUrl: unknown,
-): { full_url: string; encrypt_query_param: string; aes_key: string; encrypt_type: 1 } | undefined {
+  itemAesKey?: unknown,
+  itemUrl?: unknown,
+): CanonicalInboundCdnMedia | undefined {
   if (!value || typeof value !== "object") return undefined;
   const media = value as { encrypt_query_param?: unknown; aes_key?: unknown; encrypt_type?: unknown; full_url?: unknown };
-  const aesKey = typeof media.aes_key === "string"
+  const aesKey = isSupportedInboundAesKey(media.aes_key)
     ? media.aes_key
-    : typeof imageAesKey === "string" && /^[0-9a-f]{32}$/i.test(imageAesKey)
-      ? Buffer.from(imageAesKey, "hex").toString("base64")
+    : typeof itemAesKey === "string" && /^[0-9a-f]{32}$/i.test(itemAesKey)
+      ? Buffer.from(itemAesKey, "hex").toString("base64")
       : undefined;
-  const fullUrl = typeof media.full_url === "string"
+  const encryptedQuery = nonEmptyString(media.encrypt_query_param) ? media.encrypt_query_param : undefined;
+  const fullUrl = nonEmptyString(media.full_url)
     ? media.full_url
-    : typeof imageUrl === "string"
-      ? imageUrl
-      : typeof media.encrypt_query_param === "string"
-        ? `https://novac2c.cdn.weixin.qq.com/c2c/download?encrypted_query_param=${encodeURIComponent(media.encrypt_query_param)}`
+    : nonEmptyString(itemUrl)
+      ? itemUrl
+      : encryptedQuery
+        ? `https://novac2c.cdn.weixin.qq.com/c2c/download?encrypted_query_param=${encodeURIComponent(encryptedQuery)}`
         : undefined;
   if (!aesKey || !fullUrl) return undefined;
   return {
-    encrypt_query_param: typeof media.encrypt_query_param === "string" ? media.encrypt_query_param : "",
+    encrypt_query_param: encryptedQuery ?? "",
     aes_key: aesKey,
     // Inbound image decryption uses the key and ciphertext URL; retain the
     // gateway's canonical CDN descriptor shape for the downstream boundary.
@@ -90,6 +94,31 @@ function contentTypeFor(itemType: number): AttachmentContent["type"] | undefined
 function mimeFor(contentType: AttachmentContent["type"]): string {
   if (contentType === "voice") return "audio/silk";
   return "application/octet-stream";
+}
+
+function mediaFor(item: WeixinInboundMessageItem): CanonicalInboundCdnMedia | undefined {
+  switch (item.type) {
+    case 2:
+      return normalizeInboundMedia(item.image_item?.media, item.image_item?.aeskey, item.image_item?.url);
+    case 3:
+      return normalizeInboundMedia(item.voice_item?.media);
+    case 4:
+      return normalizeInboundMedia(item.file_item?.media);
+    case 5:
+      return normalizeInboundMedia(item.video_item?.media);
+    default:
+      return undefined;
+  }
+}
+
+function mediaSizeFor(item: WeixinInboundMessageItem): number | string | undefined {
+  switch (item.type) {
+    case 2: return item.image_item?.mid_size;
+    case 3: return undefined;
+    case 4: return item.file_item?.len;
+    case 5: return item.video_item?.video_size;
+    default: return undefined;
+  }
 }
 
 /** iLink has been observed returning a UTF-8 Chinese text payload as a string
@@ -122,59 +151,63 @@ export function parseInboundMessage(raw: WeixinInboundMessage, receivedAt: numbe
   if (!raw.from_user_id || !raw.to_user_id || raw.message_id === undefined || !raw.item_list?.length) {
     return { kind: "ignored", reason: "malformed" };
   }
-  const item = raw.item_list[0]!;
-  if (!USER_CONTENT_TYPES.has(item.type)) return { kind: "ignored", reason: "tool_call" };
-  if (item.type === 1) {
-    if (!item.text_item?.text) return { kind: "ignored", reason: "unsupported_content" };
+  const contentItems = raw.item_list.filter((item) => typeof item.type === "number" && USER_CONTENT_TYPES.has(item.type));
+  if (!contentItems.length) return { kind: "ignored", reason: "tool_call" };
+  // Tencent's reference client scans the complete item list and prefers the
+  // first downloadable item by media priority. A leading control/metadata
+  // item must not hide the file that follows it.
+  for (const itemType of [2, 5, 4, 3]) {
+    for (const item of contentItems) {
+      if (item.type !== itemType) continue;
+      const contentType = contentTypeFor(itemType);
+      const media = mediaFor(item);
+      if (!contentType || !media) continue;
+      return {
+        kind: "message",
+        message: {
+          // In a direct inbound iLink message, `to_user_id` is the paired bot
+          // identity while `from_user_id` is the person the bot must reply to.
+          // Group replies are different: the group is the conversation and
+          // `to_user_id` remains the separately-required paired identity.
+          conversationExternalId: raw.group_id || raw.from_user_id,
+          conversationType: raw.group_id ? "group" : "direct",
+          replyToUserExternalId: raw.group_id ? raw.to_user_id : raw.from_user_id,
+          fromContactExternalId: raw.from_user_id,
+          content: {
+            type: contentType,
+            attachment: {
+              contentType: mimeFor(contentType),
+              sizeBytes: Number(mediaSizeFor(item)) || 0,
+              // This encrypted CDN descriptor is deliberately short-lived: the
+              // inbound channel consumes it to decrypt into R2 before the queue
+              // envelope is produced, so its AES material never enters D1/Queue.
+              platformRef: JSON.stringify({ media }),
+            },
+          },
+          externalId: String(raw.message_id),
+          contextToken: raw.context_token,
+          receivedAt,
+        },
+      };
+    }
+  }
+  const textItem = contentItems.find((item) => item.type === 1 && item.text_item?.text);
+  if (textItem?.text_item?.text) {
     return {
       kind: "message",
       message: {
-        // In a direct inbound iLink message, `to_user_id` is the paired bot
-        // identity while `from_user_id` is the person the bot must reply to.
-        // Group replies are different: the group is the conversation and
-        // `to_user_id` remains the separately-required paired identity.
         conversationExternalId: raw.group_id || raw.from_user_id,
         conversationType: raw.group_id ? "group" : "direct",
         replyToUserExternalId: raw.group_id ? raw.to_user_id : raw.from_user_id,
         fromContactExternalId: raw.from_user_id,
-        content: { type: "text", text: recoverUtf8ByteString(item.text_item.text) },
+        content: { type: "text", text: recoverUtf8ByteString(textItem.text_item.text) },
         externalId: String(raw.message_id),
         contextToken: raw.context_token,
         receivedAt,
       },
     };
   }
-  const contentType = contentTypeFor(item.type);
-  const media = item.type === 2
-    ? normalizeInboundImageMedia(item.image_item?.media, item.image_item?.aeskey, item.image_item?.url)
-    : item.file_item?.media;
-  const size = item.type === 2 ? item.image_item?.mid_size : item.file_item?.len;
-  if (!contentType || !isInboundCdnMedia(media)) {
-    return item.type === 2 || item.type === 3 || item.type === 4 || item.type === 5
-      ? { kind: "ignored", reason: "unsupported_content", detail: "incomplete_media" }
-      : { kind: "ignored", reason: "unsupported_content" };
-  }
-  return {
-    kind: "message",
-    message: {
-      conversationExternalId: raw.group_id || raw.from_user_id,
-      conversationType: raw.group_id ? "group" : "direct",
-      replyToUserExternalId: raw.group_id ? raw.to_user_id : raw.from_user_id,
-      fromContactExternalId: raw.from_user_id,
-      content: {
-        type: contentType,
-        attachment: {
-          contentType: mimeFor(contentType),
-          sizeBytes: Number(size) || 0,
-          // This encrypted CDN descriptor is deliberately short-lived: the
-          // inbound channel consumes it to decrypt into R2 before the queue
-          // envelope is produced, so its AES material never enters D1/Queue.
-          platformRef: JSON.stringify({ media }),
-        },
-      },
-      externalId: String(raw.message_id),
-      contextToken: raw.context_token,
-      receivedAt,
-    },
-  };
+  return contentItems.some((item) => item.type !== 1)
+    ? { kind: "ignored", reason: "unsupported_content", detail: "incomplete_media" }
+    : { kind: "ignored", reason: "unsupported_content" };
 }
