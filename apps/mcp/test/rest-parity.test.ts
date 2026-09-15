@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { restRequestForTool } from "../src/index.js";
 
 type ToolCase = {
-  name: "list_clients" | "list_conversations" | "list_messages" | "download_attachment" | "send_message" | "upload_media" | "list_contacts";
+  name: "list_clients" | "list_conversations" | "list_messages" | "download_attachment" | "send_message" | "begin_media_upload" | "list_contacts";
   args: Record<string, unknown>;
   method: string;
   path: string;
@@ -16,7 +16,7 @@ const CASES: readonly ToolCase[] = [
   { name: "list_messages", args: { id: "conversation/a", cursor: "message-cursor", limit: 9 }, method: "GET", path: "/v1/conversations/conversation%2Fa/messages", query: { cursor: "message-cursor", limit: "9" } },
   { name: "download_attachment", args: { id: "attachment/a" }, method: "GET", path: "/v1/attachments/attachment%2Fa" },
   { name: "send_message", args: { id: "conversation/a", idempotency_key: "send-1", content: { type: "text", text: "hello" } }, method: "POST", path: "/v1/conversations/conversation%2Fa/messages", body: { content: { type: "text", text: "hello" } } },
-  { name: "upload_media", args: { client_id: "client/a", file: "AQID", content_type: "image/png" }, method: "POST", path: "/v1/media" },
+  { name: "begin_media_upload", args: { client_id: "client/a", file_name: "photo.png", content_type: "image/png", size_bytes: 3 }, method: "POST", path: "/v1/media/uploads", body: { client_id: "client/a", file_name: "photo.png", content_type: "image/png", size_bytes: 3 } },
   { name: "list_contacts", args: { id: "conversation/a", cursor: "contact-cursor", limit: 10 }, method: "GET", path: "/v1/conversations/conversation%2Fa/contacts", query: { cursor: "contact-cursor", limit: "10" } },
 ];
 
@@ -59,8 +59,5 @@ describe("MCP REST parity (T9.2)", () => {
       body: testCase.body,
     });
     if (testCase.name === "send_message") expect(actual.idempotencyKey).toBe("send-1");
-    if (testCase.name === "upload_media") {
-      expect(actual.form).toEqual({ client_id: "client/a", file: { bytes: [1, 2, 3], type: "image/png" } });
-    }
   });
 });

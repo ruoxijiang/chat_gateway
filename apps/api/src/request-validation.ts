@@ -39,6 +39,18 @@ interface BooleanField {
   type: "boolean";
 }
 
+interface NumberField {
+  type: "integer";
+  minimum?: number;
+  maximum?: number;
+}
+
+interface NullableStringField {
+  type: readonly ["string", "null"];
+  minLength?: number;
+  maxLength?: number;
+}
+
 export interface ObjectSchema {
   type: "object";
   required: readonly string[];
@@ -50,7 +62,7 @@ interface DiscriminatedUnionField {
   discriminatorProperty: string;
 }
 
-type FieldSchema = StringField | BooleanField | ObjectSchema | DiscriminatedUnionField;
+type FieldSchema = StringField | BooleanField | NumberField | NullableStringField | ObjectSchema | DiscriminatedUnionField;
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -74,6 +86,23 @@ function validateField(schema: FieldSchema, value: unknown, path: string): strin
       errors.push(`${path} must be a UUID`);
     }
     return errors;
+  }
+
+  if (schema.type === "integer") {
+    if (!Number.isSafeInteger(value)) return [`${path} must be an integer`];
+    const integer = value as number;
+    if (schema.minimum !== undefined && integer < schema.minimum) return [`${path} must be at least ${schema.minimum}`];
+    if (schema.maximum !== undefined && integer > schema.maximum) return [`${path} must be at most ${schema.maximum}`];
+    return [];
+  }
+
+  if (Array.isArray(schema.type)) {
+    if (value === null) return [];
+    if (typeof value !== "string") return [`${path} must be a string or null`];
+    const nullable = schema as NullableStringField;
+    if (nullable.minLength !== undefined && value.length < nullable.minLength) return [`${path} must be at least ${nullable.minLength} characters`];
+    if (nullable.maxLength !== undefined && value.length > nullable.maxLength) return [`${path} must be at most ${nullable.maxLength} characters`];
+    return [];
   }
 
   // schema.type === "boolean"
@@ -200,6 +229,17 @@ const SET_TYPING: ObjectSchema = {
   },
 };
 
+const BEGIN_MEDIA_UPLOAD: ObjectSchema = {
+  type: "object",
+  required: ["client_id", "content_type", "size_bytes"],
+  properties: {
+    client_id: { type: "string", format: "uuid" },
+    file_name: { type: ["string", "null"], minLength: 1, maxLength: 255 },
+    content_type: { type: "string", minLength: 1, maxLength: 255 },
+    size_bytes: { type: "integer", minimum: 0, maximum: 10 * 1024 * 1024 },
+  },
+};
+
 /** Only the public-registry JSON request bodies Phase 4 needs so far — see
  * file header for what's deliberately absent (uploadMedia's multipart body,
  * the four auth-registry bodies). */
@@ -208,4 +248,5 @@ export const REQUEST_SCHEMAS: Partial<Record<OperationId, ObjectSchema>> = {
   submitVerifyCode: SUBMIT_VERIFY_CODE,
   sendMessage: SEND_MESSAGE,
   setTyping: SET_TYPING,
+  beginMediaUpload: BEGIN_MEDIA_UPLOAD,
 };

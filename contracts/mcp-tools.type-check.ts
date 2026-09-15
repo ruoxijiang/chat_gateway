@@ -45,17 +45,14 @@
  * same "targeted per-field spot check" style `openapi.type-check.ts`
  * already uses for `SendHeaders`/`SendBody` rather than a blanket
  * structural diff. Every REST-sourced input field is pinned exactly once;
- * `send_message`'s `content` oneOf variants and `upload_media`'s
- * `MediaUploadRequest` fields are the two places blanket bidirectional
+ * `send_message`'s `content` oneOf variants and `begin_media_upload`'s
+ * JSON request fields are the two places blanket bidirectional
  * key-set equality IS still used, because those *are* single body/param
  * groups with a real generated type to diff against.
  *
- * `send_message.idempotency_key` and `upload_media.content_type` are
- * deliberately NOT part of any bidirectional equality check — see
- * `mcp-tools.ts`'s file header §3 for why they exist at all. They ARE
- * pinned to their REST source type (the header parameter type, in the
- * first case) so their *type* cannot drift even though their *name*
- * necessarily differs from the transport-level source.
+ * `send_message.idempotency_key` is deliberately outside its body equality
+ * check because it maps to a REST header. It is pinned to that generated
+ * parameter type below. `begin_media_upload` is an ordinary JSON body.
  */
 
 import type { operations, components } from "./openapi-types.js";
@@ -71,7 +68,7 @@ import {
   LIST_MESSAGES_TOOL,
   DOWNLOAD_ATTACHMENT_TOOL,
   SEND_MESSAGE_TOOL,
-  UPLOAD_MEDIA_TOOL,
+  BEGIN_MEDIA_UPLOAD_TOOL,
   LIST_CONTACTS_TOOL,
   TOOLS,
   MCP_SURFACE_EXCLUSIONS,
@@ -241,11 +238,8 @@ const _listContactsOutputRequiredMatch: KeysEqual<
 > = true;
 void _listContactsOutputRequiredMatch;
 
-// send_message / upload_media output schemas ARE the shared entity schemas
-// (MESSAGE_SCHEMA / ATTACHMENT_SCHEMA) verbatim — already proven equal to
-// their components in §1 above. Restated here as a pointer, not a new
-// check, so a reader scanning this file's structure doesn't wonder why
-// they're missing.
+// send_message uses the shared message schema. begin_media_upload's
+// capability response is checked against its REST endpoint below.
 type _SendMessageOutputIsMessageSchema = typeof SEND_MESSAGE_TOOL.outputSchema extends typeof MESSAGE_SCHEMA
   ? typeof MESSAGE_SCHEMA extends typeof SEND_MESSAGE_TOOL.outputSchema
     ? true
@@ -253,14 +247,6 @@ type _SendMessageOutputIsMessageSchema = typeof SEND_MESSAGE_TOOL.outputSchema e
   : never;
 const _sendMessageOutputIsMessageSchema: _SendMessageOutputIsMessageSchema = true;
 void _sendMessageOutputIsMessageSchema;
-
-type _UploadMediaOutputIsAttachmentSchema = typeof UPLOAD_MEDIA_TOOL.outputSchema extends typeof ATTACHMENT_SCHEMA
-  ? typeof ATTACHMENT_SCHEMA extends typeof UPLOAD_MEDIA_TOOL.outputSchema
-    ? true
-    : never
-  : never;
-const _uploadMediaOutputIsAttachmentSchema: _UploadMediaOutputIsAttachmentSchema = true;
-void _uploadMediaOutputIsAttachmentSchema;
 
 // ---------------------------------------------------------------------------
 // 3. Input schemas — per-field pinning against path/query/header/body
@@ -350,34 +336,15 @@ const _attachmentContentKeysMatch: KeysEqual<ToolAttachmentContentKeys, Attachme
   true;
 void _attachmentContentKeysMatch;
 
-// -- upload_media: multipart body (client_id, file) + the documented extra
-//    content_type field (NOT part of the equality check — see file header). --
-type UploadMediaBody =
-  operations["uploadMedia"]["requestBody"]["content"]["multipart/form-data"];
-declare const uploadClientId: UploadMediaBody["client_id"];
-declare const uploadFile: UploadMediaBody["file"];
-const _uploadClientId: typeof uploadClientId extends string ? true : never = true;
-void _uploadClientId;
-const _uploadFile: typeof uploadFile extends string ? true : never = true;
-void _uploadFile;
-// Every REST MediaUploadRequest field has a same-named tool input field —
-// checked as a subset (REST ⊆ tool), not full equality, because
-// `content_type` is a deliberate, documented addition (file header §3).
-type _MediaUploadRequestKeysSubsetOfTool = keyof UploadMediaBody extends keyof typeof UPLOAD_MEDIA_TOOL.inputSchema.properties
-  ? true
-  : never;
-const _mediaUploadRequestKeysSubsetOfTool: _MediaUploadRequestKeysSubsetOfTool = true;
-void _mediaUploadRequestKeysSubsetOfTool;
-// And the only tool-input field NOT sourced from MediaUploadRequest is the
-// one documented exception.
-type ToolOnlyUploadMediaKeys = Exclude<
-  keyof typeof UPLOAD_MEDIA_TOOL.inputSchema.properties,
-  keyof UploadMediaBody
->;
-const _toolOnlyUploadMediaKeysIsContentType: ToolOnlyUploadMediaKeys extends "content_type"
-  ? true
-  : never = true;
-void _toolOnlyUploadMediaKeysIsContentType;
+// -- begin_media_upload: exact JSON request and capability response. --
+type BeginMediaUploadBody = operations["beginMediaUpload"]["requestBody"]["content"]["application/json"];
+type BeginMediaUploadToolInput = keyof typeof BEGIN_MEDIA_UPLOAD_TOOL.inputSchema.properties;
+const _beginMediaUploadInputKeys: KeysEqual<BeginMediaUploadToolInput, keyof BeginMediaUploadBody> = true;
+void _beginMediaUploadInputKeys;
+type BeginMediaUploadResponse = operations["beginMediaUpload"]["responses"][201]["content"]["application/json"];
+type BeginMediaUploadToolOutput = keyof typeof BEGIN_MEDIA_UPLOAD_TOOL.outputSchema.properties;
+const _beginMediaUploadOutputKeys: KeysEqual<BeginMediaUploadToolOutput, keyof BeginMediaUploadResponse> = true;
+void _beginMediaUploadOutputKeys;
 
 // ---------------------------------------------------------------------------
 // 4. Structural non-goal enforcement (file header §6 / §8 in mcp-tools.ts):
@@ -430,7 +397,7 @@ void _toolCount;
 type ToolNames = (typeof TOOLS)[number]["name"];
 const _toolNamesMatch: KeysEqual<
   ToolNames,
-  "list_clients" | "list_conversations" | "list_messages" | "download_attachment" | "send_message" | "upload_media" | "list_contacts"
+  "list_clients" | "list_conversations" | "list_messages" | "download_attachment" | "send_message" | "begin_media_upload" | "list_contacts"
 > = true;
 void _toolNamesMatch;
 

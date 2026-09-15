@@ -164,6 +164,18 @@ const matrix: ClientGrantCase[] = [
     inStatus: 201,
   },
   {
+    operationId: "beginMediaUpload",
+    inGrant: () => request("/v1/media/uploads", {
+      method: "POST", headers: { ...devAuthHeaders(userId, [grantedClientId]), "content-type": "application/json" },
+      body: JSON.stringify({ client_id: grantedClientId, content_type: "text/plain", size_bytes: 1 }),
+    }),
+    outGrant: () => request("/v1/media/uploads", {
+      method: "POST", headers: { ...devAuthHeaders(userId, []), "content-type": "application/json" },
+      body: JSON.stringify({ client_id: omittedClientId, content_type: "text/plain", size_bytes: 1 }),
+    }),
+    inStatus: 201,
+  },
+  {
     operationId: "downloadAttachment",
     inGrant: () => request(`/v1/attachments/${grantedAttachmentId}`, { headers: devAuthHeaders(userId, [grantedClientId], ["messages:read"]) }),
     outGrant: () => request(`/v1/attachments/${grantedAttachmentId}`, { headers: devAuthHeaders(userId, [], ["messages:read"]) }),

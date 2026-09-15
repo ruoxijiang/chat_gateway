@@ -138,16 +138,18 @@ export function restRequestForTool(
         body: JSON.stringify({ content: args.content }),
       });
     }
-    case "upload_media": {
-      const bytes = Uint8Array.from(atob(String(args.file)), (character) => character.charCodeAt(0));
-      const form = new FormData();
-      form.set("client_id", String(args.client_id));
-      form.set(
-        "file",
-        new Blob([bytes], { type: typeof args.content_type === "string" ? args.content_type : "application/octet-stream" }),
-        "upload",
-      );
-      return new Request(new URL("/v1/media", protectedResourceUri), { method: "POST", headers, body: form });
+    case "begin_media_upload": {
+      headers.set("Content-Type", "application/json");
+      return new Request(new URL("/v1/media/uploads", protectedResourceUri), {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          client_id: args.client_id,
+          ...(args.file_name !== undefined ? { file_name: args.file_name } : {}),
+          content_type: args.content_type,
+          size_bytes: args.size_bytes,
+        }),
+      });
     }
   }
 }

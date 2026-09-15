@@ -140,15 +140,15 @@ const failures: number = client.consecutive_failures;
 const key: string | null | undefined = message.idempotency_key;
 // messages.body is NULL for attachment messages.
 const body: string | null | undefined = message.body;
-// attachments.r2_key is '{client_id}/{id}' (§10).
-const r2Key: string = attachment.r2_key;
+// Attachment storage keys are private; a display filename may be absent.
+const fileName: string | null = attachment.file_name;
 void isAdmin;
 void createdAt;
 void lastPoll;
 void failures;
 void key;
 void body;
-void r2Key;
+void fileName;
 
 // Credential material has no wire representation at all (§12). Each of
 // these fails to compile *because the property does not exist*; if a future

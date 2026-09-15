@@ -89,33 +89,11 @@
  * "every tool field exists on the REST side" — so neither direction of
  * drift can pass silently.
  *
- * Two apparent exceptions, both deliberate and both documented at their
- * declaration site below, not omissions:
- *   - `send_message`'s `idempotency_key` and `upload_media`'s
- *     `content_type` are NOT extra/invented fields. Both carry information
- *     the REST contract genuinely has — an HTTP header
- *     (`Idempotency-Key`, `openapi.yaml`'s `IdempotencyKey` parameter) and
- *     a multipart part's own `Content-Type`
- *     (`openapi.yaml`'s `encoding.file.contentType`) respectively — that
- *     just isn't a named JSON Schema `properties` entry on the request
- *     *body* component, because HTTP headers and multipart part headers
- *     are not body JSON. An MCP tool call is a single flat JSON object
- *     with no header/body split, so this transport information has to
- *     become a JSON field somewhere or the tool could not construct an
- *     equivalent REST call at all. `idempotency_key` IS pinned to the
- *     *generated* parameter type at its declaration site (round-1 C1.6
- *     review, 2026-08-18: corrected here — `content_type` is NOT similarly
- *     pinned, and can't be: `openapi-typescript` emits no generated type
- *     for `encoding.file.contentType` at all, since multipart encoding
- *     metadata isn't part of the component/operation type surface. Its
- *     `application/octet-stream` default is a human-verified match against
- *     `openapi.yaml`'s own text, not a compile-time-enforced one).
- *   - `upload_media`'s `file` field is a base64 string, not raw bytes,
- *     because MCP tool arguments are JSON. The REST `MediaUploadRequest.
- *     file` is *also* typed `string` in the generated types (multipart
- *     form fields serialise as strings even for `format: binary`), so this
- *     is a semantic note (base64-encoded, not raw binary) rather than a
- *     type-level divergence — see the field's own comment.
+ * One transport exception is deliberate and documented at its declaration:
+ * `send_message.idempotency_key` carries the REST `Idempotency-Key` header
+ * in MCP's flat JSON arguments. In contrast, `begin_media_upload` mirrors
+ * its JSON REST body exactly; the returned short-lived capability transports
+ * raw file bytes outside the MCP request/result transcript.
  *
  * ============================================================================
  * 4. Why exactly these seven tools, and not more (design-spec §9, verbatim
@@ -276,7 +254,7 @@ export type McpToolOperationId =
   | "listMessages"
   | "downloadAttachment"
   | "sendMessage"
-  | "uploadMedia"
+  | "beginMediaUpload"
   | "listContacts";
 
 export interface McpToolDefinition {
@@ -287,7 +265,7 @@ export interface McpToolDefinition {
     | "list_messages"
     | "download_attachment"
     | "send_message"
-    | "upload_media"
+    | "begin_media_upload"
     | "list_contacts";
   description: string;
   /** The C1.2 `operationId` this tool is a 1:1 wrapper over. */
@@ -479,12 +457,12 @@ export const ATTACHMENT_SCHEMA = {
   type: "object",
   additionalProperties: false,
   description: "openapi.yaml components.schemas.Attachment, verbatim field set.",
-  required: ["id", "client_id", "r2_key", "content_type", "size_bytes", "created_at"],
+  required: ["id", "client_id", "content_type", "file_name", "size_bytes", "created_at"],
   properties: {
     id: { type: "string", format: "uuid" },
     client_id: { type: "string", format: "uuid" },
-    r2_key: { type: "string", description: "{client_id}/{id} per §10." },
     content_type: { type: "string" },
+    file_name: { type: ["string", "null"], maxLength: 255 },
     size_bytes: {
       type: "integer",
       format: "int64",
@@ -740,16 +718,16 @@ export const SEND_MESSAGE_TOOL = {
   outputSchema: MESSAGE_SCHEMA,
 } as const satisfies McpToolDefinition;
 
-export const UPLOAD_MEDIA_TOOL = {
-  name: "upload_media",
+export const BEGIN_MEDIA_UPLOAD_TOOL = {
+  name: "begin_media_upload",
   description:
-    "Upload media, returning an attachment ref (attachment_id) usable in send_message's content.attachment_id. Wraps POST /v1/media (multipart on the wire; base64 JSON here). Hard maximum 10 MiB.",
-  endpoint: "uploadMedia",
-  scope: scopeFor("uploadMedia"),
+    "Create a one-use raw upload capability for a local file without placing its bytes in the MCP transcript. Use the returned attachment_id in send_message after your local host PUTs the file. Hard maximum 10 MiB.",
+  endpoint: "beginMediaUpload",
+  scope: scopeFor("beginMediaUpload"),
   inputSchema: {
     type: "object",
     additionalProperties: false,
-    required: ["client_id", "file"],
+    required: ["client_id", "content_type", "size_bytes"],
     properties: {
       client_id: {
         type: "string",
@@ -757,21 +735,30 @@ export const UPLOAD_MEDIA_TOOL = {
         description:
           "Required: attachments are scoped to a client (attachments.client_id); the upload is performed by that client's adapter.",
       },
-      file: {
-        type: "string",
-        format: "byte",
-        description:
-          "Base64-encoded bytes. REST MediaUploadRequest.file is a multipart binary part; MCP tool arguments are JSON only, so the bytes are carried base64-encoded here (the generated REST type for this field is also `string`, per multipart-as-string serialisation — this is a semantic note, not a type divergence).",
+      file_name: {
+        type: ["string", "null"],
+        maxLength: 255,
+        description: "Optional user-facing filename. It is metadata only and becomes WeChat's displayed file name.",
       },
       content_type: {
         type: "string",
-        default: "application/octet-stream",
-        description:
-          "The uploaded file's MIME type. On the wire this is the multipart part's own Content-Type header (openapi.yaml's encoding.file.contentType), not a MediaUploadRequest JSON property — materialized as an explicit field here because an MCP tool call has no multipart part-header channel to carry it implicitly.",
+        maxLength: 255,
+        description: "MIME type for the exact raw PUT that follows.",
       },
+      size_bytes: { type: "integer", format: "int64", minimum: 0, maximum: 10485760 },
     },
   },
-  outputSchema: ATTACHMENT_SCHEMA,
+  outputSchema: {
+    type: "object",
+    additionalProperties: false,
+    required: ["attachment_id", "upload_url", "upload_capability", "expires_at"],
+    properties: {
+      attachment_id: { type: "string", format: "uuid" },
+      upload_url: { type: "string", format: "uri" },
+      upload_capability: { type: "string" },
+      expires_at: { type: "integer", format: "int64" },
+    },
+  },
 } as const satisfies McpToolDefinition;
 
 export const LIST_CONTACTS_TOOL = {
@@ -822,7 +809,7 @@ export const TOOLS = [
   LIST_MESSAGES_TOOL,
   DOWNLOAD_ATTACHMENT_TOOL,
   SEND_MESSAGE_TOOL,
-  UPLOAD_MEDIA_TOOL,
+  BEGIN_MEDIA_UPLOAD_TOOL,
   LIST_CONTACTS_TOOL,
 ] as const satisfies readonly McpToolDefinition[];
 
@@ -851,7 +838,9 @@ export interface McpSurfaceExclusion {
     | "admin-surface"
     | "management-surface"
     | "typing-indicator"
-    | "redundant-with-list-tool";
+    | "redundant-with-list-tool"
+    | "legacy-multipart-intake"
+    | "capability-consumer";
 }
 
 /**
@@ -872,6 +861,13 @@ export const MCP_SURFACE_EXCLUSIONS = [
   { operationId: "submitVerifyCode", reason: "management-surface" },
   { operationId: "setTyping", reason: "typing-indicator" },
   { operationId: "getClient", reason: "redundant-with-list-tool" },
+  // MCP intentionally exposes the transcript-free creator instead. Passing
+  // bytes through this legacy multipart endpoint would restore base64 tool
+  // arguments and their token/privacy cost.
+  { operationId: "uploadMedia", reason: "legacy-multipart-intake" },
+  // A local host (curl or equivalent), not the MCP JSON tool call, consumes
+  // this narrow capability with raw file bytes.
+  { operationId: "putMediaUpload", reason: "capability-consumer" },
 ] as const satisfies readonly McpSurfaceExclusion[];
 
 // Re-exported so mcp-tools.type-check.ts / mcp-tools.test.ts can pin

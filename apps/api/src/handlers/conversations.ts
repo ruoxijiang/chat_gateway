@@ -265,7 +265,13 @@ registerHandler("sendMessage", async (request, env, params, body) => {
     if (!attachment || attachment.client_id !== client.id) return notFound();
     outboundContent = {
       type: req.content.type,
-      attachment: { id: attachment.id, contentType: attachment.content_type, sizeBytes: attachment.size_bytes, r2Key: attachment.r2_key },
+      attachment: {
+        id: attachment.id,
+        contentType: attachment.content_type,
+        sizeBytes: attachment.size_bytes,
+        ...(attachment.file_name ? { fileName: attachment.file_name } : {}),
+        r2Key: attachment.r2_key,
+      },
       ...(req.content.caption !== undefined ? { caption: req.content.caption } : {}),
     };
   }

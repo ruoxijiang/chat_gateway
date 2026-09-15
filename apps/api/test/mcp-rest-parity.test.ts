@@ -12,7 +12,7 @@ import mcpWorker from "../../mcp/src/index.js";
 import { handleInboundQueueBatch } from "../src/inbound-queue-consumer.js";
 import { testOAuthHeaders } from "./helpers/test-oauth-headers.js";
 
-type ToolName = "list_clients" | "list_conversations" | "list_messages" | "download_attachment" | "send_message" | "upload_media" | "list_contacts";
+type ToolName = "list_clients" | "list_conversations" | "list_messages" | "download_attachment" | "send_message" | "begin_media_upload" | "list_contacts";
 type ToolCase = {
   name: ToolName;
   args: Record<string, unknown>;
@@ -107,20 +107,15 @@ const toolCases = (): readonly ToolCase[] => [
     needsConnectedClient: true,
   },
   {
-    name: "upload_media",
-    args: { client_id: clientId, file: "bWNwIHBhcml0eQ==", content_type: "text/plain" },
-    restRequest: (authorization) => {
-      const form = new FormData();
-      form.set("client_id", clientId);
-      form.set("file", new File(["mcp parity"], "parity.txt", { type: "text/plain" }));
-      return withAuthorization(new Request("https://example.com/v1/media", { method: "POST", body: form }), authorization);
-    },
-    needsConnectedClient: true,
-    // Upload ids are allocated by the API, so compare all deterministic wire
-    // fields while still driving both sides through the real endpoint.
+    name: "begin_media_upload",
+    args: { client_id: clientId, file_name: "parity.txt", content_type: "text/plain", size_bytes: 10 },
+    restRequest: (authorization) => withAuthorization(new Request("https://example.com/v1/media/uploads", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ client_id: clientId, file_name: "parity.txt", content_type: "text/plain", size_bytes: 10 }),
+    }), authorization),
     normalize: (body) => {
-      const attachment = body as Record<string, unknown>;
-      return { client_id: attachment.client_id, content_type: attachment.content_type, size_bytes: attachment.size_bytes };
+      const capability = body as Record<string, unknown>;
+      return { upload_url_origin: new URL(String(capability.upload_url)).origin };
     },
   },
   {
@@ -177,7 +172,7 @@ describe("MCP to real REST parity (T9.2)", () => {
     expect(await mcp.json()).toEqual({ error: "unauthenticated" });
   });
 
-  it.each(["list_clients", "list_conversations", "list_messages", "download_attachment", "send_message", "upload_media", "list_contacts"] as const)("matches the real %s success body", async (name) => {
+  it.each(["list_clients", "list_conversations", "list_messages", "download_attachment", "send_message", "begin_media_upload", "list_contacts"] as const)("matches the real %s success body", async (name) => {
     const testCase = toolCases().find((entry) => entry.name === name)!;
     if (testCase.needsConnectedClient) await connectClient();
     const authorization = testCase.name === "list_clients"

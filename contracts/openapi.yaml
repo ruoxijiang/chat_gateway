@@ -656,10 +656,10 @@ paths:
       x-registry: public
       tags: [public]
       operationId: uploadMedia
-      summary: Upload media, returning an attachment ref and R2 key
+      summary: Upload media, returning an attachment ref
       description: >-
-        Buffers the upload, persists it to R2 under `{client_id}/{id}` (§10)
-        and returns the `Attachment` row. The returned `id` is what a
+        Buffers the upload, persists it to private storage (§10) and returns
+        the `Attachment` row. The returned `id` is what a
         subsequent send passes as `content.attachment_id`.
 
 
@@ -700,6 +700,100 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /v1/media/uploads:
+    post:
+      x-registry: public
+      tags: [public]
+      operationId: beginMediaUpload
+      summary: Create a one-use raw media-upload capability
+      description: >-
+        Allocates an attachment ID and returns a short-lived, single-use
+        capability URL for a raw PUT. The capability is limited to this client,
+        filename, MIME type, and declared size; it cannot read, list, or send
+        media. This endpoint exists for local MCP clients so file bytes do not
+        appear in their JSON tool transcript.
+      security:
+        - oauth2: [media:write]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BeginMediaUploadRequest'
+      responses:
+        '201':
+          description: One-use raw-upload capability created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MediaUploadCapability'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /v1/media/uploads/{id}:
+    put:
+      x-registry: public
+      tags: [public]
+      operationId: putMediaUpload
+      summary: Consume a one-use raw media-upload capability
+      description: >-
+        Uploads raw bytes for a capability returned by `beginMediaUpload`.
+        This endpoint does not accept OAuth credentials; it requires the
+        short-lived `Upload-Capability` header returned at creation. The
+        request Content-Type and exact byte count must match the capability.
+      parameters:
+        - $ref: '#/components/parameters/AttachmentId'
+        - name: Upload-Capability
+          in: header
+          required: true
+          schema:
+            type: string
+          description: 'Bearer capability returned by `beginMediaUpload`.'
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '201':
+          description: Attachment stored.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Attachment'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Capability is already consumed, expired, or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
         '415':
@@ -2149,10 +2243,9 @@ components:
       type: object
       additionalProperties: false
       description: >-
-        `attachments` (§5 `Attachment`). `platform_ref_blob`/`key_id` are
-        absent: the platform CDN reference is encrypted at rest and never
-        returned in plaintext (§12).
-      required: [id, client_id, r2_key, content_type, size_bytes, created_at]
+        `attachments` (§5 `Attachment`). Storage and platform-private fields
+        (`r2_key`, `platform_ref_blob`, `key_id`) are never returned.
+      required: [id, client_id, content_type, file_name, size_bytes, created_at]
       properties:
         id:
           type: string
@@ -2160,11 +2253,12 @@ components:
         client_id:
           type: string
           format: uuid
-        r2_key:
-          type: string
-          description: '`{client_id}/{id}` per §10.'
         content_type:
           type: string
+        file_name:
+          type: [string, 'null']
+          maxLength: 255
+          description: Optional immutable user-facing filename; never a storage key.
         size_bytes:
           type: integer
           format: int64
@@ -2453,6 +2547,54 @@ components:
           type: string
           format: binary
           description: The bytes. The part's own `Content-Type` becomes the adapter's `mime`.
+        file_name:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: Optional display filename. If omitted, the multipart file part name is used.
+
+    BeginMediaUploadRequest:
+      type: object
+      additionalProperties: false
+      required: [client_id, content_type, size_bytes]
+      properties:
+        client_id:
+          type: string
+          format: uuid
+        file_name:
+          type: [string, 'null']
+          minLength: 1
+          maxLength: 255
+          description: Optional display filename, validated as metadata only.
+        content_type:
+          type: string
+          minLength: 1
+          maxLength: 255
+        size_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 10485760
+
+    MediaUploadCapability:
+      type: object
+      additionalProperties: false
+      required: [attachment_id, upload_url, upload_capability, expires_at]
+      properties:
+        attachment_id:
+          type: string
+          format: uuid
+        upload_url:
+          type: string
+          format: uri
+        upload_capability:
+          type: string
+          description: >-
+            Header value for `Upload-Capability`; a short-lived, one-use
+            bearer capability limited to this exact attachment upload.
+        expires_at:
+          type: integer
+          format: int64
 
     LoginRequest:
       type: object

@@ -111,8 +111,8 @@ function parseOpenApiOperations(source: string): ParsedOperation[] {
       continue;
     }
 
-    // A method key at 4-space indent, e.g. "    get:" / "    post:" / "    delete:".
-    const methodMatch = rawLine.match(/^    (get|post|delete):\s*$/);
+    // A method key at 4-space indent, e.g. get/post/put/delete.
+    const methodMatch = rawLine.match(/^    (get|post|put|delete):\s*$/);
     if (methodMatch) {
       flush();
       currentMethod = methodMatch[1]!.toUpperCase() as ParsedOperation["method"];
@@ -171,8 +171,8 @@ const openApiSource = readFileSync(OPENAPI_PATH, "utf8");
 const parsedOperations = parseOpenApiOperations(openApiSource);
 
 describe("C1.4 ROUTE_SCOPE_TABLE — independently re-derived from openapi.yaml", () => {
-  it("the hand-scanned parse actually found all 26 operations (sanity check on the scanner itself)", () => {
-    expect(parsedOperations).toHaveLength(26);
+  it("the hand-scanned parse actually found all 28 operations (sanity check on the scanner itself)", () => {
+    expect(parsedOperations).toHaveLength(28);
   });
 
   it("every operation openapi.yaml declares appears in ROUTE_SCOPE_TABLE with matching registry, method, and path", () => {
@@ -195,10 +195,10 @@ describe("C1.4 ROUTE_SCOPE_TABLE — independently re-derived from openapi.yaml"
 
   it("public-registry rows' scopes match openapi.yaml's oauth2 security requirement exactly", () => {
     const publicOps = parsedOperations.filter((o) => o.registry === "public");
-    expect(publicOps).toHaveLength(16);
+    expect(publicOps).toHaveLength(18);
     for (const op of publicOps) {
       const entry = routeScopeEntry(op.operationId as any);
-      expect(entry.auth).toBe("oauth2");
+      expect(entry.auth).toBe(op.operationId === "putMediaUpload" ? "unauthenticated" : "oauth2");
       expect([...entry.scopes]).toEqual(op.scopes);
     }
   });

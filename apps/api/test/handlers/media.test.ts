@@ -109,7 +109,7 @@ describe("uploadMedia (POST /v1/media)", () => {
     expect(response.status).toBe(403);
   });
 
-  it("201s, persists to R2 under {client_id}/{id}, and returns an Attachment with no platform_ref_blob/key_id", async () => {
+  it("201s, persists to private R2 and returns filename metadata without storage or platform references", async () => {
     await connectClient();
     const bytes = "hello attachment bytes";
     const response = await SELF.fetch("https://example.com/v1/media", {
@@ -121,19 +121,20 @@ describe("uploadMedia (POST /v1/media)", () => {
     const body = (await response.json()) as {
       id: string;
       client_id: string;
-      r2_key: string;
       content_type: string;
+      file_name: string | null;
       size_bytes: number;
       [key: string]: unknown;
     };
     expect(body.client_id).toBe(clientId);
-    expect(body.r2_key).toBe(`${clientId}/${body.id}`);
     expect(body.content_type).toBe("text/plain");
+    expect(body.file_name).toBe("a.txt");
     expect(body.size_bytes).toBe(bytes.length);
     expect(body.platform_ref_blob).toBeUndefined();
     expect(body.key_id).toBeUndefined();
+    expect(body.r2_key).toBeUndefined();
 
-    const stored = await env.MEDIA.get(body.r2_key);
+    const stored = await env.MEDIA.get(`${clientId}/${body.id}`);
     expect(stored).not.toBeNull();
     expect(await stored!.text()).toBe(bytes);
 
@@ -165,6 +166,59 @@ describe("uploadMedia (POST /v1/media)", () => {
     expect(response.status).toBe(413);
     const body = (await response.json()) as { error: { code: string } };
     expect(body.error.code).toBe("payload_too_large");
+  });
+});
+
+describe("two-step media upload (T15.11)", () => {
+  it("keeps bytes out of the creator call, then accepts one exact raw PUT with the requested filename", async () => {
+    await connectClient();
+    const created = await SELF.fetch("https://example.com/v1/media/uploads", {
+      method: "POST",
+      headers: { ...devAuthHeaders(userId, [clientId]), "content-type": "application/json" },
+      body: JSON.stringify({ client_id: clientId, file_name: "报告.pdf", content_type: "application/pdf", size_bytes: 3 }),
+    });
+    expect(created.status).toBe(201);
+    const capability = await created.json() as { attachment_id: string; upload_url: string; upload_capability: string };
+    expect(capability.upload_url).toBe(`https://example.com/v1/media/uploads/${capability.attachment_id}`);
+    expect(capability.upload_capability).toMatch(/^Bearer [A-Za-z0-9_-]{43}$/);
+
+    const uploaded = await SELF.fetch(capability.upload_url, {
+      method: "PUT",
+      headers: { "upload-capability": capability.upload_capability, "content-type": "application/pdf", "content-length": "3" },
+      body: new Uint8Array([1, 2, 3]),
+    });
+    expect(uploaded.status).toBe(201);
+    expect(await uploaded.json()).toMatchObject({ id: capability.attachment_id, file_name: "报告.pdf", content_type: "application/pdf", size_bytes: 3 });
+    expect(await env.MEDIA.get(`${clientId}/${capability.attachment_id}`)).not.toBeNull();
+
+    const replay = await SELF.fetch(capability.upload_url, {
+      method: "PUT",
+      headers: { "upload-capability": capability.upload_capability, "content-type": "application/pdf" },
+      body: new Uint8Array([1, 2, 3]),
+    });
+    expect(replay.status).toBe(404);
+  });
+
+  it("rejects unsafe names and a raw PUT whose size differs from its capability", async () => {
+    const unsafe = await SELF.fetch("https://example.com/v1/media/uploads", {
+      method: "POST",
+      headers: { ...devAuthHeaders(userId, [clientId]), "content-type": "application/json" },
+      body: JSON.stringify({ client_id: clientId, file_name: "../secret.txt", content_type: "text/plain", size_bytes: 1 }),
+    });
+    expect(unsafe.status).toBe(400);
+
+    const created = await SELF.fetch("https://example.com/v1/media/uploads", {
+      method: "POST",
+      headers: { ...devAuthHeaders(userId, [clientId]), "content-type": "application/json" },
+      body: JSON.stringify({ client_id: clientId, content_type: "text/plain", size_bytes: 2 }),
+    });
+    const capability = await created.json() as { upload_url: string; upload_capability: string };
+    const mismatch = await SELF.fetch(capability.upload_url, {
+      method: "PUT",
+      headers: { "upload-capability": capability.upload_capability, "content-type": "text/plain" },
+      body: new Uint8Array([1]),
+    });
+    expect(mismatch.status).toBe(400);
   });
 });
 

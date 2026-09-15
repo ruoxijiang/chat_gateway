@@ -75,6 +75,9 @@ export interface AttachmentRow {
   client_id: string;
   r2_key: string;
   content_type: string;
+  /** Present on rows read after migration 0013; optional only so historic
+   * fixture inputs can omit nullable display metadata. */
+  file_name?: string | null;
   size_bytes: number;
   platform_ref_blob: ArrayBuffer | null;
   key_id: string | null;

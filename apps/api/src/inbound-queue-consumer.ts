@@ -215,6 +215,7 @@ async function consumeOne(message: Message<string>, env: InboundQueueConsumerEnv
           client_id: envelope.clientId,
           r2_key: inboundAttachment.r2Key,
           content_type: inboundAttachment.contentType,
+          file_name: null,
           size_bytes: inboundAttachment.sizeBytes,
           platform_ref_blob: null,
           key_id: null,

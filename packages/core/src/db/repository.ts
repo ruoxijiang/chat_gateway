@@ -422,13 +422,14 @@ export async function insertContact(db: D1Database, row: ContactRow): Promise<vo
 export async function insertAttachment(db: D1Database, row: AttachmentRow): Promise<void> {
   await db
     .prepare(
-      "INSERT INTO attachments (id, client_id, r2_key, content_type, size_bytes, platform_ref_blob, key_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO attachments (id, client_id, r2_key, content_type, file_name, size_bytes, platform_ref_blob, key_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(
       row.id,
       row.client_id,
       row.r2_key,
       row.content_type,
+      row.file_name ?? null,
       row.size_bytes,
       row.platform_ref_blob,
       row.key_id,

@@ -200,14 +200,54 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Upload media, returning an attachment ref and R2 key
-         * @description Buffers the upload, persists it to R2 under `{client_id}/{id}` (§10) and returns the `Attachment` row. The returned `id` is what a subsequent send passes as `content.attachment_id`.
+         * Upload media, returning an attachment ref
+         * @description Buffers the upload, persists it to private storage (§10) and returns the `Attachment` row. The returned `id` is what a subsequent send passes as `content.attachment_id`.
          *
          *     Multipart rather than a presigned direct-to-R2 PUT because WeChat's `getUploadUrl` requires plaintext *and* AES-128-ECB ciphertext size + MD5 computed before the request (§10/§14), so outbound media must pass through the Worker/DO regardless. The part's own `Content-Type` becomes the adapter's `mime` argument (`uploadMedia(bytes, mime)`, C1.3), defaulting to `application/octet-stream`.
          *
          *     Hard maximum 10 MiB per attachment (S0.4's recommendation, well under the DO memory ceiling); larger uploads are `413`.
          */
         post: operations["uploadMedia"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/media/uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a one-use raw media-upload capability
+         * @description Allocates an attachment ID and returns a short-lived, single-use capability URL for a raw PUT. The capability is limited to this client, filename, MIME type, and declared size; it cannot read, list, or send media. This endpoint exists for local MCP clients so file bytes do not appear in their JSON tool transcript.
+         */
+        post: operations["beginMediaUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/media/uploads/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Consume a one-use raw media-upload capability
+         * @description Uploads raw bytes for a capability returned by `beginMediaUpload`. This endpoint does not accept OAuth credentials; it requires the short-lived `Upload-Capability` header returned at creation. The request Content-Type and exact byte count must match the capability.
+         */
+        put: operations["putMediaUpload"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -732,15 +772,15 @@ export interface components {
             /** Format: int64 */
             created_at: number;
         };
-        /** @description `attachments` (§5 `Attachment`). `platform_ref_blob`/`key_id` are absent: the platform CDN reference is encrypted at rest and never returned in plaintext (§12). */
+        /** @description `attachments` (§5 `Attachment`). Storage and platform-private fields (`r2_key`, `platform_ref_blob`, `key_id`) are never returned. */
         Attachment: {
             /** Format: uuid */
             id: string;
             /** Format: uuid */
             client_id: string;
-            /** @description `{client_id}/{id}` per §10. */
-            r2_key: string;
             content_type: string;
+            /** @description Optional immutable user-facing filename; never a storage key. */
+            file_name: string | null;
             /**
              * Format: int64
              * @description 10 MiB hard maximum (§14/S0.4).
@@ -859,6 +899,27 @@ export interface components {
              * @description The bytes. The part's own `Content-Type` becomes the adapter's `mime`.
              */
             file: string;
+            /** @description Optional display filename. If omitted, the multipart file part name is used. */
+            file_name?: string;
+        };
+        BeginMediaUploadRequest: {
+            /** Format: uuid */
+            client_id: string;
+            /** @description Optional display filename, validated as metadata only. */
+            file_name?: string | null;
+            content_type: string;
+            /** Format: int64 */
+            size_bytes: number;
+        };
+        MediaUploadCapability: {
+            /** Format: uuid */
+            attachment_id: string;
+            /** Format: uri */
+            upload_url: string;
+            /** @description Header value for `Upload-Capability`; a short-lived, one-use bearer capability limited to this exact attachment upload. */
+            upload_capability: string;
+            /** Format: int64 */
+            expires_at: number;
         };
         /** @description The **OQ2** seam's default shape (email + password). An upstream IdP replaces this body wholesale via C1.4's `SessionProvider`; that is why it is deliberately minimal. */
         LoginRequest: {
@@ -1556,6 +1617,82 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    beginMediaUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BeginMediaUploadRequest"];
+            };
+        };
+        responses: {
+            /** @description One-use raw-upload capability created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MediaUploadCapability"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            413: components["responses"]["PayloadTooLarge"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    putMediaUpload: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Bearer capability returned by `beginMediaUpload`. */
+                "Upload-Capability": string;
+            };
+            path: {
+                /** @description Gateway `Attachment` id (`attachments.id`). */
+                id: components["parameters"]["AttachmentId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description Attachment stored. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Attachment"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+            /** @description Capability is already consumed, expired, or invalid. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             413: components["responses"]["PayloadTooLarge"];
             415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["RateLimited"];

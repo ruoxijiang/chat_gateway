@@ -57,17 +57,15 @@ export function buildContactWire(row: ContactRow): ContactWire {
   };
 }
 
-/** `platform_ref_blob`/`key_id` are deliberately absent from `AttachmentWire`
- * (openapi.yaml's own schema comment: "the platform CDN reference is
- * encrypted at rest and never returned in plaintext, §12") — enforced the
- * same way `buildClientWire` enforces no credential material: those fields
- * simply have no slot in this function's return type. */
+/** Storage and platform-private references are deliberately absent from
+ * `AttachmentWire`: a caller receives stable attachment metadata only, never
+ * an R2 address or encrypted platform/CDN reference. */
 export function buildAttachmentWire(row: AttachmentRow): AttachmentWire {
   return {
     id: row.id,
     client_id: row.client_id,
-    r2_key: row.r2_key,
     content_type: row.content_type,
+    file_name: row.file_name ?? null,
     size_bytes: row.size_bytes,
     created_at: row.created_at,
   };

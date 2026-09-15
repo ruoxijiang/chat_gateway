@@ -99,6 +99,10 @@ export interface AttachmentRef {
   id?: string;
   contentType: string;
   sizeBytes: number;
+  /** Optional user-supplied display name. This is presentation metadata only:
+   * it never participates in R2 addressing or authorization. Adapters that
+   * have a native file-name field (WeChat) pass it through on send. */
+  fileName?: string;
   /** R2 key, once persisted: '{clientId}/{attachmentId}' per design-spec §10. */
   r2Key?: string;
   /** Platform-private media reference (WeChat CDNMedia + stable file key).

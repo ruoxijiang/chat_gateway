@@ -48,7 +48,9 @@
  * Plus the deliverable implementation-plan.md's C1.4 "Done when" actually
  * names explicitly: the route→required-scope table (§6 below),
  * `ROUTE_SCOPE_TABLE`, covering all 26 operations (T7.2 added
- * `bootstrapAdmin`/`changePassword`, and T15.6 added `downloadAttachment`)
+ * `bootstrapAdmin`/`changePassword`, T15.6 added `downloadAttachment`, and
+ * T15.11 adds the authenticated capability creator plus its separately
+ * capability-authorized raw-PUT consumer)
  * across C1.2's three
  * registries (auth-registry rows marked `auth: "unauthenticated"` or
  * `auth: "session"`, per C1.2's own security blocks — never invented here).
@@ -577,7 +579,7 @@ export type OperationId = keyof operations;
 export interface RouteScopeEntry {
   operationId: OperationId;
   registry: "public" | "auth" | "streaming";
-  method: "GET" | "POST" | "DELETE";
+  method: "GET" | "POST" | "PUT" | "DELETE";
   path: string;
   scopes: readonly Scope[];
   auth: "oauth2" | "session" | "oauth2-or-session" | "unauthenticated";
@@ -610,6 +612,10 @@ export const ROUTE_SCOPE_TABLE = [
   { operationId: "setTyping", registry: "public", method: "POST", path: "/v1/conversations/{id}/typing", scopes: ["messages:send"], auth: "oauth2" },
   { operationId: "listContacts", registry: "public", method: "GET", path: "/v1/conversations/{id}/contacts", scopes: ["clients:read"], auth: "oauth2" },
   { operationId: "uploadMedia", registry: "public", method: "POST", path: "/v1/media", scopes: ["media:write"], auth: "oauth2" },
+  { operationId: "beginMediaUpload", registry: "public", method: "POST", path: "/v1/media/uploads", scopes: ["media:write"], auth: "oauth2" },
+  // The single-use `Upload-Capability` header is validated by this route's
+  // handler, not OAuth. It deliberately has no reusable bearer grant.
+  { operationId: "putMediaUpload", registry: "public", method: "PUT", path: "/v1/media/uploads/{id}", scopes: [], auth: "unauthenticated" },
   { operationId: "downloadAttachment", registry: "public", method: "GET", path: "/v1/attachments/{id}", scopes: ["messages:read"], auth: "oauth2" },
   { operationId: "adminListUsers", registry: "public", method: "GET", path: "/v1/admin/users", scopes: ["admin:metadata"], auth: "oauth2" },
   { operationId: "adminListUserClients", registry: "public", method: "GET", path: "/v1/admin/users/{id}/clients", scopes: ["admin:metadata"], auth: "oauth2" },

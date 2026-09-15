@@ -222,6 +222,8 @@ CREATE TABLE attachments (
   client_id      TEXT NOT NULL REFERENCES clients(id),
   r2_key         TEXT NOT NULL, -- '{clientId}/{attachmentId}' per §10
   content_type   TEXT NOT NULL,
+  -- Optional display metadata; never part of an R2 key or authorization check.
+  file_name      TEXT,
   size_bytes     INTEGER NOT NULL,
   -- Platform CDN reference, if applicable (WeChat: the encrypted download
   -- param + AES key — encrypted at rest, never returned through the API in
@@ -234,6 +236,24 @@ CREATE TABLE attachments (
 );
 
 CREATE INDEX idx_attachments_client_id ON attachments(client_id);
+
+-- ============================================================================
+-- media_upload_sessions — short-lived raw upload capabilities (T15.11)
+-- ============================================================================
+
+CREATE TABLE media_upload_sessions (
+  id             TEXT PRIMARY KEY,
+  attachment_id  TEXT NOT NULL UNIQUE,
+  client_id      TEXT NOT NULL REFERENCES clients(id),
+  token_digest   TEXT NOT NULL,
+  content_type   TEXT NOT NULL,
+  file_name      TEXT,
+  size_bytes     INTEGER NOT NULL,
+  expires_at     INTEGER NOT NULL,
+  claimed_at     INTEGER
+);
+
+CREATE INDEX idx_media_upload_sessions_expiry ON media_upload_sessions(expires_at);
 
 -- ============================================================================
 -- messages — design-spec §5 `Message`. No DELETE path (§2 non-goal).

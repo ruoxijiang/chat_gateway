@@ -161,7 +161,10 @@ export class WechatAdapter implements PlatformAdapter {
     const reference = parseMediaReference(content.attachment.platformRef);
     const receipts = await this.sender.sendFile(target, {
       media: reference.media,
-      fileName: reference.fileKey,
+      // The R2/WeChat stable key remains the retry identity. A user supplied
+      // display filename is independent metadata and belongs only on the
+      // platform-visible file item.
+      fileName: content.attachment.fileName ?? reference.fileKey,
       plaintextLength: content.attachment.sizeBytes,
       contentType: content.attachment.contentType,
       caption: content.caption,
