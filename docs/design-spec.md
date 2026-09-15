@@ -660,7 +660,7 @@ only ever replies within a `{id}` the gateway has already observed.
 Thin tool wrappers, 1:1 with the REST endpoints above minus the
 admin/management ones that don't make sense as agent tools initially:
 `list_clients`, `list_conversations`, `list_messages`, `download_attachment`,
-`send_message`, `upload_media`, `list_contacts`. Each tool call carries the caller's
+`send_message`, `begin_media_upload`, `list_contacts`. Each tool call carries the caller's
 OAuth token through to the API Worker; the MCP layer does not decide
 what’s allowed.
 
@@ -675,6 +675,30 @@ R2 key or platform-private media reference. The API response is `private,
 no-store`, `nosniff`, and forced to download rather than be rendered in an
 MCP client's browser context. Like `list_messages`, every real OAuth read is
 audited before bytes leave the Worker.
+
+**MCP media intake correction (T15.11, 2026-09-15).** `upload_media`'s JSON
+base64 input is unsuitable for a local AI client: it inflates a 10 MiB file and
+places its bytes in the tool transcript even when the agent only needs to send
+it. The gateway therefore provides a two-step raw-upload flow. An authorized
+`begin_media_upload` MCP call takes a selected client, safe display filename,
+declared MIME type, and byte count, then returns an opaque attachment ID plus a
+short-lived, single-use upload URL and its required authorization header. A
+local client uploads the raw bytes with HTTP PUT (for example, curl's
+`--data-binary @file`) directly to that URL; the file never becomes an MCP tool
+argument or result. The upload capability is restricted to that one attachment,
+client, MIME type, and at most 10 MiB; it cannot read, list, send, or name any
+other resource. The existing `send_message` then uses the preallocated
+attachment ID normally.
+
+This is deliberately a gateway upload URL, not an MCP `local_path` field:
+the MCP Worker cannot read a caller host's filesystem. It also does not accept
+a source URL, which would introduce SSRF, redirect, credential-leakage, and
+time-of-check/time-of-use risks. Direct R2 presigned PUTs are deferred: they
+would require separate S3 API credentials and a finalize protocol, while the
+short-lived gateway capability solves the transcript/privacy problem without
+adding those deployment secrets. The gateway continues to buffer up to 10 MiB
+when WeChat needs plaintext size, MD5, and AES-ECB work at recipient-bound send
+time (§10/§14).
 
 **MCP OAuth scope discovery:** the MCP Worker is the protected resource and
 advertises the exact non-admin scopes needed by its seven tools:
@@ -709,7 +733,12 @@ them on consent.
   *and* AES-128-ECB-ciphertext size+MD5 computed before the request,
   so outbound WeChat media must be buffered and encrypted in the
   Worker/DO regardless — no streaming, and a documented max attachment
-  size well under DO memory limits is required (§14).
+  size well under DO memory limits is required (§14). An attachment also has an
+  optional immutable display filename. It is normalized and validated as
+  metadata only (no path separators or controls; never an R2 key, platform
+  reference, or authorization input). WeChat FILE sends use it as
+  `file_item.file_name`, while the opaque attachment ID remains the stable CDN
+  file key for retries.
 - **DO storage** (not KV): pairing-flow state (QR code, poll cursor,
   verify-code prompts, per §4.1/§11) and per-client rate-limit counters.
   KV's eventual consistency and non-atomic increments make it a poor

@@ -2036,6 +2036,34 @@ route, or client-side authorization decision.
   staging for a live PDF smoke.
 - **Depends on:** T15.6, T15.9.
 
+### T15.11 [BUILD] Transcript-free MCP media upload and filenames
+- **Tests first:** API, policy, migration, and MCP-parity tests prove a
+  `media:write` grant explicitly covering a client can begin exactly one
+  short-lived raw upload, while ungranted, expired, consumed, oversized,
+  wrong-MIME, and wrong-token requests cannot create an attachment. The raw PUT
+  must accept exactly 10 MiB of file bytes and reject one byte more. Tests prove
+  its attachment ID can be sent after upload, but its capability cannot read or
+  send anything. Filename tests cover explicit names, multipart fallback,
+  normalization/rejection of controls and path separators, schema round-trip,
+  safe download disposition, and WeChat FILE display-name versus stable CDN-key
+  separation. MCP input/output must contain metadata and a temporary upload
+  capability only—never file bytes or base64.
+- **Implementation:** replace the default MCP base64 uploader with
+  `begin_media_upload`, a typed REST proxy over an OAuth-protected session
+  creator. Persist only a digest of its random, short-lived one-use upload token
+  and metadata. The raw gateway PUT validates the capability and declared
+  constraints, runs the existing bounded adapter/R2/D1 intake path, and removes
+  its session on success. Keep the 10 MiB WeChat bound; do not accept a local
+  path or remote URL. Persist optional filename separately from opaque R2/CDN
+  identifiers and pass it only to WeChat FILE rendering.
+- **Done when:** a host-local `curl --data-binary @file` can stage a named file
+  from a returned MCP upload capability without exposing file bytes to the MCP
+  transcript; an authorized send displays the intended WeChat filename; expiry,
+  replay, wrong-grant, and malformed-upload paths fail closed; legacy public
+  R2-key leakage is removed; tests, independent review, and a reviewed staging
+  smoke pass.
+- **Depends on:** T15.6, T15.10.
+
 ---
 
 ## 5. Sequencing summary
