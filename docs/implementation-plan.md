@@ -2070,12 +2070,13 @@ route, or client-side authorization decision.
   vendored client's `upload_param` fallback and compact 32-hex CDN key,
   staging Worker version `536c5fa5-4e40-4d08-a98b-9638151b937a` accepted a
   retry of that uploaded attachment through MCP and recorded it `sent`. Worker
-  tail showed a clean MCP request and session alarm path. This resolves the
-  gateway-side pre-sign blocker, but is not yet evidence of the recipient's
-  displayed filename or of the 10 MiB boundary: retain those as pending live
-  observations. The adapter emits only safe numeric status codes when present;
-  it never logs response bodies, opaque upload parameters, constructed upload
-  URLs, or credentials.
+  tail showed a clean MCP request and session alarm path. The staging recipient
+  then confirmed that WeChat displayed both the file and its intended filename.
+  This resolves the gateway-side pre-sign blocker and completes the named-file
+  smoke; the 10 MiB boundary remains covered by the automated raw-upload tests.
+  The adapter emits only safe numeric status codes when present; it never logs
+  response bodies, opaque upload parameters, constructed upload URLs, or
+  credentials.
 - **Done when:** a host-local `curl --data-binary @file` can stage a named file
   from a returned MCP upload capability without exposing file bytes to the MCP
   transcript; an authorized send displays the intended WeChat filename; expiry,
@@ -2083,6 +2084,9 @@ route, or client-side authorization decision.
   R2-key leakage is removed; tests, independent review, and a reviewed staging
   smoke pass.
 - **Depends on:** T15.6, T15.10.
+- **Status:** Complete (2026-09-16): automated tests, two sequential
+  independent review rounds, and the authenticated staging raw-upload and
+  named-file smoke passed.
 
 ---
 
