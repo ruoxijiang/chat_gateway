@@ -762,6 +762,7 @@ paths:
         This endpoint does not accept OAuth credentials; it requires the
         short-lived `Upload-Capability` header returned at creation. The
         request Content-Type and exact byte count must match the capability.
+      security: []
       parameters:
         - $ref: '#/components/parameters/AttachmentId'
         - name: Upload-Capability
