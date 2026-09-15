@@ -213,12 +213,43 @@ describe("two-step media upload (T15.11)", () => {
       body: JSON.stringify({ client_id: clientId, content_type: "text/plain", size_bytes: 2 }),
     });
     const capability = await created.json() as { upload_url: string; upload_capability: string };
+    const wrongMime = await SELF.fetch(capability.upload_url, {
+      method: "PUT",
+      headers: { "upload-capability": capability.upload_capability, "content-type": "application/pdf" },
+      body: new Uint8Array([1, 2]),
+    });
+    expect(wrongMime.status).toBe(415);
     const mismatch = await SELF.fetch(capability.upload_url, {
       method: "PUT",
       headers: { "upload-capability": capability.upload_capability, "content-type": "text/plain" },
       body: new Uint8Array([1]),
     });
     expect(mismatch.status).toBe(400);
+  });
+
+  it("accepts exactly 10 MiB raw bytes and rejects a wrong capability without creating an attachment", async () => {
+    await connectClient();
+    const size = 10 * 1024 * 1024;
+    const created = await SELF.fetch("https://example.com/v1/media/uploads", {
+      method: "POST",
+      headers: { ...devAuthHeaders(userId, [clientId]), "content-type": "application/json" },
+      body: JSON.stringify({ client_id: clientId, file_name: "maximum.bin", content_type: "application/octet-stream", size_bytes: size }),
+    });
+    const capability = await created.json() as { attachment_id: string; upload_url: string; upload_capability: string };
+    const wrongToken = await SELF.fetch(capability.upload_url, {
+      method: "PUT",
+      headers: { "upload-capability": `Bearer ${"a".repeat(43)}`, "content-type": "application/octet-stream" },
+      body: new Uint8Array([1]),
+    });
+    expect(wrongToken.status).toBe(404);
+    expect(await env.MEDIA.get(`${clientId}/${capability.attachment_id}`)).toBeNull();
+
+    const uploaded = await SELF.fetch(capability.upload_url, {
+      method: "PUT",
+      headers: { "upload-capability": capability.upload_capability, "content-type": "application/octet-stream", "content-length": String(size) },
+      body: new Uint8Array(size),
+    });
+    expect(uploaded.status).toBe(201);
   });
 });
 
