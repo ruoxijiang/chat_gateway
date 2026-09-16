@@ -682,13 +682,16 @@ places its bytes in the tool transcript even when the agent only needs to send
 it. The gateway therefore provides a two-step raw-upload flow. An authorized
 `begin_media_upload` MCP call takes a selected client, safe display filename,
 declared MIME type, and byte count, then returns an opaque attachment ID plus a
-short-lived, single-use upload URL and its required authorization header. A
-local client uploads the raw bytes with HTTP PUT (for example, curl's
-`--data-binary @file`) directly to that URL; the file never becomes an MCP tool
-argument or result. The upload capability is restricted to that one attachment,
-client, MIME type, and at most 10 MiB; it cannot read, list, send, or name any
-other resource. The existing `send_message` then uses the preallocated
-attachment ID normally.
+short-lived, single-use upload URL and `upload_capability`. A local client
+uploads the raw bytes with HTTP PUT using that value verbatim as
+`Authorization: <upload_capability>` (for example, curl's `--data-binary
+@file`) directly to that URL; the file never becomes an MCP tool argument or
+result. The raw PUT route bypasses the OAuth provider despite this bearer-format
+header: it validates only the capability digest for that exact attachment,
+client, MIME type, size, expiry, and one-use claim. It does not accept an OAuth
+access token. The upload capability cannot read, list, send, or name any other
+resource. The existing `send_message` then uses the preallocated attachment ID
+normally.
 
 This is deliberately a gateway upload URL, not an MCP `local_path` field:
 the MCP Worker cannot read a caller host's filesystem. It also does not accept

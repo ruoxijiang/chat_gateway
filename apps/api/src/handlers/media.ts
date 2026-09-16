@@ -10,7 +10,8 @@ import { clientSessionStub, jsonError, registerHandler } from "../router.js";
 
 export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 const CAPABILITY_TTL_MS = 5 * 60 * 1000;
-const CAPABILITY_HEADER = "upload-capability";
+const CAPABILITY_HEADER = "authorization";
+const LEGACY_CAPABILITY_HEADER = "upload-capability";
 
 interface MediaUploadSessionRow {
   id: string;
@@ -82,7 +83,13 @@ async function digest(value: string): Promise<string> {
 }
 
 function capabilityFromRequest(request: Request): string | null {
-  const value = request.headers.get(CAPABILITY_HEADER);
+  const canonical = request.headers.get(CAPABILITY_HEADER);
+  const legacy = request.headers.get(LEGACY_CAPABILITY_HEADER);
+  // Retain the previously documented custom header only for already-issued
+  // capabilities. A request supplying both must agree, so a conflicting
+  // OAuth credential cannot silently override the one-use capability.
+  if (canonical && legacy && canonical !== legacy) return null;
+  const value = canonical ?? legacy;
   const match = /^Bearer ([A-Za-z0-9_-]{43})$/u.exec(value ?? "");
   return match?.[1] ?? null;
 }

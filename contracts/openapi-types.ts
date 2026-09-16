@@ -244,7 +244,7 @@ export interface paths {
         get?: never;
         /**
          * Consume a one-use raw media-upload capability
-         * @description Uploads raw bytes for a capability returned by `beginMediaUpload`. This endpoint does not accept OAuth credentials; it requires the short-lived `Upload-Capability` header returned at creation. The request Content-Type and exact byte count must match the capability.
+         * @description Uploads raw bytes for a capability returned by `beginMediaUpload`. This endpoint does not accept OAuth credentials; it requires the short-lived bearer capability returned at creation in `Authorization`. The request Content-Type and exact byte count must match the capability.
          */
         put: operations["putMediaUpload"];
         post?: never;
@@ -916,7 +916,7 @@ export interface components {
             attachment_id: string;
             /** Format: uri */
             upload_url: string;
-            /** @description Header value for `Upload-Capability`; a short-lived, one-use bearer capability limited to this exact attachment upload. */
+            /** @description Header value for `Authorization`; a short-lived, one-use bearer capability limited to this exact attachment upload. */
             upload_capability: string;
             /** Format: int64 */
             expires_at: number;
@@ -1658,8 +1658,8 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Bearer capability returned by `beginMediaUpload`. */
-                "Upload-Capability": string;
+                /** @description Bearer capability returned by `beginMediaUpload`, not an OAuth access token. */
+                Authorization: string;
             };
             path: {
                 /** @description Gateway `Attachment` id (`attachments.id`). */

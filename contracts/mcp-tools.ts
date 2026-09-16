@@ -721,7 +721,7 @@ export const SEND_MESSAGE_TOOL = {
 export const BEGIN_MEDIA_UPLOAD_TOOL = {
   name: "begin_media_upload",
   description:
-    "Create a one-use raw upload capability for a local file without placing its bytes in the MCP transcript. Use the returned attachment_id in send_message after your local host PUTs the file. Hard maximum 10 MiB.",
+    "Create a one-use raw upload capability for a local file without placing its bytes in the MCP transcript. PUT the raw bytes to upload_url with Authorization set exactly to upload_capability, then use attachment_id in send_message. This bearer value is not an OAuth token. Hard maximum 10 MiB.",
   endpoint: "beginMediaUpload",
   scope: scopeFor("beginMediaUpload"),
   inputSchema: {

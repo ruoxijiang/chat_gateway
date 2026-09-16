@@ -16,7 +16,7 @@ import { reconcileOAuthRevocations } from "./oauth-revocation.js";
 import { oauthApi } from "./oauth-provider.js";
 import { buildApiError } from "@chat-gateway/core";
 import { applyEdgeProtections } from "./edge-protection.js";
-import { handleAuthorizedRequest, handleRequest, jsonError } from "./router.js";
+import { handleAuthorizedRequest, handleRequest, jsonError, matchRoute } from "./router.js";
 // T4.2: side-effect import — this is what actually calls registerHandler()
 // for listClients/createClient/getClient/deleteClient/submitVerifyCode.
 // router.ts stays handler-agnostic (T4.1: "real handlers land … via
@@ -140,6 +140,12 @@ export default {
       if (serializedExchange) return serializedExchange;
       return dispatchOAuthProtocolRequest(request, env, ctx);
     }
+    // A raw upload capability deliberately uses bearer syntax but is not an
+    // OAuth access token. Dispatch every unauthenticated C1.2 route directly
+    // before looking at Authorization so its dedicated handler can validate
+    // the narrow, one-use credential instead of OAuthProvider rejecting it.
+    const route = matchRoute(request.method, path);
+    if (route?.auth === "unauthenticated") return handleAuthorizedRequest(request, env);
     // A missing bearer token is rendered through the public C1.2 error
     // envelope (and the pairing event stream may instead use its UI session).
     // Every bearer request still goes through OAuthProvider's protected

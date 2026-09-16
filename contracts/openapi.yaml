@@ -760,17 +760,17 @@ paths:
       description: >-
         Uploads raw bytes for a capability returned by `beginMediaUpload`.
         This endpoint does not accept OAuth credentials; it requires the
-        short-lived `Upload-Capability` header returned at creation. The
-        request Content-Type and exact byte count must match the capability.
+        short-lived bearer capability returned at creation in `Authorization`.
+        The request Content-Type and exact byte count must match the capability.
       security: []
       parameters:
         - $ref: '#/components/parameters/AttachmentId'
-        - name: Upload-Capability
+        - name: Authorization
           in: header
           required: true
           schema:
             type: string
-          description: 'Bearer capability returned by `beginMediaUpload`.'
+          description: 'Bearer capability returned by `beginMediaUpload`, not an OAuth access token.'
       requestBody:
         required: true
         content:
@@ -2585,7 +2585,7 @@ components:
         upload_capability:
           type: string
           description: >-
-            Header value for `Upload-Capability`; a short-lived, one-use
+            Header value for `Authorization`; a short-lived, one-use
             bearer capability limited to this exact attachment upload.
         expires_at:
           type: integer

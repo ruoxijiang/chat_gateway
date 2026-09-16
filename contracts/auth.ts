@@ -613,8 +613,8 @@ export const ROUTE_SCOPE_TABLE = [
   { operationId: "listContacts", registry: "public", method: "GET", path: "/v1/conversations/{id}/contacts", scopes: ["clients:read"], auth: "oauth2" },
   { operationId: "uploadMedia", registry: "public", method: "POST", path: "/v1/media", scopes: ["media:write"], auth: "oauth2" },
   { operationId: "beginMediaUpload", registry: "public", method: "POST", path: "/v1/media/uploads", scopes: ["media:write"], auth: "oauth2" },
-  // The single-use `Upload-Capability` header is validated by this route's
-  // handler, not OAuth. It deliberately has no reusable bearer grant.
+  // The single-use bearer capability in Authorization is validated by this
+  // route's handler, not OAuth. It deliberately has no reusable bearer grant.
   { operationId: "putMediaUpload", registry: "public", method: "PUT", path: "/v1/media/uploads/{id}", scopes: [], auth: "unauthenticated" },
   { operationId: "downloadAttachment", registry: "public", method: "GET", path: "/v1/attachments/{id}", scopes: ["messages:read"], auth: "oauth2" },
   { operationId: "adminListUsers", registry: "public", method: "GET", path: "/v1/admin/users", scopes: ["admin:metadata"], auth: "oauth2" },

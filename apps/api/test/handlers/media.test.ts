@@ -199,6 +199,25 @@ describe("two-step media upload (T15.11)", () => {
     expect(replay.status).toBe(404);
   });
 
+  it("consumes the returned bearer capability from Authorization without invoking OAuth", async () => {
+    await connectClient();
+    const created = await SELF.fetch("https://chat-gateway-mcp.example/v1/media/uploads", {
+      method: "POST",
+      headers: { ...devAuthHeaders(userId, [clientId]), "content-type": "application/json" },
+      body: JSON.stringify({ client_id: clientId, file_name: "claude.txt", content_type: "text/plain", size_bytes: 3 }),
+    });
+    expect(created.status).toBe(201);
+    const capability = await created.json() as { attachment_id: string; upload_url: string; upload_capability: string };
+
+    const uploaded = await SELF.fetch(capability.upload_url, {
+      method: "PUT",
+      headers: { authorization: capability.upload_capability, "content-type": "text/plain", "content-length": "3" },
+      body: "abc",
+    });
+    expect(uploaded.status).toBe(201);
+    expect(await uploaded.json()).toMatchObject({ id: capability.attachment_id, file_name: "claude.txt" });
+  });
+
   it("rejects unsafe names and a raw PUT whose size differs from its capability", async () => {
     const unsafe = await SELF.fetch("https://example.com/v1/media/uploads", {
       method: "POST",

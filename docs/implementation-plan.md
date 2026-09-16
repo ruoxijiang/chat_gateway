@@ -2051,11 +2051,14 @@ route, or client-side authorization decision.
 - **Implementation:** replace the default MCP base64 uploader with
   `begin_media_upload`, a typed REST proxy over an OAuth-protected session
   creator. Persist only a digest of its random, short-lived one-use upload token
-  and metadata. The raw gateway PUT validates the capability and declared
+  and metadata. The raw gateway PUT validates the returned bearer capability
+  from its `Authorization` header (not the caller's OAuth grant) and declared
   constraints, runs the existing bounded adapter/R2/D1 intake path, and removes
-  its session on success. Keep the 10 MiB WeChat bound; do not accept a local
-  path or remote URL. Persist optional filename separately from opaque R2/CDN
-  identifiers and pass it only to WeChat FILE rendering.
+  its session on success. That route bypasses the OAuth provider so the
+  bearer-format capability is never mistaken for an OAuth access token. Keep
+  the 10 MiB WeChat bound; do not accept a local path or remote URL. Persist
+  optional filename separately from opaque R2/CDN identifiers and pass it only
+  to WeChat FILE rendering.
 - **Correction (2026-09-16):** investigation of the vendored reference client
   after staging returned no `upload_full_url` showed it accepts iLink's
   `upload_param` fallback and derives a 32-hex provider file key. Preserve the
@@ -2084,9 +2087,10 @@ route, or client-side authorization decision.
   R2-key leakage is removed; tests, independent review, and a reviewed staging
   smoke pass.
 - **Depends on:** T15.6, T15.10.
-- **Status:** Complete (2026-09-16): automated tests, two sequential
-  independent review rounds, and the authenticated staging raw-upload and
-  named-file smoke passed.
+- **Status:** In progress (2026-09-16): a Claude MCP client exposed an
+  `Authorization`-header routing regression after the original staging smoke.
+  The capability route must bypass OAuth and consume its returned bearer value
+  directly before this task can be reconfirmed complete.
 
 ---
 
