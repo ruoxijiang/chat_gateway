@@ -2087,10 +2087,14 @@ route, or client-side authorization decision.
   R2-key leakage is removed; tests, independent review, and a reviewed staging
   smoke pass.
 - **Depends on:** T15.6, T15.10.
-- **Status:** In progress (2026-09-16): a Claude MCP client exposed an
+- **Status:** Complete (2026-09-16): a Claude MCP client exposed an
   `Authorization`-header routing regression after the original staging smoke.
-  The capability route must bypass OAuth and consume its returned bearer value
-  directly before this task can be reconfirmed complete.
+  The raw route now bypasses OAuth and consumes only its returned one-use
+  capability. Staging Worker version `c15ab0c1-c207-4a42-bbce-0aa553069130`
+  accepted a fresh capability with the exact Claude-style
+  `Authorization: Bearer <upload_capability>` raw PUT (`201`). Automated
+  contract/API tests, independent review, the original named-file smoke, and
+  this regression smoke passed.
 
 ---
 
