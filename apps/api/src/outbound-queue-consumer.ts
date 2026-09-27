@@ -156,7 +156,7 @@ async function giveUp(
 ): Promise<void> {
   await sendToDlq(env, message.body, envelope, "adapter", failure, message.attempts, firstAttemptAt);
   const stub = clientSessionStub(env, envelope.clientId);
-  await stub.markOutboundSendFailed({ clientId: envelope.clientId, idempotencyKey: envelope.idempotencyKey });
+  await stub.markOutboundSendFailed({ clientId: envelope.clientId, idempotencyKey: envelope.idempotencyKey, failure });
   message.ack();
 }
 

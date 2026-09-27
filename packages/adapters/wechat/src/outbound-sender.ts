@@ -1,7 +1,8 @@
 /** T5.4's reply-only send bridge. A conversation is eligible only after the
  * inbound path has observed and retained its context token. */
-import type { ReplyTarget } from "@chat-gateway/contracts/adapter";
+import { PlatformSendRejectedError, type ReplyTarget } from "@chat-gateway/contracts/adapter";
 import type { CDNMedia, IlinkTransport, WeixinMessageItem } from "@chat-gateway/contracts/adapter-wechat-transport";
+import { redactString } from "@chat-gateway/core/redact";
 import { aesEcbPaddedSize } from "./media-crypto.js";
 
 export class UnobservedConversationError extends Error {
@@ -56,7 +57,22 @@ export class WechatOutboundSender {
       // One item per send request: preserves precise retry/idempotency.
       item_list: [item],
     });
-    if (response.ret !== undefined && response.ret !== 0) throw new Error(`iLink sendmessage failed: ret=${response.ret}`);
+    if (response.ret !== undefined && response.ret !== 0) {
+      // `errmsg` is the provider's only explanation of an ambiguous ret such
+      // as -2. Keep a bounded, redacted copy in the retry/DLQ diagnostic;
+      // never place the untrusted raw response on an error/logging path.
+      const explanation = typeof response.errmsg === "string"
+        ? redactString(response.errmsg)
+          .replace(/\b(context_token|bot_token|access_token|refresh_token|authorization|secret|aes_?key|encrypt_query_param)\s*[:=]\s*[^\s,;]+/gi, "$1=[REDACTED]")
+          .replace(/[\r\n\t]/g, " ").slice(0, 256)
+        : "";
+      const reasonHint = typeof response.errmsg === "string" && /\brate[ -]?limit(?:ed|ing)?\b/i.test(response.errmsg)
+        ? "; reason_hint=rate_limited" : "";
+      throw new PlatformSendRejectedError(
+        `iLink sendmessage failed: ret=${response.ret}${explanation ? `; errmsg=${explanation}` : ""}`,
+        `iLink sendmessage failed: ret=${response.ret}${reasonHint}`,
+      );
+    }
     return { externalId: response.message_id === undefined ? undefined : String(response.message_id), sentAt: (this.options.now ?? Date.now)() };
   }
 }

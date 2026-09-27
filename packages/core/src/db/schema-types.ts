@@ -103,6 +103,8 @@ export interface MessageRow {
   idempotency_key: string | null;
   sent_at: number;
   status: MessageStatus;
+  failure_code: string | null;
+  failure_detail: string | null;
   created_at: number;
 }
 

@@ -305,6 +305,11 @@ CREATE TABLE messages (
 
   sent_at          INTEGER NOT NULL,
   status           TEXT NOT NULL CHECK (status IN ('queued', 'sent', 'delivered', 'failed')),
+  -- Terminal outbound failure only. The queue consumer writes its redacted
+  -- operator diagnostic to the DLQ before this transition; this row keeps
+  -- only a safe owner-visible summary, not raw provider errmsg.
+  failure_code     TEXT,
+  failure_detail   TEXT,
 
   created_at       INTEGER NOT NULL
 

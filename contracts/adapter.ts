@@ -26,6 +26,17 @@
 
 export type Platform = "wechat" | "whatsapp" | "telegram";
 
+/** An adapter may attach a deliberately safe owner-visible summary to a
+ * provider rejection. `message` remains the redacted operator diagnostic;
+ * the core never parses a platform-specific error string to decide what to
+ * expose through REST/MCP. */
+export class PlatformSendRejectedError extends Error {
+  constructor(message: string, readonly publicDetail: string) {
+    super(message);
+    this.name = "PlatformSendRejectedError";
+  }
+}
+
 export type ClientStatusState =
   | "pairing"
   | "connected"

@@ -177,6 +177,9 @@ export interface WireError {
    * credential material, never a raw platform response body.
    */
   detail?: string;
+  /** Optional adapter-supplied summary safe for the owning user's Message
+   * history. Never derived by parsing the diagnostic `detail` in core. */
+  publicDetail?: string;
   /** T6.3: exact wait until the owning DO's next available send permit.
    * Rendered as `Retry-After` at the REST edge; queue consumers retain the
    * message for retry rather than treating rate limiting as a poison error. */
@@ -438,22 +441,15 @@ export interface RetryOutboundSendOk {
  * `RetryOutboundSendOk`'s own guard — idempotent, so a redelivered give-up
  * (this RPC succeeding once but the caller's *subsequent* DLQ write then
  * failing, forcing a retry that reaches this RPC again) is harmless. The
- * failure reason itself is "surfaced" via the `DeadLetterEnvelope` this
- * RPC's caller writes to `chat-gateway-outbound-sends-dlq` — **before**
- * calling this RPC, not after (round-1 review, T4.4: the reverse order lost
- * the DLQ record entirely whenever the write failed post-transition, since
- * a redelivery's pre-check then found a non-`'queued'` row and never
- * retried the write — see `outbound-queue-consumer.ts`'s `giveUp()` for the
- * full account) — not via a new `messages` column: no FINAL contract (C1.1,
- * C1.2) currently has a slot for one, and the DLQ is this system's
- * established "read by a human to decide replay/discard/fix" mechanism
- * (`DeadLetterEnvelope`'s own doc comment) for exactly this kind of detail;
- * inbound's own persistence failures are surfaced the identical way, not
- * via a `messages` column either.
+ * failure reason is written to the operator DLQ **before** this call, so a
+ * failed DLQ write cannot leave a terminal message with no diagnostic. The
+ * RPC also persists a bounded, owner-safe summary on the message for its owner to
+ * inspect through REST/MCP (outbound only; inbound DLQ handling is separate).
  */
 export interface MarkOutboundSendFailedArgs {
   clientId: string;
   idempotencyKey: string;
+  failure: WireError;
 }
 
 export type MarkOutboundSendFailedOk = Record<never, never>;

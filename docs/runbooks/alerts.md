@@ -50,6 +50,19 @@ Inspect the client's persisted health and platform error; re-pair only after con
 
 Inspect and repair the producer/consumer failure before replaying messages. Preserve the original envelope and idempotency key.
 
+For `chat-gateway-outbound-dlq-*`, correlate `payload.decoded.messageId`
+with the owner's `messages` row. New terminal failures record `failure_code`
+and, for a recognized WeChat `sendmessage` rejection, a safe summary in
+REST/MCP `failure_detail`; the redacted provider `errmsg` remains operator-only
+in the DLQ. Older rows
+predate this migration and cannot recover iLink's discarded `errmsg`; a
+`ret=-2` alone does not prove a fixed quota or malformed payload. Do not
+automatically replay old outbound content after a new inbound message. A
+terminal `failed` row cannot be resent by replaying its old queue envelope or
+idempotency key; both are deduplicated. Confirm the content is still wanted
+and that no partial platform delivery occurred before explicitly creating a
+new logical send with a new key.
+
 ## DO duration
 
 Treat this as an **early-warning lower bound**, not a billing or onboarding

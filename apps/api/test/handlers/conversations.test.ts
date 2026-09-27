@@ -192,6 +192,31 @@ describe("listMessages (GET /v1/conversations/{id}/messages)", () => {
     expect(body.history_complete).toBe(false);
   });
 
+  it("returns a terminal outbound failure reason in message history", async () => {
+    const conversationId = await seedConversation();
+    const now = Date.now();
+    const idempotencyKey = crypto.randomUUID();
+    await insertMessage(env.DB, {
+      id: crypto.randomUUID(), conversation_id: conversationId, client_id: clientId,
+      direction: "outbound", content_type: "text", body: "hello", attachment_id: null,
+      caption: null, external_id: null, idempotency_key: idempotencyKey,
+      sent_at: now, status: "queued", created_at: now,
+    });
+    await env.DB.prepare("UPDATE messages SET status = 'failed', failure_code = ?, failure_detail = ? WHERE client_id = ? AND idempotency_key = ?")
+      .bind("platform_rejected", "iLink sendmessage failed: ret=-2; reason_hint=rate_limited", clientId, idempotencyKey).run();
+
+    const response = await SELF.fetch(`https://example.com/v1/conversations/${conversationId}/messages`, {
+      headers: devAuthHeaders(userId, [clientId]),
+    });
+    expect(response.status).toBe(200);
+    const body = await response.json() as { data: Array<{ status: string; failure_code: string | null; failure_detail: string | null }> };
+    expect(body.data[0]).toMatchObject({
+      status: "failed",
+      failure_code: "platform_rejected",
+      failure_detail: "iLink sendmessage failed: ret=-2; reason_hint=rate_limited",
+    });
+  });
+
   it("nulls body for a non-text message even when the stored row's body carries an inbound caption (round-2 review fix)", async () => {
     // wire.ts's InboundEventEnvelope.message.body doc comment: this column
     // legitimately doubles as inbound caption storage for non-text rows

@@ -42,4 +42,12 @@ describe("WechatOutboundSender", () => {
     await expect(sender.sendText({ conversationExternalId: "thread", conversationType: "direct", replyToUserExternalId: "thread", contextToken: "ctx" }, "hello", "")).rejects.toThrow("client_id");
     expect(transport.sendMessage).not.toHaveBeenCalled();
   });
+  it("retains the redacted iLink error message alongside a nonzero ret", async () => {
+    const transport = { sendMessage: vi.fn().mockResolvedValue({ ret: -2, errmsg: "rate limited; context_token=opaque-value; Authorization: Bearer secret-value" }) } as unknown as IlinkTransport;
+    const sender = new WechatOutboundSender({ transport });
+    await expect(sender.sendText({ conversationExternalId: "thread", conversationType: "direct", replyToUserExternalId: "thread", contextToken: "ctx" }, "hello", "idem"))
+      .rejects.toThrow(/ret=-2; errmsg=rate limited; context_token=\[REDACTED\]/);
+    await expect(sender.sendText({ conversationExternalId: "thread", conversationType: "direct", replyToUserExternalId: "thread", contextToken: "ctx" }, "hello", "idem"))
+      .rejects.not.toThrow(/opaque-value|secret-value/);
+  });
 });

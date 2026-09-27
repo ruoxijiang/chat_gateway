@@ -457,7 +457,7 @@ export async function updateAttachmentPlatformRef(
   ).bind(platformRefBlob, keyId, id, clientId).run();
 }
 
-export async function insertMessage(db: D1Database, row: MessageRow): Promise<void> {
+export async function insertMessage(db: D1Database, row: Omit<MessageRow, "failure_code" | "failure_detail">): Promise<void> {
   await db
     .prepare(
       `INSERT INTO messages (
@@ -577,11 +577,10 @@ export async function markOutboundSentIfQueued(
   return (result.meta?.changes ?? 0) > 0;
 }
 
-/** The consumer's "give up" transition — see `MarkOutboundSendFailedArgs`'s
- * doc comment (wire.ts) for why the failure reason itself lives in the
- * `DeadLetterEnvelope` the caller writes alongside this call (BEFORE
- * calling this function, not after — round-1 review, T4.4), not a new
- * column here. Same guard shape as `markOutboundSentIfQueued`, so a
+/** The consumer's "give up" transition. The DLQ is written before this
+ * update so a DLQ outage cannot strand a terminal row without its operator
+ * evidence. A bounded, owner-safe summary is also stored here for the owning
+ * user's message history. Same guard shape as `markOutboundSentIfQueued`, so a
  * redelivered give-up (this call succeeding once, but the caller's own
  * *subsequent* work then failing and forcing a retry that reaches this
  * function again) is harmless — the second call simply finds no `'queued'`
@@ -590,10 +589,12 @@ export async function markOutboundFailedIfQueued(
   db: D1Database,
   clientId: string,
   idempotencyKey: string,
+  failureCode: string,
+  failureDetail: string | null,
 ): Promise<boolean> {
   const result = await db
-    .prepare("UPDATE messages SET status = 'failed' WHERE client_id = ? AND idempotency_key = ? AND status = 'queued'")
-    .bind(clientId, idempotencyKey)
+    .prepare("UPDATE messages SET status = 'failed', failure_code = ?, failure_detail = ? WHERE client_id = ? AND idempotency_key = ? AND status = 'queued'")
+    .bind(failureCode, failureDetail, clientId, idempotencyKey)
     .run();
   return (result.meta?.changes ?? 0) > 0;
 }

@@ -620,12 +620,50 @@ describe("retryOutboundSend / markOutboundSendFailed (T4.4)", () => {
       .first<{ status: string }>();
     expect(row?.status).toBe("queued");
 
-    const markResult = await stub.markOutboundSendFailed({ clientId, idempotencyKey });
+    const markResult = await stub.markOutboundSendFailed({ clientId, idempotencyKey, failure: result.error });
     expect(markResult.ok).toBe(true);
-    const afterMark = await env.DB.prepare("SELECT status FROM messages WHERE client_id = ? AND idempotency_key = ?")
+    const afterMark = await env.DB.prepare("SELECT status, failure_code, failure_detail FROM messages WHERE client_id = ? AND idempotency_key = ?")
       .bind(clientId, idempotencyKey)
-      .first<{ status: string }>();
+      .first<{ status: string; failure_code: string | null; failure_detail: string | null }>();
     expect(afterMark?.status).toBe("failed");
+    expect(afterMark?.failure_code).toBe("client_needs_reauth");
+    expect(afterMark?.failure_detail).toBeNull();
+  });
+
+  it("persists only a bounded, redacted iLink rejection detail for the message owner", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    const { idempotencyKey } = await queuedSend(new MockAdapter(), stub);
+    await stub.markOutboundSendFailed({
+      clientId,
+      idempotencyKey,
+      failure: {
+        code: "platform_rejected", retryable: false,
+        detail: "iLink sendmessage failed: ret=-2; errmsg=rate limited Bearer secret-value",
+        publicDetail: "iLink sendmessage failed: ret=-2; reason_hint=rate_limited",
+      },
+    });
+    const row = await env.DB.prepare("SELECT failure_code, failure_detail FROM messages WHERE client_id = ? AND idempotency_key = ?")
+      .bind(clientId, idempotencyKey)
+      .first<{ failure_code: string | null; failure_detail: string | null }>();
+    expect(row?.failure_code).toBe("platform_rejected");
+    expect(row?.failure_detail).toBe("iLink sendmessage failed: ret=-2; reason_hint=rate_limited");
+    expect(row?.failure_detail).not.toContain("secret-value");
+  });
+
+  it("does not expose provider errmsg text without an adapter-supplied public summary", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    const { idempotencyKey } = await queuedSend(new MockAdapter(), stub);
+    await stub.markOutboundSendFailed({
+      clientId,
+      idempotencyKey,
+      failure: { code: "platform_rejected", retryable: false, detail: "iLink sendmessage failed: ret=-2; errmsg=context_token=opaque-value" },
+    });
+    const row = await env.DB.prepare("SELECT failure_detail FROM messages WHERE client_id = ? AND idempotency_key = ?")
+      .bind(clientId, idempotencyKey)
+      .first<{ failure_detail: string | null }>();
+    expect(row?.failure_detail).toBeNull();
   });
 
   it("markOutboundSendFailed never overwrites a row that already left 'queued' (guarded, idempotent)", async () => {
@@ -642,11 +680,12 @@ describe("retryOutboundSend / markOutboundSendFailed (T4.4)", () => {
     });
     expect(delivered.ok && delivered.delivered).toBe(true);
 
-    await stub.markOutboundSendFailed({ clientId, idempotencyKey });
-    const row = await env.DB.prepare("SELECT status FROM messages WHERE client_id = ? AND idempotency_key = ?")
+    await stub.markOutboundSendFailed({ clientId, idempotencyKey, failure: { code: "platform_rejected", retryable: false, detail: "ret=-2" } });
+    const row = await env.DB.prepare("SELECT status, failure_code FROM messages WHERE client_id = ? AND idempotency_key = ?")
       .bind(clientId, idempotencyKey)
-      .first<{ status: string }>();
+      .first<{ status: string; failure_code: string | null }>();
     expect(row?.status).toBe("sent");
+    expect(row?.failure_code).toBeNull();
   });
 });
 

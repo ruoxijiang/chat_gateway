@@ -17,6 +17,7 @@
 // "Tests first" bullet) but no policy — that's T6.3's job, which the plan
 // itself lists as depending on T3.2, not the reverse.
 import { DurableObject } from "cloudflare:workers";
+import { PlatformSendRejectedError } from "@chat-gateway/contracts/adapter";
 import type {
   ClientStatus,
   ClientStatusState,
@@ -208,19 +209,29 @@ interface PendingReauthEvent {
   reauthCooldownUntil: number;
 }
 
-function errResult<T>(code: WireErrorCode, retryable: boolean, detail?: string): RpcResult<T> {
+function errResult<T>(code: WireErrorCode, retryable: boolean, detail?: string, publicDetail?: string): RpcResult<T> {
   return {
     ok: false,
     error: {
       code,
       retryable,
       ...(detail !== undefined ? { detail: redactString(detail) } : {}),
+      ...(publicDetail !== undefined ? { publicDetail: redactString(publicDetail).slice(0, 512) } : {}),
     },
   };
 }
 
 function detailFromError(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
+}
+
+/** Only provider rejections have a useful user-facing detail. Never expose
+ * arbitrary storage/transport exception text or raw upstream `errmsg`
+ * through OAuth-readable message history: a provider error may echo opaque
+ * request material. The full redacted diagnostic remains in the DLQ. */
+function publicOutboundFailureDetail(failure: WireError): string | null {
+  if (failure.code !== "platform_rejected" || !failure.publicDetail) return null;
+  return redactString(failure.publicDetail).replace(/[\r\n\t]/g, " ").slice(0, 512);
 }
 
 /** The `content_type`/`body`/`attachment_id`/`caption` mapping shared by
@@ -1552,7 +1563,6 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     if (rateLimitError) return { ok: false, error: rateLimitError };
 
     const adapter = await this.getOrCreateAdapter();
-    let delivered: boolean;
     let externalId: string | undefined;
     try {
       const target = {
@@ -1562,15 +1572,24 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
         replyToUserExternalId: conversation.reply_to_user_id,
       } as const;
       const receipt = await adapter.sendMessage(target, await this.prepareOutboundAttachment(adapter, target, args.content), args.idempotencyKey);
-      delivered = await markOutboundSentIfQueued(
-        this.env.DB,
-        args.clientId,
-        args.idempotencyKey,
-        receipt.externalId ?? null,
-      );
       externalId = receipt.externalId;
     } catch (e) {
-      return errResult("platform_rejected", true, detailFromError(e));
+      return errResult(
+        "platform_rejected",
+        true,
+        detailFromError(e),
+        e instanceof PlatformSendRejectedError ? e.publicDetail : undefined,
+      );
+    }
+
+    // A D1 failure after a successful platform call is not a platform
+    // rejection. Preserve that distinction in the retry/DLQ evidence while
+    // retaining the same wire idempotency key for any subsequent attempt.
+    let delivered: boolean;
+    try {
+      delivered = await markOutboundSentIfQueued(this.env.DB, args.clientId, args.idempotencyKey, externalId ?? null);
+    } catch (e) {
+      return errResult("persistence_failed", true, detailFromError(e));
     }
 
     // A retry that actually wins the queued -> sent transition is a real
@@ -1590,15 +1609,19 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     return { ok: true, delivered, externalId };
   }
 
-  /** The consumer's "give up" action — `markOutboundSendFailed`, C1.5. See
-   * its own doc comment (wire.ts) for why the failure reason itself is not
-   * persisted here. */
+  /** The consumer's "give up" action — `markOutboundSendFailed`, C1.5. */
   async markOutboundSendFailed(args: MarkOutboundSendFailedArgs): Promise<RpcResult<MarkOutboundSendFailedOk>> {
     await this.ready;
     const mismatch = this.clientIdMismatch<MarkOutboundSendFailedOk>(args.clientId);
     if (mismatch) return mismatch;
 
-    await markOutboundFailedIfQueued(this.env.DB, args.clientId, args.idempotencyKey);
+    await markOutboundFailedIfQueued(
+      this.env.DB,
+      args.clientId,
+      args.idempotencyKey,
+      args.failure.code,
+      publicOutboundFailureDetail(args.failure),
+    );
     return { ok: true };
   }
 

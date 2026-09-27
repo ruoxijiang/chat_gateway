@@ -2096,6 +2096,36 @@ route, or client-side authorization decision.
   contract/API tests, independent review, the original named-file smoke, and
   this regression smoke passed.
 
+### T15.12 [BUILD] Outbound rejection diagnostics and owner-visible failure
+- **Evidence (2026-09-27):** ten inspected staging outbound-DLQ records for
+  recent text/file sends ended with iLink `ret=-2`; the adapter retained only
+  that number and discarded the response's `errmsg`. Messages transitioned
+  `queued -> failed`, while `clients` remained healthy because its health is
+  inbound-poll-only. A repeated pattern after several sends from one inbound
+  suggests a provider-side limit/context rule but does **not** establish a
+  fixed count, file weight, or exact `ret=-2` meaning. Do not encode an
+  unverified quota or automatically replay old content after the next inbound.
+- **Tests first:** adapter tests preserve a bounded/redacted `errmsg` in the
+  operator diagnostic without leaking token-shaped fields. Queue/DO tests
+  prove a terminal failure stores its code and only a safe provider summary
+  on the message, keeps DLQ-before-status ordering, and never overwrites a
+  successful row. REST/MCP contract and migration tests prove the new nullable
+  fields survive migration and are returned only through authorized message
+  history. A persistence failure after a platform call must not be mislabeled
+  as a platform rejection.
+- **Implementation:** add nullable `messages.failure_code` and
+  `failure_detail`, carry the queue consumer's final `WireError` into the DO's
+  guarded terminal transition, expose those fields through the existing
+  owner-scoped Message shape, and document that `queued` is pending rather
+  than confirmed delivery. Keep the full redacted provider explanation in
+  the operator DLQ; OAuth-visible detail contains only the provider ret and
+  a cautious recognized hint, never raw `errmsg`. Future provider throttling
+  or wait-for-inbound policy depends on observing that explanation, not on
+  inferring an exact rule from this one-client sample.
+- **Depends on:** T4.4, T5.4, T9.1.
+- **Status:** Local implementation and tests complete (2026-09-27); independent
+  review, staging migration/deployment, and live observation remain pending.
+
 ---
 
 ## 5. Sequencing summary

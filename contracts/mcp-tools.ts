@@ -424,6 +424,8 @@ export const MESSAGE_SCHEMA = {
     "content_type",
     "sent_at",
     "status",
+    "failure_code",
+    "failure_detail",
     "created_at",
   ],
   properties: {
@@ -449,6 +451,15 @@ export const MESSAGE_SCHEMA = {
     },
     sent_at: { type: "integer", format: "int64" },
     status: { type: "string", enum: ["queued", "sent", "delivered", "failed"] },
+    failure_code: {
+      type: ["string", "null"],
+      description: "Terminal outbound failure category; null for inbound and nonfailed messages.",
+    },
+    failure_detail: {
+      type: ["string", "null"],
+      maxLength: 512,
+      description: "Bounded, safe platform rejection summary when available; never the provider's raw errmsg.",
+    },
     created_at: { type: "integer", format: "int64" },
   },
 } as const satisfies JsonSchemaObject;
@@ -664,7 +675,7 @@ export const DOWNLOAD_ATTACHMENT_TOOL = {
 export const SEND_MESSAGE_TOOL = {
   name: "send_message",
   description:
-    "Send a text or attachment message into a conversation the gateway has already observed inbound (no conversation origination — design-spec §2). Wraps POST /v1/conversations/{id}/messages. Accepted sends are enqueued; status is 'queued' on return, not 'sent'.",
+    "Send a text or attachment message into a conversation the gateway has already observed inbound (no conversation origination — design-spec §2). Wraps POST /v1/conversations/{id}/messages. A returned status of 'queued' means delivery is pending, not confirmed; use list_messages to reconcile it to 'sent' or 'failed'.",
   endpoint: "sendMessage",
   scope: scopeFor("sendMessage"),
   inputSchema: {

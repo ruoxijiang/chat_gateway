@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { createExecutionContext, createMessageBatch, getQueueResult, runInDurableObject, waitOnExecutionContext } from "cloudflare:test";
 import { ACTIVE_INTERACTION_TTL_MS, insertClient, insertConversation, insertUser } from "@chat-gateway/core";
+import { PlatformSendRejectedError } from "@chat-gateway/contracts/adapter";
 import { MockAdapter } from "@chat-gateway/adapter-mock";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { ClientSessionDO } from "@chat-gateway/core";
@@ -252,7 +253,10 @@ describe("handleOutboundQueueBatch", () => {
     const dlq = fakeDlq();
 
     // Enough failures to exhaust every queue-level attempt.
-    adapter.injectSendFailure(new Error("permanently down"), 10);
+    adapter.injectSendFailure(new PlatformSendRejectedError(
+      "iLink sendmessage failed: ret=-2; errmsg=rate limited",
+      "iLink sendmessage failed: ret=-2; reason_hint=rate_limited",
+    ), 10);
 
     let last: Awaited<ReturnType<typeof runBatch>> | undefined;
     for (let attempts = 1; attempts <= 3; attempts++) {
@@ -265,15 +269,17 @@ describe("handleOutboundQueueBatch", () => {
     expect(entry.stage).toBe("adapter");
     expect(entry.failure.code).toBe("platform_rejected");
     expect(entry.failure.retryable).toBe(true);
-    expect(entry.failure.detail).toContain("permanently down");
+    expect(entry.failure.detail).toContain("ret=-2; errmsg=rate limited");
     expect(entry.payload.decoded?.idempotencyKey).toBe(idempotencyKey);
     expect(entry.sourceQueue).toBe("chat-gateway-outbound-sends");
     expect(entry.dlqQueue).toBe("chat-gateway-outbound-sends-dlq");
 
-    const row = await env.DB.prepare("SELECT status FROM messages WHERE client_id = ? AND idempotency_key = ?")
+    const row = await env.DB.prepare("SELECT status, failure_code, failure_detail FROM messages WHERE client_id = ? AND idempotency_key = ?")
       .bind(clientId, idempotencyKey)
-      .first<{ status: string }>();
+      .first<{ status: string; failure_code: string | null; failure_detail: string | null }>();
     expect(row?.status).toBe("failed");
+    expect(row?.failure_code).toBe("platform_rejected");
+    expect(row?.failure_detail).toBe("iLink sendmessage failed: ret=-2; reason_hint=rate_limited");
   });
 
   it("round-1 review regression: a DLQ-write failure during give-up is retried, not silently acked with the row stuck 'queued' and the reason lost", async () => {
@@ -294,9 +300,9 @@ describe("handleOutboundQueueBatch", () => {
     expect(giveUpAttempt.explicitAcks).toHaveLength(0);
     expect(dlq.sent).toHaveLength(0);
 
-    let row = await env.DB.prepare("SELECT status FROM messages WHERE client_id = ? AND idempotency_key = ?")
+    let row = await env.DB.prepare("SELECT status, failure_detail FROM messages WHERE client_id = ? AND idempotency_key = ?")
       .bind(clientId, idempotencyKey)
-      .first<{ status: string }>();
+      .first<{ status: string; failure_detail: string | null }>();
     expect(row?.status).toBe("queued");
 
     // Redelivery: DLQ write now succeeds, and the row finally flips.
@@ -305,10 +311,11 @@ describe("handleOutboundQueueBatch", () => {
     expect(dlq.sent).toHaveLength(1);
     expect(dlq.sent[0]!.failure.code).toBe("platform_rejected");
 
-    row = await env.DB.prepare("SELECT status FROM messages WHERE client_id = ? AND idempotency_key = ?")
+    row = await env.DB.prepare("SELECT status, failure_detail FROM messages WHERE client_id = ? AND idempotency_key = ?")
       .bind(clientId, idempotencyKey)
-      .first<{ status: string }>();
+      .first<{ status: string; failure_detail: string | null }>();
     expect(row?.status).toBe("failed");
+    expect(row?.failure_detail).toBeNull();
   });
 
   it("a send attempted while the client is needs_reauth fails fast — DLQ'd and 'failed' on the first delivery, not after exhausting attempts (§11)", async () => {

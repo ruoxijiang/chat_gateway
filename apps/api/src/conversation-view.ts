@@ -42,6 +42,8 @@ export function buildMessageWire(row: MessageRow): MessageWire {
     idempotency_key: row.idempotency_key,
     sent_at: row.sent_at,
     status: row.status,
+    failure_code: row.failure_code,
+    failure_detail: row.failure_detail,
     created_at: row.created_at,
   };
 }

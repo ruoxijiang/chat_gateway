@@ -51,6 +51,7 @@ describe("migrations smoke", () => {
       { name: "0011_wechat_direct_reply_identity.sql" },
       { name: "0012_oauth_client_user_preferences.sql" },
       { name: "0013_media_upload_sessions_and_filenames.sql" },
+      { name: "0014_outbound_delivery_failure.sql" },
     ]);
   });
 });

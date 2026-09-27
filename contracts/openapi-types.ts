@@ -129,7 +129,7 @@ export interface paths {
          * Send a message into an already-observed conversation
          * @description Replies within `{id}`, which the gateway must already have observed (§2/§8 — there is no way to originate a conversation). Maps to the adapter's `sendMessage(replyTarget, content, idempotencyKey)`. The Durable Object builds that authoritative reply target from the observed conversation's current context and platform identifiers; neither is supplied by the caller.
          *
-         *     Accepted sends are enqueued (§10), so the success status is `202` and the returned `Message.status` is `queued`. `Idempotency-Key` is **required**, not optional: the outbound queue retries, and retries reuse the key (§5/§6/§10). Replaying the same key with the same body returns the same `Message` and does not send twice; replaying it with a *different* body is `409 idempotency_key_conflict`.
+         *     The success response is `202`. Its `Message.status` may already be `sent` if the inline platform call completed, or `queued` if that first attempt failed and the outbound retry queue accepted it. `queued` is not delivery confirmation; re-read message history to reconcile to `sent` or terminal `failed`. `Idempotency-Key` is **required**, not optional: retries reuse the key (§5/§6/§10). Replaying the same key with the same body returns the same `Message` and does not send twice; replaying it with a *different* body is `409 idempotency_key_conflict`.
          *
          *     A caption on an attachment is a caller convenience: the adapter splits it into a separate text message where the platform requires that (WeChat, §6).
          */
@@ -769,6 +769,10 @@ export interface components {
             sent_at: number;
             /** @enum {string} */
             status: "queued" | "sent" | "delivered" | "failed";
+            /** @description Terminal outbound failure category; null for inbound and nonfailed messages. Client polling health is independent of this field. */
+            failure_code: string | null;
+            /** @description Bounded, safe platform rejection summary when available (for example, an iLink ret and a recognized rate-limit category), never the provider's raw errmsg. Null for non-platform failures and nonfailed messages. Do not treat a queued message as delivered. */
+            failure_detail: string | null;
             /** Format: int64 */
             created_at: number;
         };
@@ -1503,7 +1507,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Send accepted and enqueued. `status` is `queued`; delivery is reported later via the `message.received`/status webhooks (C1.5) or by re-reading the message. */
+            /** @description Send accepted. `status: sent` means the inline platform call succeeded; `status: queued` means retry is pending, not delivery. Re-read message history for the final status and, on failure, `failure_code` and `failure_detail`. */
             202: {
                 headers: {
                     [name: string]: unknown;
