@@ -2123,8 +2123,15 @@ route, or client-side authorization decision.
   or wait-for-inbound policy depends on observing that explanation, not on
   inferring an exact rule from this one-client sample.
 - **Depends on:** T4.4, T5.4, T9.1.
-- **Status:** Local implementation and tests complete (2026-09-27); independent
-  review, staging migration/deployment, and live observation remain pending.
+- **Status:** Local implementation complete (2026-09-27). On 2026-09-29,
+  self-review and staging release checks passed (969 tests, typecheck, lint,
+  contract drift, Worker dry run). The sole pending staging migration,
+  `0014_outbound_delivery_failure.sql`, applied successfully, and API Worker
+  version `db70e294-b495-425a-80be-b47117e6ec15` deployed to staging.
+  Remote D1 has both new columns and the affected client remained connected
+  with zero polling failures after deployment. Independent review and live
+  observation of a *new* provider rejection remain pending; pre-deployment
+  DLQ records cannot recover the previously discarded `errmsg`.
 
 ---
 
