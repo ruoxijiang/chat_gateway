@@ -63,6 +63,15 @@ idempotency key; both are deduplicated. Confirm the content is still wanted
 and that no partial platform delivery occurred before explicitly creating a
 new logical send with a new key.
 
+When an API Message response gains fields, deploy the MCP Worker carrying the
+matching strict output schema in the same staging release. Verify a read-only
+`list_messages` call through MCP before declaring the release healthy; an old
+MCP schema can reject a result *after* the API accepted or sent the message.
+For already connected MCP clients, refresh the connection/tool definitions if
+output validation still reports an unknown field. Never assume such a tool
+error means the platform did not receive the send; reconcile by message ID
+and idempotency key before any retry.
+
 ## DO duration
 
 Treat this as an **early-warning lower bound**, not a billing or onboarding

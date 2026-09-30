@@ -2129,9 +2129,19 @@ route, or client-side authorization decision.
   `0014_outbound_delivery_failure.sql`, applied successfully, and API Worker
   version `db70e294-b495-425a-80be-b47117e6ec15` deployed to staging.
   Remote D1 has both new columns and the affected client remained connected
-  with zero polling failures after deployment. Independent review and live
-  observation of a *new* provider rejection remain pending; pre-deployment
-  DLQ records cannot recover the previously discarded `errmsg`.
+  with zero polling failures after deployment. On 2026-09-30, four new staging
+  outbound DLQ records captured `ret=-2; errmsg=prepare failed`; this is the
+  provider's wording, not yet a proven quota or context-token rule.
+  **Release correction:** the 2026-09-29 API-only deploy added fields to the
+  strict MCP message output shape while the deployed MCP Worker still
+  advertised the old shape. Claude's MCP client rejected both `send_message`
+  and `list_messages` results *after* the API call, masking both accepted and
+  failed sends. Staging MCP Worker version
+  `b52651f8-316b-4ce9-84c4-2213297a1838` deployed on 2026-09-30; a
+  read-only `list_messages` call through the user-level staging MCP returned
+  the new nullable fields successfully. Existing MCP clients may need to
+  reconnect to refresh a cached tool schema. Independent review remains
+  pending; pre-deployment DLQ records cannot recover discarded `errmsg`.
 
 ---
 
