@@ -1852,6 +1852,12 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     let platformLongPollTimeoutMs: number | undefined;
 
     for (let cycle = 0; cycle < firingPlan.cyclesThisFiring; cycle++) {
+      // The firing plan is an upper bound, not permission to keep polling
+      // hot for the entire batch after an interaction lease expires. A
+      // pollOnce() already in flight can finish, but re-read live interest
+      // before starting each subsequent cycle (T15.14 review regression).
+      if (cycle > 0 && (this.status !== "connected" ||
+        nextPollPlan(this.schedulerState(), Date.now(), this.interestState()).tier !== "hot")) break;
       try {
         const result = await adapter.pollOnce(this.pollCursor);
         this.pollCursor = result.cursor;

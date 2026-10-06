@@ -2179,7 +2179,9 @@ route, or client-side authorization decision.
   successful outbound delivery and accepted inbound queueing register or renew
   that lease; rejected/duplicate sends and inbound queue failures still do not
   extend it. The pure scheduler remains hot just before expiry and idle at
-  expiry. An attached webhook remains hot independently of the lease.
+  expiry. A DO alarm rechecks interest between bounded hot cycles and does not
+  start another cycle after expiry, while allowing an already in-flight cycle
+  to finish. An attached webhook remains hot independently of the lease.
 - **Implementation:** change the shared activity-TTL constant, used by inline
   sends, delivered retries, and accepted inbound events. Update active design
   documentation and comments. Do not change the separate pairing TTL, health

@@ -1839,6 +1839,42 @@ describe("alarm() — demand-scaled poll loop (T3.3, design-spec §4.1/§4.2)", 
     expect(after.health.nextPollAt).not.toBeNull();
   });
 
+  it("stops a hot batch after the in-flight cycle when its interest lease expires", async () => {
+    await seedClient();
+    const stub = stubFor(clientId);
+    const adapter = new MockAdapter();
+    adapter.scriptPollCycles([[]]);
+    const originalPollOnce = adapter.pollOnce.bind(adapter);
+    let signalFirstPoll: (() => void) | undefined;
+    let releaseFirstPoll: (() => void) | undefined;
+    const firstPollStarted = new Promise<void>((resolve) => { signalFirstPoll = resolve; });
+    const firstPollGate = new Promise<void>((resolve) => { releaseFirstPoll = resolve; });
+    const pollOnce = vi.fn(async (cursor: string | null) => {
+      if (pollOnce.mock.calls.length === 1) {
+        signalFirstPoll?.();
+        await firstPollGate;
+      }
+      return originalPollOnce(cursor);
+    });
+    adapter.pollOnce = pollOnce;
+    await connectAndGoHot(stub, adapter);
+
+    await runInDurableObject<ClientSessionDO, void>(stub, async (instance) => {
+      const firing = instance.alarm();
+      await firstPollStarted;
+      await instance.setInterestForTesting(Date.now() - 1);
+      releaseFirstPoll?.();
+      await firing;
+    });
+
+    expect(pollOnce).toHaveBeenCalledTimes(1);
+    const after = await runInDurableObject<ClientSessionDO, DebugState>(stub, (instance) => instance.getDebugStateForTesting());
+    expect(after.pollCursor).toBe("1");
+    const idleWaitMs = after.health.nextPollAt! - Date.now();
+    expect(idleWaitMs).toBeGreaterThan(50_000);
+    expect(idleWaitMs).toBeLessThan(90_000);
+  });
+
   it("refreshes WeChat presence between idle polls without issuing an early poll", async () => {
     await seedClient();
     const stub = stubFor(clientId);

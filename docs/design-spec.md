@@ -336,7 +336,10 @@ client hot for ten minutes from that event, then it moves directly to the
 one-minute idle tier. This is gateway polling policy only: it does not extend
 WeChat's iLink reply-context validity or outbound-send allowance. The longer
 hot residence increases polling/DO-duration cost after each interaction;
-measure that alongside T15.13's faster idle cadence in staging.
+measure that alongside T15.13's faster idle cadence in staging. A hot alarm
+firing rechecks the lease between its bounded long-poll cycles: a cycle already
+in flight may cross expiry, but the firing must not start another hot cycle
+after the lease has expired. It then rearms at the idle cadence.
 
 ## 5. Core domain model (platform-agnostic)
 
