@@ -63,9 +63,9 @@ remaining criteria.
   stage IP. The official FluffyChat v2.10.0 image was pulled by digest and
   started on loopback port 8081; existing services were not recreated.
 - The upstream image's default Nginx config lacks a fallback for direct SPA
-  routes, which would return 404,
-  so a small local Nginx config adds `index.html` fallback. Local `/` and
-  `/login` both returned 200; `/config.json` returned the stage homeserver.
+  routes, which would return 404, so a small local Nginx config adds an
+  `index.html` fallback. Local `/` and `/login` both returned 200;
+  `/config.json` returned the stage homeserver.
 - Caddy validation passed and HTTPS served the FluffyChat root and `/login`
   with a trusted certificate and 200 responses. The public config returned
   `matrix-stage.gtkrab.net`; the Matrix API accepted a CORS preflight from the
@@ -75,9 +75,13 @@ remaining criteria.
   certificate verification. On retry after DNS refreshed, ordinary DNS and
   HTTPS worked. The in-app browser rendered the FluffyChat landing page,
   preselected `matrix-stage.gtkrab.net`, and reached its Matrix ID/password
-  form; no browser console errors were reported. No credentials were entered.
-  Authenticated login, responsive layout across devices, E2EE device
-  verification, and cross-client encrypted-history recovery remain to test.
+  form; no browser console errors were reported. The agent did not enter
+  credentials.
+- The user subsequently reported signing in to FluffyChat with an existing
+  pilot account and chatting with another user. This validates basic account
+  reuse and message exchange by user report, but not media, offline catch-up,
+  responsive layout across devices, E2EE device verification, or cross-client
+  encrypted-history recovery.
 
 ## Acceptance before treating this as a messaging alternative
 
