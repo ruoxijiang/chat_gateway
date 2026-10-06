@@ -1,0 +1,4 @@
+secrets/
+synapse-data/
+*.bak
+__pycache__/

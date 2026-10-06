@@ -1,0 +1,26 @@
+{
+    auto_https disable_redirects
+}
+
+matrix-stage.gtkrab.net {
+    tls {
+        issuer acme {
+            disable_http_challenge
+        }
+    }
+
+    @matrix path /_matrix/* /_synapse/client/*
+    handle @matrix {
+        reverse_proxy 127.0.0.1:8008
+    }
+
+    handle /.well-known/matrix/client {
+        header Content-Type application/json
+        header Access-Control-Allow-Origin *
+        respond `{ "m.homeserver": { "base_url": "https://matrix-stage.gtkrab.net" } }` 200
+    }
+
+    handle {
+        respond "Not found" 404
+    }
+}

@@ -1,8 +1,11 @@
 # WR0 — self-hosted E2EE messenger research
 
-Date: 2026-10-06. Status: research, **not** an implementation or deployment
-decision. This is a separate product track on branch `WeChat-replace`; the
-existing Chat Gateway design spec and plan still govern the gateway.
+Date: 2026-10-06. Status: research recommendation selected for a **disposable
+pilot**, not a production adoption decision. See [WR1 pilot plan](pilot-plan.md)
+for the user's subsequently authorized VPS deployment and its unverified E2EE
+acceptance criteria. This is a separate product track on branch
+`WeChat-replace`; the existing Chat Gateway design spec and plan still govern
+the gateway.
 
 ## Product brief and boundary
 
