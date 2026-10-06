@@ -2166,8 +2166,11 @@ route, or client-side authorization decision.
   any production promotion. No WeChat reply-context or send allowance is
   claimed to change.
 - **Depends on:** T3.3, T15.7.
-- **Status (2026-10-06):** Local implementation and focused/full automated
-  checks pass. Staging measurement and production promotion remain open.
+- **Status (2026-10-06):** Reviewed implementation is deployed to staging;
+  the 971-test suite, type checks, lint, and contract/documentation drift checks
+  pass. Live idle-latency and duration/cost measurement, then any production
+  promotion decision, remain open. See
+  `docs/reviews/2026-10-06-t15-13-14-polling-release-review.md`.
 
 ### T15.14 [BUILD] Ten-minute active-interaction polling lease
 - **Correction (2026-10-06):** T15.7's five-minute lease and T15.13's retained
@@ -2190,9 +2193,12 @@ route, or client-side authorization decision.
   hot-to-idle timing and Worker duration/cost together with T15.13 before any
   production promotion. Do not claim this renews iLink reply context.
 - **Depends on:** T15.7, T15.13.
-- **Status (2026-10-06):** Local implementation, 970-test suite, type checks,
-  and lint pass. Staging timing/cost observation and production promotion
-  remain open.
+- **Status (2026-10-06):** Reviewed implementation, including the hot-batch
+  expiry regression fix, is deployed to staging. The 971-test suite, type
+  checks, lint, and contract/documentation drift checks pass. Staging
+  hot-to-idle timing and duration/cost observation, then any production
+  promotion decision, remain open. See
+  `docs/reviews/2026-10-06-t15-13-14-polling-release-review.md`.
 
 ---
 
