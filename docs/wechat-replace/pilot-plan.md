@@ -70,10 +70,13 @@ remaining criteria.
   with a trusted certificate and 200 responses. The public config returned
   `matrix-stage.gtkrab.net`; the Matrix API accepted a CORS preflight from the
   FluffyChat origin. Element and Matrix endpoints continued returning 200.
-- The local macOS resolver still held an NXDOMAIN result immediately after the
-  DNS change, so an interactive browser smoke test was not completed during
-  rollout. Public HTTPS checks used the known VPS IP with normal hostname/SNI
-  and certificate verification. Login, responsive layout, E2EE device
+- The local macOS resolver initially held an NXDOMAIN result, so the first
+  public HTTPS checks used the known VPS IP with normal hostname/SNI and
+  certificate verification. On retry after DNS refreshed, ordinary DNS and
+  HTTPS worked. The in-app browser rendered the FluffyChat landing page,
+  preselected `matrix-stage.gtkrab.net`, and reached its Matrix ID/password
+  form; no browser console errors were reported. No credentials were entered.
+  Authenticated login, responsive layout across devices, E2EE device
   verification, and cross-client encrypted-history recovery remain to test.
 
 ## Acceptance before treating this as a messaging alternative
