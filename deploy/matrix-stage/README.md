@@ -8,12 +8,18 @@ data must stay on that VPS or in encrypted backups, never in Git.
 
 The deployed public URLs are:
 
-- Web login: <https://chat-stage.gtkrab.net/>
+- Desktop-oriented Element Web: <https://chat-stage.gtkrab.net/>
+- Mobile-friendly FluffyChat Web: <https://fluffy-stage.gtkrab.net/>
 - Matrix client API: <https://matrix-stage.gtkrab.net/>
 
-The Compose services run PostgreSQL 16.15, Synapse v1.161.0, and Element Web
-v1.12.30. Caddy terminates HTTPS on the host. Only TCP 443 needs to be open to
-the public for this pilot; SSH should remain restricted to administrators.
+The Compose services run PostgreSQL 16.15, Synapse v1.161.0, Element Web
+v1.12.30, and FluffyChat Web v2.10.0 (pinned to the upstream image digest).
+Both web clients use the same Synapse accounts and rooms but have independent
+browser storage and device identities;
+signing in to FluffyChat adds a device that should be verified and included in
+encrypted-history recovery testing. Caddy terminates HTTPS on the host. Only
+TCP 443 needs to be open to the public for this pilot; SSH should remain
+restricted to administrators.
 
 ## Account provisioning
 
@@ -36,6 +42,7 @@ backup/recovery key and retain it separately from the account password.
 ssh matrix_server 'sudo docker compose --project-directory /opt/matrix-stage -f /opt/matrix-stage/compose.yaml ps'
 curl -fsS https://matrix-stage.gtkrab.net/_matrix/client/versions
 curl -fsS https://chat-stage.gtkrab.net/config.json
+curl -fsS https://fluffy-stage.gtkrab.net/config.json
 ```
 
 Synapse and PostgreSQL are intentionally not reachable directly from the
@@ -46,13 +53,19 @@ identifiers and IP addresses; handle them as sensitive.
 
 ## Changes, backups, and rollback
 
-Keep the two DNS names on separate origins. Validate a changed Caddyfile with
+Keep the three DNS names on separate origins. Validate a changed Caddyfile with
 `caddy validate` before reloading. Change pinned image tags deliberately and
 take a recoverable backup before upgrades. The minimum consistent backup set
 is PostgreSQL plus `/opt/matrix-stage/synapse-data` (including the signing key
 and media) and the VPS-local secrets. An independent, encrypted offsite backup
 and restore drill are still required before this is more than a pilot. A
 Lightsail snapshot alone is not evidence that a live database restore works.
+
+To roll back only FluffyChat, first restore
+`/etc/caddy/Caddyfile.before-fluffychat` and reload Caddy, then stop the
+`fluffychat` Compose service. The previous Compose definition is saved as
+`/opt/matrix-stage/compose.yaml.before-fluffychat`. Neither action touches
+Synapse, PostgreSQL, Element, or Matrix account data.
 
 To stop the pilot without deleting data, run `sudo docker compose
 --project-directory /opt/matrix-stage -f /opt/matrix-stage/compose.yaml down`

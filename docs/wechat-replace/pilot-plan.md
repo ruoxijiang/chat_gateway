@@ -4,22 +4,29 @@ Date: 2026-10-06. Status: **infrastructure deployed; human E2EE acceptance pendi
 This is an independent product experiment, not a Chat Gateway adapter or a
 production launch. The user authorized use of the existing `matrix_server`
 Lightsail VPS and the `matrix-stage.gtkrab.net` identity; the separate
-`chat-stage.gtkrab.net` name is for Element Web. Both currently resolve to the
-same VPS, but the app and homeserver have distinct browser origins.
+`chat-stage.gtkrab.net` name is for Element Web. A second web client,
+FluffyChat, uses `fluffy-stage.gtkrab.net`. These names point to the same VPS,
+but each web client and the homeserver have distinct browser origins.
 
 ## Scope and architecture
 
 - Ubuntu 24.04 VPS, 2 vCPU, 3.8 GiB RAM, 80 GB disk.
 - Caddy on host terminates HTTPS on TCP 443 using TLS-ALPN-01, since TCP 80 is
   not open. `matrix-stage.gtkrab.net` proxies only Matrix client endpoints to
-  Synapse. `chat-stage.gtkrab.net` serves Element Web. No federation listener
-  or public admin route is exposed; services publish only loopback ports.
-- Synapse v1.161.0, PostgreSQL 16.15, and Element Web v1.12.30 run via Compose.
+  Synapse. `chat-stage.gtkrab.net` serves Element Web and
+  `fluffy-stage.gtkrab.net` serves FluffyChat Web. No federation listener or
+  public admin route is exposed; services publish only loopback ports.
+- Synapse v1.161.0, PostgreSQL 16.15, Element Web v1.12.30, and FluffyChat Web
+  v2.10.0 run via Compose. FluffyChat is a parallel client, not a replacement;
+  both use the same Matrix accounts and rooms. Its web configuration sets the
+  pilot homeserver as the default.
   PostgreSQL and Synapse data persist on the VPS. Secrets and the signing key
   remain on the VPS, outside Git.
 - Administrator-created password accounts only. Public signup and guest access
-  are disabled. Element hides registration, public-room creation, calls, and
-  identity-server features for this pilot.
+  are disabled at Synapse. Element hides registration, public-room creation,
+  calls, and identity-server features for this pilot. FluffyChat may display
+  UI for features the server does not offer; the server-side policy remains
+  authoritative.
 - New locally created rooms default to E2EE (`all`). This is a default, **not
   a proved mandatory-encryption policy** for arbitrary Matrix clients. The
   server still sees account, device, room, timing, and traffic metadata.
@@ -43,6 +50,31 @@ Deployable configuration and operator commands live in
   config reported PostgreSQL, public signup disabled, and `all` for the local
   room encryption default.
 - No pilot user accounts, conversations, or media delivery were tested yet.
+
+The user subsequently reported successful two-account chatting in Element;
+E2EE verification, recovery, media, and offline catch-up have not been
+independently verified. FluffyChat deployment and its browser checks are
+tracked separately in this pilot rather than treated as acceptance of those
+remaining criteria.
+
+## Parallel FluffyChat Web rollout, 2026-10-06
+
+- The user added `fluffy-stage.gtkrab.net` DNS. The VPS resolver returned the
+  stage IP. The official FluffyChat v2.10.0 image was pulled by digest and
+  started on loopback port 8081; existing services were not recreated.
+- The upstream image's default Nginx config lacks a fallback for direct SPA
+  routes, which would return 404,
+  so a small local Nginx config adds `index.html` fallback. Local `/` and
+  `/login` both returned 200; `/config.json` returned the stage homeserver.
+- Caddy validation passed and HTTPS served the FluffyChat root and `/login`
+  with a trusted certificate and 200 responses. The public config returned
+  `matrix-stage.gtkrab.net`; the Matrix API accepted a CORS preflight from the
+  FluffyChat origin. Element and Matrix endpoints continued returning 200.
+- The local macOS resolver still held an NXDOMAIN result immediately after the
+  DNS change, so an interactive browser smoke test was not completed during
+  rollout. Public HTTPS checks used the known VPS IP with normal hostname/SNI
+  and certificate verification. Login, responsive layout, E2EE device
+  verification, and cross-client encrypted-history recovery remain to test.
 
 ## Acceptance before treating this as a messaging alternative
 

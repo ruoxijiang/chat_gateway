@@ -39,5 +39,14 @@ services:
     ports:
       - 127.0.0.1:8080:80
 
+  fluffychat:
+    image: ghcr.io/krille-chan/fluffychat:v2.10.0@sha256:619b53975e665d0f82e23c34dfea0073a212c1f171fb9c2193b6533180f7f008
+    restart: unless-stopped
+    volumes:
+      - ./fluffychat-config.json:/usr/share/nginx/html/config.json:ro
+      - ./fluffychat-nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    ports:
+      - 127.0.0.1:8081:80
+
 volumes:
   postgres-data:
