@@ -2169,6 +2169,29 @@ route, or client-side authorization decision.
 - **Status (2026-10-06):** Local implementation and focused/full automated
   checks pass. Staging measurement and production promotion remain open.
 
+### T15.14 [BUILD] Ten-minute active-interaction polling lease
+- **Correction (2026-10-06):** T15.7's five-minute lease and T15.13's retained
+  five-minute lease were the previously shipped and locally implemented
+  values, respectively. The user requested ten minutes before the revised
+  two-tier cadence was deployed. The hot polling interval itself remains 35s;
+  only the duration since the last accepted interaction changes.
+- **Tests first:** pin the activity lease at 600,000ms. API and DO tests prove
+  successful outbound delivery and accepted inbound queueing register or renew
+  that lease; rejected/duplicate sends and inbound queue failures still do not
+  extend it. The pure scheduler remains hot just before expiry and idle at
+  expiry. An attached webhook remains hot independently of the lease.
+- **Implementation:** change the shared activity-TTL constant, used by inline
+  sends, delivered retries, and accepted inbound events. Update active design
+  documentation and comments. Do not change the separate pairing TTL, health
+  persistence interval, presence refresh interval, or failure backoff.
+- **Done when:** local tests and type checks pass; staging checks actual
+  hot-to-idle timing and Worker duration/cost together with T15.13 before any
+  production promotion. Do not claim this renews iLink reply context.
+- **Depends on:** T15.7, T15.13.
+- **Status (2026-10-06):** Local implementation, 970-test suite, type checks,
+  and lint pass. Staging timing/cost observation and production promotion
+  remain open.
+
 ---
 
 ## 5. Sequencing summary

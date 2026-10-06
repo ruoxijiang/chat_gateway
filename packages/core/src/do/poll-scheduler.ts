@@ -28,8 +28,8 @@ export const MAX_BACKOFF_CADENCE_MS = 300_000;
 /** The bounded reply window renewed by an accepted gateway/user interaction.
  * It is deliberately longer than a single hot long-poll so an ordinary human
  * reply has time to arrive, but expires without a permanent high-cadence
- * client. See design-spec §4.2, correction T15.7. */
-export const ACTIVE_INTERACTION_TTL_MS = 5 * 60_000;
+ * client. See design-spec §4.2, corrections T15.7 and T15.14. */
+export const ACTIVE_INTERACTION_TTL_MS = 10 * 60_000;
 
 /** `2^min(consecutiveFailures, this)` backoff multiplier cap. */
 export const BACKOFF_MAX_EXPONENT = 5;

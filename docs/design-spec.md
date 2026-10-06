@@ -312,21 +312,31 @@ eviction, not of eviction being free.
 interest.** The original T3.3 wording correctly left every transient REST/MCP
 interest source unwired, which made a normally interactive WeChat reply wait
 for the then-idle five-minute poll even immediately after the gateway had sent a
-message. A successful `POST /v1/conversations/{id}/messages` now registers a
-five-minute interest lease on that conversation's owning client. A successfully
+message. A successful `POST /v1/conversations/{id}/messages` now registers an
+interest lease on that conversation's owning client. A successfully
 accepted inbound platform message renews that same lease after it is safely
 handed to the inbound queue. Each renewal wakes an idle client immediately and
 makes it hot; either side sending another accepted message overwrites the
-expiry with five minutes from that activity. Thus an active user↔gateway/MCP
+expiry with the configured activity window from that event. Thus an active user↔gateway/MCP
 back-and-forth remains at the ~35-second WeChat long-poll cadence without
 turning every connected client into an always-on poller. A replayed idempotency
 key, a rejected/failed outbound send, and an inbound message that cannot be
-accepted by the queue do not renew the lease. Five minutes after the last
+accepted by the queue do not renew the lease. After the last
 accepted interaction, the client returns to the idle cadence (historically
 through a two-minute warm grace). This is an optimization only: an
 interest-registration failure must not retract an already accepted outbound or
 inbound message, or weaken its idempotency/result contract. T15.13 makes this
 cooldown directly enter 1-minute idle polling.
+
+**Correction (T15.14, 2026-10-06) — longer activity window.** The T15.7 lease
+was originally five minutes. The user requested ten minutes so ordinary gaps
+in an active WeChat/MCP exchange do not cool the client so quickly. A fresh
+accepted inbound or successfully delivered outbound message now keeps the
+client hot for ten minutes from that event, then it moves directly to the
+one-minute idle tier. This is gateway polling policy only: it does not extend
+WeChat's iLink reply-context validity or outbound-send allowance. The longer
+hot residence increases polling/DO-duration cost after each interaction;
+measure that alongside T15.13's faster idle cadence in staging.
 
 ## 5. Core domain model (platform-agnostic)
 

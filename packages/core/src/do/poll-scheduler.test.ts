@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  ACTIVE_INTERACTION_TTL_MS,
   BACKOFF_MAX_EXPONENT,
   HOT_CADENCE_MS,
   HOT_CEILING_MS,
@@ -11,6 +12,13 @@ import {
 const NOW = 1_000_000_000_000;
 const NO_FAILURES = { consecutiveFailures: 0 };
 const NO_INTEREST = { expiresAt: null };
+
+it("T15.14 keeps accepted interaction interest hot for ten minutes, then returns to idle", () => {
+  expect(ACTIVE_INTERACTION_TTL_MS).toBe(10 * 60_000);
+  const expiresAt = NOW + ACTIVE_INTERACTION_TTL_MS;
+  expect(nextPollPlan(NO_FAILURES, expiresAt - 1, { expiresAt }).tier).toBe("hot");
+  expect(nextPollPlan(NO_FAILURES, expiresAt, { expiresAt }).tier).toBe("idle");
+});
 
 describe("nextPollPlan — tier selection (design-spec §4.2 two-tier ladder)", () => {
   it("is idle when interest was never registered", () => {

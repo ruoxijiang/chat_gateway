@@ -909,7 +909,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
       // An inbound message that has reached the durable queue represents an
       // active user↔gateway conversation. Renew only after queue acceptance:
       // when the enqueue fails, the upstream cursor must remain retryable and
-      // we must not bill a five-minute hot window for work we did not accept.
+      // we must not bill a ten-minute hot window for work we did not accept.
       // This is best-effort after acceptance: a storage/alarm failure must
       // not make the pull adapter replay an event the queue already owns.
       try {
