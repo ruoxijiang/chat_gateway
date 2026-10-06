@@ -20,7 +20,7 @@ const connectedClient = {
   consecutive_failures: 0,
   last_error_code: null,
   health_updated_at: 1_775_680_010_000,
-  poll_tier: "warm",
+  poll_tier: "idle",
   capabilities: { roster: false, history: false, typing: true },
   pairing_session_id: null,
   created_at: 1_775_670_000_000,
@@ -40,7 +40,7 @@ describe("T10.1 dashboard view", () => {
         status: "Connected",
         statusTone: "connected",
         health: "Healthy — last poll succeeded",
-        pollTier: "Warm polling",
+        pollTier: "Idle polling",
       }),
     ]);
   });

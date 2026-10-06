@@ -7,7 +7,7 @@ const STATUS_LABELS = {
   needs_reauth: "Needs reauthentication",
 };
 
-const POLL_TIER_LABELS = { hot: "Active polling", warm: "Warm polling", idle: "Idle polling" };
+const POLL_TIER_LABELS = { hot: "Active polling", idle: "Idle polling" };
 
 function healthLabel(client) {
   if (client.consecutive_failures > 0) {

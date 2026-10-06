@@ -2143,6 +2143,32 @@ route, or client-side authorization decision.
   reconnect to refresh a cached tool schema. Independent review remains
   pending; pre-deployment DLQ records cannot recover discarded `errmsg`.
 
+### T15.13 [BUILD] Two-tier WeChat polling with one-minute idle cadence
+- **Correction (2026-10-06):** T3.3's three-tier ladder and T15.7's warm/idle
+  cooldown describe the previously shipped 35s hot → 60s warm → 5-minute idle
+  behavior. The warm tier existed only to soften that large latency jump. With
+  idle shortened to 60s, it is behaviorally redundant; the current design is
+  35s hot while interest is live, then 60s idle. Historical S0.3/T3.3 results
+  are not a cost validation of this new cadence.
+- **Tests first:** scheduler boundaries prove expiry goes directly to idle;
+  healthy idle clients re-arm at 60s; transient interest and durable webhook
+  interest still wake or hold hot; failed polls still back off to the separate
+  5-minute ceiling. REST/MCP/UI contract tests accept only `hot` and `idle`.
+- **Implementation:** remove the warm tier from the scheduler and public health
+  shape, set healthy idle cadence to 60s, retain hot cadence at 35s and the
+  five-minute active-interaction lease. Preserve 300s as a distinct failure
+  backoff ceiling. Align the OpenAPI-generated type, MCP output schema,
+  dashboard mapping, and current design documentation. Do not rewrite old
+  measurement records as though the revised cadence was tested then. To avoid
+  a transient MCP output-schema mismatch, deploy API before MCP, then UI.
+- **Done when:** tests, type checks, and current contract checks pass locally;
+  staging measures actual idle inbound latency and Worker duration/cost before
+  any production promotion. No WeChat reply-context or send allowance is
+  claimed to change.
+- **Depends on:** T3.3, T15.7.
+- **Status (2026-10-06):** Local implementation and focused/full automated
+  checks pass. Staging measurement and production promotion remain open.
+
 ---
 
 ## 5. Sequencing summary

@@ -4,8 +4,7 @@ import {
   HOT_CADENCE_MS,
   HOT_CEILING_MS,
   IDLE_CADENCE_MS,
-  WARM_CADENCE_MS,
-  WARM_GRACE_MS,
+  MAX_BACKOFF_CADENCE_MS,
   nextPollPlan,
 } from "./poll-scheduler.js";
 
@@ -13,7 +12,7 @@ const NOW = 1_000_000_000_000;
 const NO_FAILURES = { consecutiveFailures: 0 };
 const NO_INTEREST = { expiresAt: null };
 
-describe("nextPollPlan — tier selection (design-spec §4.2 ladder)", () => {
+describe("nextPollPlan — tier selection (design-spec §4.2 two-tier ladder)", () => {
   it("is idle when interest was never registered", () => {
     const plan = nextPollPlan(NO_FAILURES, NOW, NO_INTEREST);
     expect(plan.tier).toBe("idle");
@@ -30,23 +29,18 @@ describe("nextPollPlan — tier selection (design-spec §4.2 ladder)", () => {
   it("hot is inclusive at the boundary the instant before expiry, and expired means expired", () => {
     expect(nextPollPlan(NO_FAILURES, NOW, { expiresAt: NOW + 1 }).tier).toBe("hot");
     // now === expiresAt is no longer "not yet expired".
-    expect(nextPollPlan(NO_FAILURES, NOW, { expiresAt: NOW }).tier).not.toBe("hot");
+    expect(nextPollPlan(NO_FAILURES, NOW, { expiresAt: NOW }).tier).toBe("idle");
   });
 
-  it("drops to warm immediately after interest expires", () => {
+  it("drops directly to one-minute idle immediately after interest expires", () => {
     const plan = nextPollPlan(NO_FAILURES, NOW, { expiresAt: NOW - 1 });
-    expect(plan.tier).toBe("warm");
-    expect(plan.cadenceMs).toBe(WARM_CADENCE_MS);
+    expect(plan.tier).toBe("idle");
+    expect(plan.cadenceMs).toBe(60_000);
     expect(plan.cyclesThisFiring).toBe(1);
   });
 
-  it("stays warm right up to the edge of the grace window", () => {
-    const plan = nextPollPlan(NO_FAILURES, NOW, { expiresAt: NOW - WARM_GRACE_MS + 1 });
-    expect(plan.tier).toBe("warm");
-  });
-
-  it("drops to idle once the warm grace window has fully elapsed", () => {
-    const plan = nextPollPlan(NO_FAILURES, NOW, { expiresAt: NOW - WARM_GRACE_MS });
+  it("does not retain a grace tier after interest expires", () => {
+    const plan = nextPollPlan(NO_FAILURES, NOW, { expiresAt: NOW - 1_000 });
     expect(plan.tier).toBe("idle");
     expect(plan.cadenceMs).toBe(IDLE_CADENCE_MS);
   });
@@ -68,7 +62,7 @@ describe("nextPollPlan — bounded cycle count (design-spec §4.1 rule 2)", () =
     expect(plan.cyclesThisFiring * plan.cadenceMs).toBeLessThanOrEqual(HOT_CEILING_MS);
   });
 
-  it("warm and idle tiers run exactly one cycle per firing", () => {
+  it("idle tier runs exactly one cycle per firing", () => {
     expect(nextPollPlan(NO_FAILURES, NOW, { expiresAt: NOW - 1 }).cyclesThisFiring).toBe(1);
     expect(nextPollPlan(NO_FAILURES, NOW, NO_INTEREST).cyclesThisFiring).toBe(1);
   });
@@ -93,9 +87,10 @@ describe("nextPollPlan — backoff after consecutive failures", () => {
     expect(beyondCap).toBe(atCap);
   });
 
-  it("never backs off past the idle cadence, however many failures", () => {
+  it("backs off independently of the healthy idle cadence, up to five minutes", () => {
     const plan = nextPollPlan({ consecutiveFailures: 100 }, NOW, { expiresAt: NOW + 1 });
-    expect(plan.cadenceMs).toBeLessThanOrEqual(IDLE_CADENCE_MS);
+    expect(plan.cadenceMs).toBe(MAX_BACKOFF_CADENCE_MS);
+    expect(plan.cadenceMs).toBeGreaterThan(IDLE_CADENCE_MS);
   });
 
   it("forces single-cycle-per-firing during backoff even in the hot tier — never a tight loop hammering a failing platform", () => {
@@ -107,7 +102,7 @@ describe("nextPollPlan — backoff after consecutive failures", () => {
   it("backoff still respects which tier is active — a failing idle client does not suddenly poll at hot cadence", () => {
     const plan = nextPollPlan({ consecutiveFailures: 1 }, NOW, NO_INTEREST);
     expect(plan.tier).toBe("idle");
-    expect(plan.cadenceMs).toBeGreaterThanOrEqual(IDLE_CADENCE_MS);
+    expect(plan.cadenceMs).toBe(IDLE_CADENCE_MS * 2);
   });
 });
 

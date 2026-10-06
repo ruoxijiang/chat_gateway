@@ -255,8 +255,9 @@ This is high enough to shape the design, not just a footnote:
 
 - Poll continuously only for clients with something actually listening
   (an attached webhook subscriber, an open MCP/REST session recently
-  active). Idle clients drop to a longer alarm interval (e.g. every few
-  minutes) and accept the latency tradeoff.
+  active). Idle clients use a longer alarm interval and accept the latency
+  tradeoff; T15.13 shortens that interval to one minute, subject to staging
+  cost measurement before production promotion.
 - Revisit "one DO per client, always-on" as the default before phase-1
   ships wide — it may need to be "one DO per client, alarm cadence
   scaled to demand" from day one rather than as a later optimization.
@@ -268,7 +269,7 @@ continuous ~35s-cadence polling landed within 1.02x–1.05x of this section's
 cadence is mandatory" branch. This section previously said only "e.g. every
 few minutes" for idle cadence; T3.3 needs actual numbers to implement
 against, so this fills them in as a concrete ladder rather than an
-illustrative range. Three tiers, keyed off an **interest** registration (a
+illustrative range. The current two tiers are keyed off an **interest** registration (a
 TTL in DO storage, refreshed by whatever external signal is listening — an
 attached webhook subscriber or an open MCP/REST session, T6.2's job to wire;
 T3.3 only builds the storage/decision mechanism, deliberately unwired to any
@@ -277,20 +278,25 @@ real signal source until T6.2 exists):
 | Tier | When | Cadence | Cycles per alarm firing |
 |---|---|---|---|
 | **hot** | interest TTL not yet expired | 35,000ms (matches WeChat's own long-poll timeout, S0.3 — polling faster than the platform's own blocking call is impossible; slower defeats "hot") | bounded, up to a 240,000ms (4 min) ceiling per firing — `floor(240000 / cadenceMs)` — the one ceiling value S0.3 actually measured cost and eviction behavior against, not the plan's untested "~15 minutes" illustrative figure |
-| **warm** | interest expired within the last 120,000ms (2 min grace) | 60,000ms, single cycle per firing | 1 |
-| **idle** | interest never registered, or expired more than 2 min ago | 300,000ms (5 min — a concrete instance of this section's original "e.g. every few minutes"), single cycle per firing | 1 |
+| **idle** | no live interest lease | 60,000ms (1 min), single cycle per firing | 1 |
 
-**warm** is new in this ladder, not named in the plan's "hot/warm/idle" text
-before this addition existed to give it a definition: without it, a client
-whose interest TTL merely blinks (e.g. one MCP session ending moments before
-another begins) would cliff straight from 35s to 5-minute cadence and back,
-which is exactly the thrash this design otherwise exists to avoid.
+**Correction (T15.13, 2026-10-06) — two-tier polling.** T3.3 originally used a
+two-minute warm grace at 60s between 35s hot and 5-minute idle polling. Its
+purpose was to avoid a large latency cliff when a short-lived interest lease
+ended. With the user-requested one-minute idle cadence, warm and idle would
+poll at the same frequency, so the grace tier adds state without changing
+behavior. An expired lease now moves directly to idle. This increases quiet
+client poll frequency by up to roughly fivefold; verify actual latency and
+duration cost in staging before production promotion. The historical S0.3 and
+T3.3 measurements remain measurements of the earlier ladder, not evidence
+that the revised idle cost has been measured.
 
 **Backoff.** `consecutiveFailures > 0` multiplies the tier's cadence by
-`2^min(consecutiveFailures, 5)`, capped at the idle cadence (300,000ms), and
+`2^min(consecutiveFailures, 5)`, capped separately at 300,000ms, and
 forces single-cycle-per-firing regardless of tier — a failing platform gets
 progressively less-frequent single pokes, never a tight bounded loop hammering
-it repeatedly within one firing.
+it repeatedly within one firing. The old 5-minute idle value remains the
+failure-backoff ceiling even though healthy idle polling is now 1 minute.
 
 **Eviction-recovery gap, budgeted not assumed free.** S0.3 measured 55–80s of
 extra latency (6 samples, 3 independent real eviction events) every time a
@@ -305,7 +311,7 @@ eviction, not of eviction being free.
 **Correction (T15.7, 2026-09-06) — active-conversation reply-window
 interest.** The original T3.3 wording correctly left every transient REST/MCP
 interest source unwired, which made a normally interactive WeChat reply wait
-for the idle five-minute poll even immediately after the gateway had sent a
+for the then-idle five-minute poll even immediately after the gateway had sent a
 message. A successful `POST /v1/conversations/{id}/messages` now registers a
 five-minute interest lease on that conversation's owning client. A successfully
 accepted inbound platform message renews that same lease after it is safely
@@ -316,10 +322,11 @@ back-and-forth remains at the ~35-second WeChat long-poll cadence without
 turning every connected client into an always-on poller. A replayed idempotency
 key, a rejected/failed outbound send, and an inbound message that cannot be
 accepted by the queue do not renew the lease. Five minutes after the last
-accepted interaction, the client falls through the existing 2-minute warm
-grace and then idle cadence. This is an optimization only: an
+accepted interaction, the client returns to the idle cadence (historically
+through a two-minute warm grace). This is an optimization only: an
 interest-registration failure must not retract an already accepted outbound or
-inbound message, or weaken its idempotency/result contract.
+inbound message, or weaken its idempotency/result contract. T15.13 makes this
+cooldown directly enter 1-minute idle polling.
 
 ## 5. Core domain model (platform-agnostic)
 

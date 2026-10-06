@@ -49,7 +49,8 @@ describe("T6.2 webhook subscription interest wiring", () => {
     const idle = await stub.getHealth({ clientId });
     expect(idle).toMatchObject({ ok: true, health: { pollTier: "idle" } });
     if (!idle.ok) throw new Error("unreachable");
-    expect(idle.health.nextPollAt! - Date.now()).toBeGreaterThan(60_000);
+    expect(idle.health.nextPollAt! - Date.now()).toBeGreaterThan(50_000);
+    expect(idle.health.nextPollAt! - Date.now()).toBeLessThan(90_000);
   });
 
   it("records attachment interest on a cold client so its first connect is already hot", async () => {
@@ -85,12 +86,12 @@ describe("T6.2 webhook subscription interest wiring", () => {
     const recovered = await stub.getHealth({ clientId });
     expect(recovered).toMatchObject({ ok: true, health: { pollTier: "idle" } });
     if (!recovered.ok) throw new Error("unreachable");
-    expect(recovered.health.nextPollAt! - Date.now()).toBeGreaterThan(60_000);
+    expect(recovered.health.nextPollAt! - Date.now()).toBeGreaterThan(50_000);
     await runDurableObjectAlarm(stub);
     const rearmed = await stub.getHealth({ clientId });
     expect(rearmed).toMatchObject({ ok: true, health: { pollTier: "idle" } });
     if (!rearmed.ok) throw new Error("unreachable");
-    expect(rearmed.health.nextPollAt! - Date.now()).toBeGreaterThan(60_000);
+    expect(rearmed.health.nextPollAt! - Date.now()).toBeGreaterThan(50_000);
   });
 
   it("recovers a lost attach fan-out onto hot cadence", async () => {

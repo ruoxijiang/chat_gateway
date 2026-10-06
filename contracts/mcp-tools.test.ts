@@ -42,11 +42,16 @@ import {
   MCP_DISCOVERABLE_SCOPES,
   TOOLS,
   MCP_SURFACE_EXCLUSIONS,
+  CLIENT_SCHEMA,
   type JsonSchemaObject,
   type McpToolDefinition,
 } from "./mcp-tools.js";
 
 const OPENAPI_PATH = fileURLToPath(new URL("./openapi.yaml", import.meta.url));
+
+it("T15.13 exposes only hot and idle polling tiers to MCP clients", () => {
+  expect(CLIENT_SCHEMA.properties.poll_tier.enum).toEqual(["hot", "idle"]);
+});
 
 // ---------------------------------------------------------------------------
 // 1. Schema well-formedness, walked as plain JSON (post-JSON.stringify/

@@ -348,7 +348,7 @@ export const CLIENT_SCHEMA = {
     consecutive_failures: { type: "integer", minimum: 0 },
     last_error_code: { type: ["string", "null"] },
     health_updated_at: { type: ["integer", "null"], format: "int64" },
-    poll_tier: { type: "string", enum: ["hot", "warm", "idle"] },
+    poll_tier: { type: "string", enum: ["hot", "idle"] },
     capabilities: {
       type: "object",
       additionalProperties: false,

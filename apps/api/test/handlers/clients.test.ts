@@ -39,7 +39,7 @@ interface ClientBody {
   consecutive_failures: number;
   last_error_code: string | null;
   health_updated_at: number | null;
-  poll_tier: "hot" | "warm" | "idle";
+  poll_tier: "hot" | "idle";
   capabilities: { roster: boolean; history: boolean; typing: boolean };
   pairing_session_id: string | null;
   created_at: number;

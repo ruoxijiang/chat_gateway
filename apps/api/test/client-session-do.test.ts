@@ -2153,7 +2153,7 @@ describe("alarm() — demand-scaled poll loop (T3.3, design-spec §4.1/§4.2)", 
     expect(backoffMs).toBeGreaterThan(35_000);
   });
 
-  it("a client with neither interest nor inbound activity stays on idle cadence — a quiet firing re-arms minutes out, not seconds", async () => {
+  it("a client with neither interest nor inbound activity stays on one-minute idle cadence", async () => {
     await seedClient();
     const stub = stubFor(clientId);
     const adapter = new MockAdapter();
@@ -2171,7 +2171,8 @@ describe("alarm() — demand-scaled poll loop (T3.3, design-spec §4.1/§4.2)", 
     expect(after.pollCursor).toBe("1");
     expect(after.health.lastSuccessfulPollAt).not.toBeNull(); // one quiet cycle ran
     const cadenceMs = after.health.nextPollAt! - Date.now();
-    expect(cadenceMs).toBeGreaterThan(60_000); // idle (5 min), not hot (35s) or warm (60s)
+    expect(cadenceMs).toBeGreaterThan(50_000); // idle (~60s), not hot (~35s)
+    expect(cadenceMs).toBeLessThan(90_000);
   });
 
   it("connecting arms an alarm (idle cadence by default — no free immediate hot poll bypassing the ladder)", async () => {
@@ -2205,7 +2206,7 @@ describe("registerInterest (T3.3, design-spec §4.2)", () => {
     const stub = stubFor(clientId);
     await injectMockAdapter(stub);
     await stub.connectClient({ clientId, reason: "user_request" });
-    // Drain the alarm connectClient() itself armed (idle cadence, minutes
+    // Drain the alarm connectClient() itself armed (idle cadence, one minute
     // out) — deterministic since it isn't due yet, nothing else can have
     // raced it.
     await runDurableObjectAlarm(stub);
@@ -2227,7 +2228,7 @@ describe("registerInterest (T3.3, design-spec §4.2)", () => {
     await runDurableObjectAlarm(stub); // drain the idle-cadence arm from connectClient(), deterministic (not yet due)
 
     const before = await runInDurableObject<ClientSessionDO, DebugState>(stub, (instance) => instance.getDebugStateForTesting());
-    expect(before.health.nextPollAt! - Date.now()).toBeGreaterThan(60_000); // idle, minutes out
+    expect(before.health.nextPollAt! - Date.now()).toBeGreaterThan(50_000); // idle, about a minute out
 
     const result = await stub.registerInterest({ clientId, ttlMs: 60_000 });
     expect(result.ok).toBe(true);

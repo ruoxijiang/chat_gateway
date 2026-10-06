@@ -536,7 +536,7 @@ export interface ClientHealth {
   /** The currently effective §4.2 demand tier. Unlike `nextPollAt`, this
    * describes the policy decision itself, so operators can distinguish a
    * deliberate idle cadence from an unexpectedly quiet client. */
-  pollTier: "hot" | "warm" | "idle";
+  pollTier: "hot" | "idle";
   incarnation: number;
   /** When `status === 'needs_reauth'`: the end of the reference client's
    *  one-hour all-calls pause (§11). Null otherwise. Present here because

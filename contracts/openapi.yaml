@@ -1897,9 +1897,9 @@ components:
       description: >-
         The currently effective §4.2 polling cadence selected by the owning
         Durable Object. `hot` means an attached webhook subscription or a
-        live short-term interest lease; `warm` is its grace period; `idle`
-        is the cost-saving default when nobody is listening.
-      enum: [hot, warm, idle]
+        live short-term interest lease; `idle` is the one-minute default when
+        nobody is listening.
+      enum: [hot, idle]
 
     ClientCapabilities:
       type: object

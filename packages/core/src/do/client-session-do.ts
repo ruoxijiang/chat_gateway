@@ -277,7 +277,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
    * (T3.3). */
   private pollCursor: string | null = null;
   /** T3.3: design-spec §4.2's interest TTL — `registerInterest()`'s only
-   * effect. `null` = no active registration (idle/warm tier applies). */
+   * effect. `null` = no active registration (idle tier applies). */
   private interestExpiresAt: number | null = null;
 
   /** Monotonically advances only when a connected client's interaction
@@ -491,7 +491,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
    * RPC — an alarm armed at `Date.now()` fires almost immediately via
    * Miniflare's own background alarm delivery, racing any test that wants
    * to control exactly when `alarm()` runs via `runDurableObjectAlarm()`).
-   * Lets a test select the hot/warm/idle tier deterministically. */
+   * Lets a test select the hot/idle tier deterministically. */
   async setInterestForTesting(expiresAt: number | null): Promise<void> {
     await this.ready;
     this.interestExpiresAt = expiresAt;
@@ -568,7 +568,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     const now = Date.now();
     this.interestExpiresAt = now + ttlMs;
     await this.ctx.storage.put("interestExpiresAt", this.interestExpiresAt);
-    // Wake a currently-idle/warm client onto hot cadence right away rather
+    // Wake a currently-idle client onto hot cadence right away rather
     // than waiting out whatever (possibly multi-minute) alarm is already
     // armed. A no-op if the client isn't connected — setStatus() owns
     // arming/cancelling the alarm for that case.
@@ -576,7 +576,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
       // A WeChat presence refresh runs before any poll while nextPollAt is
       // still in the future. Mark the existing idle deadline due as part of
       // the same durable transition, otherwise an immediate wake merely
-      // refreshes presence and re-arms the old five-minute poll deadline.
+      // refreshes presence and re-arms the old idle poll deadline.
       this.health.nextPollAt = now;
       await this.persistHealth(false);
       this.interestWakeGeneration += 1;
@@ -1722,7 +1722,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
       attached: args.attached,
       pollTier: nextPollPlan(this.schedulerState(), Date.now(), this.interestState()).tier,
     });
-    // Re-plan immediately; it turns a five-minute idle schedule hot (and
+    // Re-plan immediately; it turns an idle schedule hot (and
     // vice versa) without waiting for the previously armed interval.
     if (this.status === "connected") await this.ctx.storage.setAlarm(Date.now());
     return { ok: true };
@@ -1813,7 +1813,7 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
 
     const adapter = await this.getOrCreateAdapter();
     // WeChat's chat header has a separate, short-lived presence signal. An
-    // idle `getupdates` poll may be five minutes away, so use the same DO
+    // idle `getupdates` poll may be a minute away, so use the same DO
     // alarm to refresh presence without performing an early platform poll.
     const pollDueAt = this.health.nextPollAt;
     const presenceWakeGeneration = this.interestWakeGeneration;

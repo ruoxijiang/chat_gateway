@@ -609,10 +609,10 @@ export interface components {
          */
         ClientState: "pairing" | "connected" | "disconnected" | "needs_reauth";
         /**
-         * @description The currently effective §4.2 polling cadence selected by the owning Durable Object. `hot` means an attached webhook subscription or a live short-term interest lease; `warm` is its grace period; `idle` is the cost-saving default when nobody is listening.
+         * @description The currently effective §4.2 polling cadence selected by the owning Durable Object. `hot` means an attached webhook subscription or a live short-term interest lease; `idle` is the one-minute default when nobody is listening.
          * @enum {string}
          */
-        PollTier: "hot" | "warm" | "idle";
+        PollTier: "hot" | "idle";
         /** @description The adapter's §6 `capabilities` record, surfaced so a caller can tell "this platform can't" from "this call failed" *before* making it. Not a D1 column — read from the adapter at request time. WeChat: `{ roster: false, history: false, typing: true }`. */
         ClientCapabilities: {
             /** @description Can list conversations/contacts live, vs. cache-only. */

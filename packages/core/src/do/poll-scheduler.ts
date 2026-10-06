@@ -5,10 +5,9 @@
 // applies the plan") so the cadence *policy* is ordinary red-green-refactor
 // TDD, with no DO, no storage, no clock mocking beyond passing `now` in.
 //
-// Concrete numbers below are design-spec §4.2's ladder, added in this task
-// (see that section's "Addition (T3.3, 2026-08-19)" note for the reasoning
-// and the S0.3 evidence behind each constant) — this file is the executable
-// form of that table, not a second source of truth for it.
+// Current numbers are design-spec §4.2's two-tier correction (T15.13).
+// The original T3.3/S0.3 three-tier cost evidence remains historical, not a
+// measurement of the revised one-minute idle cadence.
 
 /** design-spec §4.2 ladder: cadence while interest is active. Matches
  *  WeChat's own long-poll timeout (S0.3) — polling faster is impossible
@@ -19,17 +18,12 @@ export const HOT_CADENCE_MS = 35_000;
  *  the one ceiling S0.3 actually measured cost/eviction behavior against. */
 export const HOT_CEILING_MS = 240_000;
 
-/** Cadence during the post-interest grace window. */
-export const WARM_CADENCE_MS = 60_000;
+/** Cadence with no live interest lease. */
+export const IDLE_CADENCE_MS = 60_000;
 
-/** How long after interest expires the "warm" tier applies before dropping
- *  to "idle" — avoids cliffing straight to idle cadence on a brief gap. */
-export const WARM_GRACE_MS = 120_000;
-
-/** Cadence with no interest at all, or interest expired beyond the warm
- *  grace window. A concrete instance of design-spec §4.2's original "e.g.
- *  every few minutes." */
-export const IDLE_CADENCE_MS = 300_000;
+/** Preserve the old five-minute failure backoff independently of healthy idle
+ * polling, which is now deliberately faster. */
+export const MAX_BACKOFF_CADENCE_MS = 300_000;
 
 /** The bounded reply window renewed by an accepted gateway/user interaction.
  * It is deliberately longer than a single hot long-poll so an ordinary human
@@ -40,7 +34,7 @@ export const ACTIVE_INTERACTION_TTL_MS = 5 * 60_000;
 /** `2^min(consecutiveFailures, this)` backoff multiplier cap. */
 export const BACKOFF_MAX_EXPONENT = 5;
 
-export type PollTier = "hot" | "warm" | "idle";
+export type PollTier = "hot" | "idle";
 
 export interface PollSchedulerState {
   /** Consecutive failed `pollOnce` cycles since the last success. Backoff
@@ -67,7 +61,6 @@ export interface PollPlan {
 
 function tierFor(now: number, interest: InterestState): PollTier {
   if (interest.expiresAt !== null && now < interest.expiresAt) return "hot";
-  if (interest.expiresAt !== null && now < interest.expiresAt + WARM_GRACE_MS) return "warm";
   return "idle";
 }
 
@@ -75,8 +68,6 @@ function baseCadenceFor(tier: PollTier): number {
   switch (tier) {
     case "hot":
       return HOT_CADENCE_MS;
-    case "warm":
-      return WARM_CADENCE_MS;
     case "idle":
       return IDLE_CADENCE_MS;
   }
@@ -106,6 +97,6 @@ export function nextPollPlan(state: PollSchedulerState, now: number, interest: I
   // Backoff: progressively less-frequent single pokes, never a tight
   // bounded loop hammering a failing platform within one firing.
   const exponent = Math.min(state.consecutiveFailures, BACKOFF_MAX_EXPONENT);
-  const cadenceMs = Math.min(baseCadence * 2 ** exponent, IDLE_CADENCE_MS);
+  const cadenceMs = Math.min(baseCadence * 2 ** exponent, MAX_BACKOFF_CADENCE_MS);
   return { tier, cadenceMs, cyclesThisFiring: 1 };
 }

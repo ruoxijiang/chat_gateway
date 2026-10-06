@@ -37,7 +37,7 @@ export default defineConfig({
                   data: [{
                     id: "b1c1f2f1-2e3a-4a0d-a6cb-9e4ebd0d45d4", user_id: "2a61cdf7-3575-4d51-b503-a3fa1feb73a0", platform: "wechat", status: "connected", label: "Fixture WeChat",
                     ilink_bot_id: null, ilink_user_id: null, allow_from: [], last_successful_poll_at: 1_775_680_000_000, consecutive_failures: 0, last_error_code: null,
-                    health_updated_at: 1_775_680_010_000, poll_tier: "warm", capabilities: { roster: false, history: false, typing: true }, pairing_session_id: null,
+                    health_updated_at: 1_775_680_010_000, poll_tier: "idle", capabilities: { roster: false, history: false, typing: true }, pairing_session_id: null,
                     created_at: 1_775_670_000_000, updated_at: 1_775_680_010_000,
                   }], has_more: false, next_cursor: null,
                 });
