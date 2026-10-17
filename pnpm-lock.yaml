@@ -4,6 +4,9 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  '@cloudflare/workers-oauth-provider@0.10.3': 50125f0dc4bbcba72145de679e8fca63dba6844d17325f811682a614d45b083b
+
 importers:
 
   .:
@@ -61,7 +64,7 @@ importers:
         version: link:../../packages/core
       '@cloudflare/workers-oauth-provider':
         specifier: 0.10.3
-        version: 0.10.3
+        version: 0.10.3(patch_hash=50125f0dc4bbcba72145de679e8fca63dba6844d17325f811682a614d45b083b)
 
   apps/mcp:
     dependencies:
@@ -1730,7 +1733,7 @@ snapshots:
   '@cloudflare/workerd-windows-64@1.20260811.1':
     optional: true
 
-  '@cloudflare/workers-oauth-provider@0.10.3': {}
+  '@cloudflare/workers-oauth-provider@0.10.3(patch_hash=50125f0dc4bbcba72145de679e8fca63dba6844d17325f811682a614d45b083b)': {}
 
   '@cloudflare/workers-types@5.20260817.1': {}
 

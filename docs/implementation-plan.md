@@ -2200,6 +2200,37 @@ route, or client-side authorization decision.
   promotion decision, remain open. See
   `docs/reviews/2026-10-06-t15-13-14-polling-release-review.md`.
 
+### T15.15 [BUILD] Seven-day rolling MCP OAuth refresh window
+- **Correction (2026-10-17):** T7.3 shipped the pinned provider's fixed
+  30-day refresh-grant TTL and 90-day dynamic-client-registration TTL. The
+  user requested a seven-day rolling refresh deadline instead. The provider
+  gained a native idle-TTL option only in 1.x; upgrading it here would also
+  change resource/audience matching for existing REST and MCP grants. Backport
+  only the idle-TTL behavior to the reviewed 0.10.3 package.
+- **Tests first:** real Worker/KV tests assert a new grant's seven-day
+  deadline, a valid refresh rotating the token and moving both grant expiry
+  and KV expiry seven days forward, and invalid/expired refreshes failing
+  without extending the deadline. Preserve the one-hour access-token TTL and
+  existing authorization/revocation tests and the separate 90-day dynamic
+  client registration lifetime.
+- **Implementation:** configure `refreshTokenTTL` and patched
+  `refreshTokenIdleTTL` to seven days. Document that existing grants convert
+  on their next valid refresh and DCR records still have their independent
+  90-day KV TTL. Keep the patch limited to the provider's options and refresh
+  path, and apply it only through the reviewed pinned-package patch.
+- **Done when:** the approved package patch is applied, tests and type checks
+  pass, and an existing-grant fixture refreshes without changing its resource
+  audience. Staging and production promotion remain separate release steps.
+- **Depends on:** T7.3, T15.4.
+- **Status (2026-10-17):** implementation complete and locally verified.
+  The user authorized applying the pinned package patch. All 973 tests,
+  workspace type checks, generated public-API documentation checks, and an
+  API staging deployment dry run pass. Worker/KV fixtures verify repeated
+  renewal, invalid/expired rejection, revocation, and migration of an existing
+  30-day grant while retaining its resource and permissions. Staging and
+  production have not been deployed. See
+  `docs/reviews/2026-10-17-t15-15-rolling-oauth-review.md`.
+
 ---
 
 ## 5. Sequencing summary

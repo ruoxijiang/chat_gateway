@@ -528,6 +528,22 @@ Two distinct auth layers — do not conflate them:
    as bearer auth to the API Worker — it never mints or inspects
    permissions itself.
 
+   **OAuth credential lifetime (correction, 2026-10-17):** The pinned
+   provider's original defaults gave refresh grants a fixed 30-day lifetime
+   and dynamically registered clients a separate 90-day lifetime. That fixed
+   deadline forced active MCP clients to reauthorize. New grants instead get
+   a seven-day idle window: each successful refresh rotates the refresh token
+   and moves the grant/KV expiration to seven days after that refresh. An
+   expired or invalid refresh never revives a grant; access tokens still last
+   one hour, and explicit revocation remains effective. Dynamic client
+   registrations retain their separate 90-day lifetime; a client whose
+   registration expires must register and authorize again even if it has
+   kept refreshing its grant. Existing grants adopt the seven-day window on
+   their first successful refresh. This uses a narrow patch to the pinned
+   0.10.3 provider because its native rolling option arrived with 1.x, whose
+   combined provider requires a canonical resource and would require a
+   separate REST/MCP audience migration.
+
 **Admin scope is split in two**, because they carry very different
 risk: `admin:metadata` (list users, client status/counts — the actual
 need behind §11's admin UI) is separate from `admin:content` (read

@@ -14,7 +14,11 @@ function manifests(dir: string): string[] {
 
 function packageLockEntry(name: string, version: string): string {
   const marker = `  '${name}@${version}':`;
-  const start = lockfile.indexOf(marker);
+  // patchedDependencies also names the exact package/version; its patch
+  // digest is separate from the registry tarball's integrity in packages.
+  const packagesStart = lockfile.indexOf("\npackages:\n");
+  expect(packagesStart).toBeGreaterThanOrEqual(0);
+  const start = lockfile.indexOf(marker, packagesStart);
   expect(start, `missing ${name}@${version} package entry`).toBeGreaterThanOrEqual(0);
   const next = lockfile.indexOf("\n  '", start + marker.length);
   return lockfile.slice(start, next === -1 ? undefined : next);

@@ -115,6 +115,15 @@ scope strings, unrelated to how client-ID enumeration is carried), and both
 the mechanism and the full PKCE/redirect/one-time-code/revocation conformance
 surface T7.3 needs are already implemented and tested upstream.
 
+**Correction (2026-10-17, T15.15):** This ruling held for the original
+enumerated-grant fit. The pinned 0.10.3 release has only a fixed refresh-grant
+TTL. The requested seven-day rolling idle window is available upstream in
+1.x, but that major release also requires a single canonical resource and
+would change audience matching for this gateway's existing REST/MCP grants.
+T15.15 therefore carries a narrowly reviewed patch to the existing pinned
+provider's refresh-expiry path rather than a broad authorization-server
+migration. The patch does not change scope, grant props, PKCE, or revocation.
+
 ### Minor adaptation needed (not a fork, application-level only)
 
 - Put the enumerated `clientIds` array in `props` (encrypted, used by the API

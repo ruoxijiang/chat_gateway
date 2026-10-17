@@ -47,8 +47,8 @@ function authorizeRequest(clientId: string, verifier: string, overrides: Record<
   return new Request(`${ORIGIN}/authorize?${query}`);
 }
 
-async function issueAuthorizationCode(clientId: string, verifier = "correct-horse-battery-staple") {
-  const request = authorizeRequest(clientId, verifier, { code_challenge: await s256(verifier) });
+async function issueAuthorizationCode(clientId: string, verifier = "correct-horse-battery-staple", resource?: string) {
+  const request = authorizeRequest(clientId, verifier, { code_challenge: await s256(verifier), ...(resource ? { resource } : {}) });
   const parsed = await oauthApi(env).parseAuthRequest(request);
   const grantId = crypto.randomUUID();
   const { redirectTo } = await oauthApi(env).completeAuthorization({
@@ -77,7 +77,111 @@ async function exchangeCode(clientId: string, code: string, verifier: string): P
   });
 }
 
+async function refreshToken(clientId: string, refreshTokenValue: string, resource?: string): Promise<Response> {
+  return SELF.fetch(`${ORIGIN}/token`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "refresh_token",
+      client_id: clientId,
+      refresh_token: refreshTokenValue,
+      ...(resource ? { resource } : {}),
+    }),
+  });
+}
+
 describe("T7.3 OAuth 2.1 authorization server", () => {
+  it("gives new grants seven days and renews that window only on a valid refresh", async () => {
+    const client = await createPublicClient();
+    const { code, verifier } = await issueAuthorizationCode(client.clientId);
+    const exchanged = await exchangeCode(client.clientId, code, verifier);
+    expect(exchanged.status).toBe(200);
+    const first = await exchanged.json() as { access_token: string; refresh_token: string; expires_in: number };
+    expect(first.expires_in).toBe(3_600);
+    const [userId, grantId] = first.refresh_token.split(":");
+    const grantKey = `grant:${userId}:${grantId}`;
+    const sevenDays = 7 * 24 * 60 * 60;
+    const initial = await env.OAUTH_KV.get<{ expiresAt: number }>(grantKey, "json");
+    expect(initial?.expiresAt).toBeGreaterThanOrEqual(Math.floor(Date.now() / 1_000) + sevenDays - 2);
+    expect(initial?.expiresAt).toBeLessThanOrEqual(Math.floor(Date.now() / 1_000) + sevenDays);
+
+    // Simulate a grant nearing its idle deadline without waiting a week. The
+    // next successful refresh must replace both the stored deadline and KV TTL.
+    const nearExpiry = Math.floor(Date.now() / 1_000) + 300;
+    await env.OAUTH_KV.put(grantKey, JSON.stringify({ ...initial, expiresAt: nearExpiry }), { expiration: nearExpiry });
+    const renewed = await refreshToken(client.clientId, first.refresh_token);
+    expect(renewed.status).toBe(200);
+    const second = await renewed.json() as { access_token: string; refresh_token: string; expires_in: number };
+    expect(second.refresh_token).not.toBe(first.refresh_token);
+    expect(second.expires_in).toBe(3_600);
+    const renewedGrant = await env.OAUTH_KV.get<{ expiresAt: number }>(grantKey, "json");
+    expect(renewedGrant?.expiresAt).toBeGreaterThanOrEqual(Math.floor(Date.now() / 1_000) + sevenDays - 2);
+    expect(renewedGrant?.expiresAt).toBeLessThanOrEqual(Math.floor(Date.now() / 1_000) + sevenDays);
+    const listed = await env.OAUTH_KV.list({ prefix: grantKey });
+    expect(listed.keys.find((key) => key.name === grantKey)?.expiration).toBe(renewedGrant?.expiresAt);
+
+    await env.OAUTH_KV.put(grantKey, JSON.stringify({ ...renewedGrant, expiresAt: nearExpiry }), { expiration: nearExpiry });
+    const renewedAgain = await refreshToken(client.clientId, second.refresh_token);
+    expect(renewedAgain.status).toBe(200);
+    const third = await renewedAgain.json() as { refresh_token: string };
+    expect(third.refresh_token).not.toBe(second.refresh_token);
+    const latestGrant = await env.OAUTH_KV.get<{ expiresAt: number }>(grantKey, "json");
+    expect(latestGrant?.expiresAt).toBeGreaterThanOrEqual(Math.floor(Date.now() / 1_000) + sevenDays - 2);
+    expect(latestGrant?.expiresAt).toBeLessThanOrEqual(Math.floor(Date.now() / 1_000) + sevenDays);
+
+    const rejected = await refreshToken(client.clientId, `${userId}:${grantId}:invalid-secret`);
+    expect(rejected.status).toBe(400);
+    await expect(rejected.json()).resolves.toMatchObject({ error: "invalid_grant" });
+    expect((await env.OAUTH_KV.get<{ expiresAt: number }>(grantKey, "json"))?.expiresAt).toBe(latestGrant?.expiresAt);
+
+    const expiredAt = Math.floor(Date.now() / 1_000) - 120;
+    await env.OAUTH_KV.put(grantKey, JSON.stringify({ ...latestGrant, expiresAt: expiredAt }), {
+      // Keep the test record present so the provider, not KV eviction, must
+      // reject the expired grant and leave its deadline unchanged.
+      expiration: Math.floor(Date.now() / 1_000) + 24 * 60 * 60,
+    });
+    const expired = await refreshToken(client.clientId, third.refresh_token);
+    expect(expired.status).toBe(400);
+    await expect(expired.json()).resolves.toMatchObject({ error: "invalid_grant" });
+    expect((await env.OAUTH_KV.get<{ expiresAt: number }>(grantKey, "json"))?.expiresAt).toBe(expiredAt);
+    await oauthApi(env).revokeGrant(grantId!, userId!);
+    await expect(oauthApi(env).unwrapToken(second.access_token)).resolves.toBeNull();
+  });
+
+  it("moves an existing 30-day grant to seven days while retaining its resource and permissions", async () => {
+    const client = await createPublicClient();
+    const resource = "https://mcp.example.test";
+    const { code, verifier } = await issueAuthorizationCode(client.clientId, "legacy-resource-verifier", resource);
+    const exchanged = await exchangeCode(client.clientId, code, verifier);
+    expect(exchanged.status).toBe(200);
+    const first = await exchanged.json() as { refresh_token: string };
+    const [userId, grantId] = first.refresh_token.split(":");
+    const grantKey = `grant:${userId}:${grantId}`;
+    const grant = await env.OAUTH_KV.get<Record<string, unknown>>(grantKey, "json");
+    const legacyExpiry = Math.floor(Date.now() / 1_000) + 30 * 24 * 60 * 60;
+    await env.OAUTH_KV.put(grantKey, JSON.stringify({ ...grant, expiresAt: legacyExpiry }), { expiration: legacyExpiry });
+
+    const wrongResource = await refreshToken(client.clientId, first.refresh_token, "https://other.example.test");
+    expect(wrongResource.status).toBe(400);
+    await expect(wrongResource.json()).resolves.toMatchObject({ error: "invalid_target" });
+    expect((await env.OAUTH_KV.get<{ expiresAt: number }>(grantKey, "json"))?.expiresAt).toBe(legacyExpiry);
+
+    const renewed = await refreshToken(client.clientId, first.refresh_token, resource);
+    expect(renewed.status).toBe(200);
+    const token = await renewed.json() as { access_token: string; resource: string; scope: string };
+    expect(token.resource).toBe(resource);
+    expect(token.scope).toBe("clients:read messages:read");
+    const updated = await env.OAUTH_KV.get<{ expiresAt: number; resource: string }>(grantKey, "json");
+    expect(updated?.resource).toEqual(grant?.resource);
+    expect(updated?.expiresAt).toBeGreaterThanOrEqual(Math.floor(Date.now() / 1_000) + 7 * 24 * 60 * 60 - 2);
+    expect(updated?.expiresAt).toBeLessThanOrEqual(Math.floor(Date.now() / 1_000) + 7 * 24 * 60 * 60);
+    expect(await oauthApi(env).unwrapToken(token.access_token)).toMatchObject({
+      userId: USER_ID,
+      grant: { props: { userId: USER_ID, clientIds: ["client-one", "client-two"], oauthClientId: client.clientId } },
+    });
+    await oauthApi(env).revokeGrant(grantId!, userId!);
+  });
+
   it("T7.5 grants exactly the user-selected client, never a later unselected client", async () => {
     const userId = crypto.randomUUID();
     const now = Date.now();
@@ -396,6 +500,11 @@ describe("T7.3 OAuth 2.1 authorization server", () => {
       }),
     });
     expect(registration.status).toBe(201);
+    const registered = await registration.json() as { client_id: string };
+    const clientRecord = (await env.OAUTH_KV.list({ prefix: `client:${registered.client_id}` }))
+      .keys.find((key) => key.name === `client:${registered.client_id}`);
+    expect(clientRecord).toBeDefined();
+    expect(clientRecord!.expiration).toBeGreaterThanOrEqual(Math.floor(Date.now() / 1_000) + 90 * 24 * 60 * 60 - 2);
 
     const client = await createPublicClient();
     const consentRedirect = await SELF.fetch(authorizeRequest(client.clientId, "unused", { code_challenge: await s256("unused") }), {
@@ -439,7 +548,8 @@ describe("T7.3 OAuth 2.1 authorization server", () => {
     const token = (await firstExchange.json()) as { access_token: string; refresh_token?: string };
     expect(token.refresh_token).toBeTruthy();
     expect(token.access_token).toBeTruthy();
-    expect((await env.OAUTH_KV.list({ prefix: "token:" })).keys).toHaveLength(1);
+    const [, providerGrantId] = token.access_token.split(":");
+    expect((await env.OAUTH_KV.list({ prefix: `token:${USER_ID}:${providerGrantId}:` })).keys).toHaveLength(1);
 
     const introspected = await oauthApi(env).unwrapToken<{ clientIds: string[]; userId: string; grantId: string }>(token.access_token);
     expect(introspected).toMatchObject({

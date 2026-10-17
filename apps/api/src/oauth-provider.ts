@@ -69,6 +69,11 @@ export const OAUTH_PROVIDER_OPTIONS: OAuthProviderOptions<Env> = {
   authorizeEndpoint: "/authorize",
   tokenEndpoint: "/token",
   clientRegistrationEndpoint: "/register",
+  // The pinned provider receives its upstream-style idle-TTL option through
+  // the reviewed package patch. Every valid refresh re-arms this seven-day
+  // deadline; access tokens retain the library's one-hour default.
+  refreshTokenTTL: 7 * 24 * 60 * 60,
+  refreshTokenIdleTTL: 7 * 24 * 60 * 60,
   // OAuth 2.1 authorization-code flow with S256 PKCE only. No implicit or
   // password grant is advertised or accepted by the provider.
   allowPlainPKCE: false,
