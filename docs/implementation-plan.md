@@ -2227,8 +2227,12 @@ route, or client-side authorization decision.
   workspace type checks, generated public-API documentation checks, and an
   API staging deployment dry run pass. Worker/KV fixtures verify repeated
   renewal, invalid/expired rejection, revocation, and migration of an existing
-  30-day grant while retaining its resource and permissions. Staging and
-  production have not been deployed. See
+  30-day grant while retaining its resource and permissions. Deployed to the
+  staging API Worker on 2026-10-17 as
+  `bf8d9b86-0b2c-4269-8bcb-09bf3fdac208`. An isolated live probe refreshed
+  under both the old and new versions, proving the deadline switches from
+  the existing fixed 30 days to seven days while retaining resource/scope.
+  Probe records were removed. Production has not been deployed. See
   `docs/reviews/2026-10-17-t15-15-rolling-oauth-review.md`.
 
 ---

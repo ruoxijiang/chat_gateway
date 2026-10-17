@@ -1,8 +1,8 @@
 # T15.15 — seven-day rolling OAuth refresh review
 
 Status: dependency patch applied with the user's explicit authorization;
-implementation self-review and local verification complete. No independent
-review agent was used for this change.
+implementation self-review, local verification, and the authorized staging
+deployment are complete. No independent review agent was used for this change.
 
 ## Why a pinned-package patch
 
@@ -52,10 +52,9 @@ refresh-token change and may still require re-registration/authorization.
 - Staging API deployment dry run passed. Inspection of the resulting bundle
   confirmed both the configured seven-day values and the provider's patched
   expiry update are present.
-- Before production: stage an OAuth refresh using a client authorized before
-  the change, confirming that its resource audience is unchanged.
-
-No Worker deployment or production-token mutation is part of this record.
+- The live staging transition probe below verifies refresh compatibility with
+  a grant established before this deployment. No real user's OAuth credential
+  was rotated, and no production token was read or modified.
 
 ## Findings and reconciliation
 
@@ -72,3 +71,48 @@ No Worker deployment or production-token mutation is part of this record.
   No further blocking implementation findings remain from self-review.
 - Scoped Git's space-before-tab whitespace exception to patch files, whose
   unified-diff context prefix necessarily precedes the upstream tabs.
+
+## Staging release — 2026-10-17
+
+The user authorized pushing `main` and deploying to staging. Source revision
+`48778ea` includes implementation commit `5fcb1df`. Pushed `main` to origin.
+Only the API Worker needed a manual Cloudflare deployment: MCP and UI source
+did not change, and the Matrix/FluffyChat deployment files target the separate
+VPS. No production Worker was deployed.
+
+- Previous staging API version: `216d6047-9676-4d18-baae-fc84edd04f04`.
+- New staging API version: `bf8d9b86-0b2c-4269-8bcb-09bf3fdac208`.
+- No pending staging D1 migrations.
+- Pre-release plan/spec check matched the seven-day initial and idle TTLs,
+  the pinned patch/lock hash, preserved one-hour access lifetime, and preserved
+  90-day DCR lifetime. No code/spec reconciliation remained.
+
+An isolated OAuth probe used a unique synthetic user ID with no gateway
+account or client permissions. Its provider-generated encrypted grant had a
+30-day deadline and the staging MCP resource audience. The probe client and
+grant were seeded with a 15-minute initial KV expiration, and no real account
+or conversation was changed.
+
+- At `2026-10-17T11:47:53Z`, refreshing through the old staging Worker returned
+  HTTP 200, rotated the credential, retained the original fixed expiry
+  (2,591,985 seconds remaining), and preserved resource and scope.
+- At `2026-10-17T11:48:40Z`, refreshing the same probe through the new Worker
+  returned HTTP 200, rotated the credential, retained its MCP resource and
+  `clients:read` scope, and moved expiry to seven days after server processing.
+  The measured remaining lifetime was 604,802 seconds from request start,
+  consistent with a two-second request/processing delay. The grant's KV
+  expiration matched its renewed `expiresAt`. The new access token retained
+  its 3,600-second lifetime.
+- Deleted the four temporary client/grant/access-token records and verified
+  no probe client, grant, or token remained. Deleted the local temporary
+  credential files. No WeChat messages were sent.
+
+Post-release HTTP checks returned 200 for API authorization metadata, MCP
+protected-resource metadata, and the UI login page, and 401 for an API request
+without credentials. Both persisted staging WeChat clients remained
+`connected` with zero consecutive failures and no last error; this snapshot
+alone is not proof of a new post-deployment poll because health writes are
+throttled.
+
+Pushing `main` also triggers the existing CI/dev workflow. That workflow is
+separate from the manually verified staging release described here.
