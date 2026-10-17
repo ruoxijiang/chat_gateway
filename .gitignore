@@ -1,3 +1,4 @@
+.DS_Store
 reference/
 node_modules/
 .wrangler/
