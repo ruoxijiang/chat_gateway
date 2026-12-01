@@ -3,8 +3,9 @@
  * / PKCS#7 and MD5 vectors byte-for-byte. */
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import type { CDNMedia } from "@chat-gateway/contracts/adapter-wechat-transport";
+import { MAX_MEDIA_BYTES } from "@chat-gateway/contracts/media";
 
-export const MAX_WECHAT_MEDIA_BYTES = 10 * 1024 * 1024;
+export const MAX_WECHAT_MEDIA_BYTES = MAX_MEDIA_BYTES;
 
 export interface EncryptedWechatMedia {
   plaintextSize: number;
@@ -31,6 +32,8 @@ function keyBytes(keyHex: string): Buffer {
   return Buffer.from(keyHex, "hex");
 }
 
+/** Buffered reference codec for fixtures/compatibility. Full-size production
+ * transfers use media-stream.ts; never collect a 50 MiB file for this helper. */
 export function encryptWechatMedia(plaintext: Uint8Array, aesKeyHex = Buffer.from(randomBytes(16)).toString("hex")): EncryptedWechatMedia {
   if (plaintext.byteLength > MAX_WECHAT_MEDIA_BYTES) {
     throw new Error(`WeChat media exceeds the ${MAX_WECHAT_MEDIA_BYTES}-byte hard limit`);
@@ -49,11 +52,15 @@ export function encryptWechatMedia(plaintext: Uint8Array, aesKeyHex = Buffer.fro
 /** Reverses both iLink AES-key encodings seen on the wire: outbound-style
  * base64 of a UTF-8 hex string, and inbound-image `image_item.aeskey` after
  * it has been converted to base64 of the raw 16 key bytes. */
-export function decryptWechatMedia(ciphertext: Uint8Array, media: Pick<CDNMedia, "aes_key">): Uint8Array {
+export function wechatMediaKey(media: Pick<CDNMedia, "aes_key">): Buffer {
   const decoded = Buffer.from(media.aes_key, "base64");
   const decodedText = decoded.toString("utf8");
   const aesKeyHex = /^[0-9a-f]{32}$/i.test(decodedText) ? decodedText : decoded.toString("hex");
-  const decipher = createDecipheriv("aes-128-ecb", keyBytes(aesKeyHex), Buffer.alloc(0));
+  return keyBytes(aesKeyHex);
+}
+
+export function decryptWechatMedia(ciphertext: Uint8Array, media: Pick<CDNMedia, "aes_key">): Uint8Array {
+  const decipher = createDecipheriv("aes-128-ecb", wechatMediaKey(media), Buffer.alloc(0));
   return new Uint8Array(Buffer.concat([decipher.update(asBuffer(ciphertext)), decipher.final()]));
 }
 

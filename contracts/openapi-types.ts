@@ -201,11 +201,11 @@ export interface paths {
         put?: never;
         /**
          * Upload media, returning an attachment ref
-         * @description Buffers the upload, persists it to private storage (§10) and returns the `Attachment` row. The returned `id` is what a subsequent send passes as `content.attachment_id`.
+         * @description Streams the upload to private storage in bounded parts (§10) and returns the `Attachment` row. The returned `id` is what a subsequent send passes as `content.attachment_id`.
          *
-         *     Multipart rather than a presigned direct-to-R2 PUT because WeChat's `getUploadUrl` requires plaintext *and* AES-128-ECB ciphertext size + MD5 computed before the request (§10/§14), so outbound media must pass through the Worker/DO regardless. The part's own `Content-Type` becomes the adapter's `mime` argument (`uploadMedia(bytes, mime)`, C1.3), defaulting to `application/octet-stream`.
+         *     WeChat preparation later reads private R2 twice: plaintext MD5/size, then bounded AES-128-ECB encryption to the CDN with an exact padded length. No full-file buffer or file payload crosses the DO RPC. Multipart fields may appear in any order. The part's own `Content-Type` becomes the adapter's `mime` argument (`uploadMedia(bytes, mime)`, C1.3), defaulting to `application/octet-stream`.
          *
-         *     Hard maximum 10 MiB per attachment (S0.4's recommendation, well under the DO memory ceiling); larger uploads are `413`.
+         *     Hard maximum 50 MiB per attachment with bounded streaming/private R2; larger uploads are `413`.
          */
         post: operations["uploadMedia"];
         delete?: never;
@@ -266,6 +266,26 @@ export interface paths {
          * @description Resolves an attachment through its owning client and the caller's explicit grant, then streams its stored bytes. This is message content, not an R2-object API: it never returns the R2 key or a platform-private reference. The response is private/no-store, nosniff, and forced to download.
          */
         get: operations["downloadAttachment"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/attachments/{id}/downloads/{downloadId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Stream an attachment using its one-use download capability
+         * @description Supply Authorization exactly as download_capability, not an OAuth token. This five-minute capability is bound to one attachment and grant. Ownership, scope, revocation and owner security state are rechecked; the claim is atomic and the content access is audited before bytes leave. Failed/interrupted consumption requires a new capability.
+         */
+        get: operations["consumeAttachmentDownload"];
         put?: never;
         post?: never;
         delete?: never;
@@ -776,6 +796,19 @@ export interface components {
             /** Format: int64 */
             created_at: number;
         };
+        /** @description Returned only for delivery=link, or delivery=auto above 10 MiB. X-Attachment-Delivery is capability; binary JSON files never carry that header. Download raw bytes outside the MCP transcript using the bearer header. */
+        AttachmentDownloadCapability: {
+            /** Format: uuid */
+            id: string;
+            content_type: string;
+            /** Format: int64 */
+            size_bytes: number;
+            /** Format: uri */
+            download_url: string;
+            download_capability: string;
+            /** Format: int64 */
+            expires_at: number;
+        };
         /** @description `attachments` (§5 `Attachment`). Storage and platform-private fields (`r2_key`, `platform_ref_blob`, `key_id`) are never returned. */
         Attachment: {
             /** Format: uuid */
@@ -787,7 +820,7 @@ export interface components {
             file_name: string | null;
             /**
              * Format: int64
-             * @description 10 MiB hard maximum (§14/S0.4).
+             * @description 50 MiB maximum; bounded streaming/private R2 (T15.18).
              */
             size_bytes: number;
             /** Format: int64 */
@@ -1195,7 +1228,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description Attachment exceeds the 10 MiB hard maximum (§14/S0.4). */
+        /** @description Attachment exceeds the 50 MiB maximum; bounded streaming/private R2 (T15.18). */
         PayloadTooLarge: {
             headers: {
                 [name: string]: unknown;
@@ -1696,7 +1729,10 @@ export interface operations {
     };
     downloadAttachment: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Default streams bytes. auto returns a one-use download capability above 10 MiB; link always returns a capability. */
+                delivery?: "auto" | "link";
+            };
             header?: never;
             path: {
                 /** @description Gateway `Attachment` id (`attachments.id`). */
@@ -1720,11 +1756,42 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    "application/json": components["schemas"]["AttachmentDownloadCapability"];
                     "*/*": string;
                 };
             };
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    consumeAttachmentDownload: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Exact download_capability bearer value. */
+                Authorization: string;
+            };
+            path: {
+                /** @description Gateway `Attachment` id (`attachments.id`). */
+                id: components["parameters"]["AttachmentId"];
+                downloadId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Private attachment bytes; attachment disposition, nosniff and no-store. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": string;
+                };
+            };
             404: components["responses"]["NotFound"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];

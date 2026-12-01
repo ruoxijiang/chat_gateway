@@ -16,7 +16,10 @@ function makeTransport() {
     sendTyping: vi.fn().mockResolvedValue(undefined),
     sendMessage: vi.fn().mockResolvedValue({ message_id: 7 }),
     getUploadUrl: vi.fn().mockResolvedValue({ upload_full_url: "https://cdn.example/upload" }),
-    uploadToCdn: vi.fn().mockResolvedValue({ encryptedQueryParam: "query" }),
+    uploadToCdn: vi.fn().mockImplementation(async (_url, body: ReadableStream) => {
+      const reader = body.getReader(); while (!(await reader.read()).done) { /* drain */ }
+      return { encryptedQueryParam: "query" };
+    }),
     getUpdates: vi.fn().mockResolvedValue({ ret: 0, msgs: [] }),
   } as unknown as IlinkTransport;
 }
@@ -28,6 +31,7 @@ function makeAdapter(transport = makeTransport()) {
     inbound: { getAllowFrom: () => new Set(["owner"]), onUnauthorizedDrop: () => undefined, persistCursor: async () => undefined },
     cache: { listConversations: async () => [], listContacts: async () => [] },
     now: () => 7,
+    inboundMedia: { bucket: { get: async () => ({ body: streamOf("hello") }) } as unknown as R2Bucket },
   });
 }
 
@@ -146,7 +150,7 @@ describe("WechatAdapter", () => {
     const transport = makeTransport();
     const adapter = makeAdapter(transport);
     const target = { conversationExternalId: "bot-user", conversationType: "direct" as const, replyToUserExternalId: "bot-user", contextToken: "ctx" };
-    const prepared = await adapter.prepareAttachment(target, { id: "20e0526e-3260-462b-9d6a-074f5dff1d87", contentType: "text/plain", sizeBytes: 5, fileName: "project-plan.txt" }, streamOf("hello"));
+    const prepared = await adapter.prepareAttachment(target, { id: "20e0526e-3260-462b-9d6a-074f5dff1d87", contentType: "text/plain", sizeBytes: 5, r2Key: "client/attachment", fileName: "project-plan.txt" }, streamOf("hello"));
     await adapter.sendMessage(target, { type: "file", attachment: prepared }, "idem");
     expect(transport.getUploadUrl).toHaveBeenCalledWith(expect.objectContaining({ to_user_id: "bot-user", filekey: "20e0526e3260462b9d6a074f5dff1d87" }));
     expect(transport.uploadToCdn).toHaveBeenCalledTimes(1);

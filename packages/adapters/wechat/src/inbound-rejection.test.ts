@@ -31,7 +31,7 @@ describe("bounded inbound CDN download", () => {
 
 function adapterWithDownload(downloadFromCdn: ReturnType<typeof vi.fn>, declaredSize = "2") {
   const transport = {
-    notifyStart: vi.fn().mockResolvedValue(undefined), downloadFromCdn,
+    notifyStart: vi.fn().mockResolvedValue(undefined), downloadStreamFromCdn: downloadFromCdn,
     getUpdates: vi.fn().mockResolvedValue({ ret: 0, get_updates_buf: "next", msgs: [
       { message_id: 1, from_user_id: "owner", to_user_id: "bot", message_type: 1, message_state: 2, context_token: "private-context", item_list: [{ type: 4, file_item: { len: declaredSize, media: { encrypt_query_param: "private-query", aes_key: "MDAxMTIyMzM0NDU1NjY3Nzg4OTlhYWJiY2NkZGVlZmY=", full_url: "https://cdn.example/private" } } }] },
       { message_id: 2, from_user_id: "owner", to_user_id: "bot", message_type: 1, message_state: 2, item_list: [{ type: 1, text_item: { text: "later text" } }] },
@@ -49,7 +49,7 @@ function adapterWithDownload(downloadFromCdn: ReturnType<typeof vi.fn>, declared
 describe("oversized inbound messages do not poison the poll cursor", () => {
   it("rejects a known oversized file before attempting its potentially expired CDN URL", async () => {
     const download = vi.fn().mockRejectedValue(new Error("HTTP 404"));
-    const { adapter, persistCursor } = adapterWithDownload(download, "11000000");
+    const { adapter, persistCursor } = adapterWithDownload(download, "52428801");
     const seen: InboundMessage[] = []; adapter.onInboundMessage(message => { seen.push(message); });
     await adapter.pollOnce("old");
     expect(seen[0]?.rejectedMedia?.reason).toBe("media_too_large");
@@ -60,7 +60,7 @@ describe("oversized inbound messages do not poison the poll cursor", () => {
     const seen: InboundMessage[] = [];
     adapter.onInboundMessage((message) => { expect(persistCursor).not.toHaveBeenCalled(); seen.push(message); });
     await expect(adapter.pollOnce("old")).resolves.toMatchObject({ cursor: "next", delivered: 2 });
-    expect(seen[0]).toMatchObject({ externalId: "1", contextToken: "private-context", rejectedMedia: { reason: "media_too_large", originalType: "file" }, content: { type: "text", text: expect.stringContaining("10 MiB") } });
+    expect(seen[0]).toMatchObject({ externalId: "1", contextToken: "private-context", rejectedMedia: { reason: "media_too_large", originalType: "file" }, content: { type: "text", text: expect.stringContaining("50 MiB") } });
     expect(JSON.stringify(seen[0]?.content)).not.toMatch(/private-query|private-key|cdn\.example/);
     expect(seen[1]?.content).toEqual({ type: "text", text: "later text" });
     expect(put).not.toHaveBeenCalled();
@@ -80,7 +80,7 @@ describe("oversized inbound messages do not poison the poll cursor", () => {
   });
   it("preserves retry semantics for a real R2 write failure", async () => {
     const encrypted = encryptWechatMedia(new Uint8Array([1, 2]), "00112233445566778899aabbccddeeff");
-    const { adapter, persistCursor, put } = adapterWithDownload(vi.fn().mockResolvedValue(encrypted.ciphertext));
+    const { adapter, persistCursor, put } = adapterWithDownload(vi.fn().mockImplementation(async () => new Response(encrypted.ciphertext).body!));
     put.mockRejectedValue(new Error("R2 unavailable"));
     const seen = vi.fn(); adapter.onInboundMessage(seen);
     await expect(adapter.pollOnce("old")).rejects.toThrow("R2 unavailable");

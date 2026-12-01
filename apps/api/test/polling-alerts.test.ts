@@ -92,7 +92,7 @@ describe("Cloudflare scheduled polling alerts", () => {
     await updateClientStatus(env.DB, "client", "disconnected", now);
     await env.DB.prepare("INSERT INTO inbound_media_rejections VALUES ('client','oversize','file','media_too_large',?)").bind(now).run();
     await run(); expect(sent[0]?.subject).toBe("[Chat Gateway] inbound_media_rejected");
-    expect(sent[0]?.text).toContain("10 MiB");
+    expect(sent[0]?.text).toContain("50 MiB");
     await run(now + 6 * 60 * 60_000 + 1); expect(sent).toHaveLength(1);
     const later = now + 24 * 60 * 60_000 + 1;
     await run(later); expect(sent).toHaveLength(1);

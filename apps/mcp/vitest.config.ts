@@ -25,6 +25,13 @@ export default defineConfig({
             if (request.headers.get("authorization") === "Bearer opaque-token" && request.method === "GET" && url.pathname === "/v1/clients") {
               return Response.json({ data: [], next_cursor: null, has_more: false });
             }
+            if (request.headers.get("authorization") === "Bearer opaque-token" && request.method === "GET" && url.pathname.startsWith("/v1/attachments/")) {
+              const id = url.pathname.split("/").at(-1)!;
+              if (id === "00000000-0000-4000-8000-000000000001") return new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "application/pdf", "content-length": "3" } });
+              return Response.json({ id, content_type: "application/pdf", size_bytes: 52428800,
+                download_url: "https://api.example.test/v1/attachments/download", download_capability: "Bearer capability", expires_at: 1800000000000 },
+                { headers: { "x-attachment-delivery": "capability" } });
+            }
             return Response.json({ error: { code: "unauthenticated" } }, { status: 401 });
           },
         },

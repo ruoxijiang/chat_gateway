@@ -7,6 +7,14 @@ function limiter(success = true) {
 }
 
 describe("T8.4 edge protections", () => {
+  it("leaves media bodies unread until authorization/handler intake and enforces its limit lazily", async () => {
+    let reads = 0, remaining = 50 * 1024 * 1024 + 1;
+    const source = new ReadableStream<Uint8Array>({ pull(c) { reads++; const size = Math.min(65536, remaining); c.enqueue(new Uint8Array(size)); remaining -= size; if (!remaining) c.close(); } }, { highWaterMark: 0 });
+    const result = await applyEdgeProtections(new Request("https://example.com/v1/media/uploads/id", { method: "PUT", body: source }), { token: limiter(), ip: limiter() });
+    expect(result.response).toBeNull(); expect(reads).toBe(0);
+    const reader = result.request.body!.getReader();
+    await expect((async () => { for (;;) { if ((await reader.read()).done) break; } })()).rejects.toThrow("50 MiB");
+  });
   it("returns the standard 429 envelope and Retry-After when a bearer token reaches its edge limit", async () => {
     const token = limiter(false);
     const ip = limiter(true);
@@ -45,7 +53,7 @@ describe("T8.4 edge protections", () => {
   it("rejects an oversized declared request before spending a rate-limit token or parsing its body", async () => {
     const token = limiter(true);
     const ip = limiter(true);
-    const { response } = await applyEdgeProtections(new Request("https://example.com/v1/media", {
+    const { response } = await applyEdgeProtections(new Request("https://example.com/v1/clients", {
       method: "POST", headers: { "content-length": String(MAX_EDGE_REQUEST_BYTES + 1) }, body: "ignored",
     }), { token, ip });
     expect(response?.status).toBe(413);
@@ -63,7 +71,7 @@ describe("T8.4 edge protections", () => {
         controller.close();
       },
     });
-    const { response } = await applyEdgeProtections(new Request("https://example.com/v1/media", { method: "POST", body: stream }), { token, ip });
+    const { response } = await applyEdgeProtections(new Request("https://example.com/v1/clients", { method: "POST", body: stream }), { token, ip });
     expect(response?.status).toBe(413);
     expect(await response?.json()).toMatchObject({ error: { code: "payload_too_large" } });
     expect(token.limit).not.toHaveBeenCalled();
@@ -109,7 +117,7 @@ describe("T8.4 edge protections", () => {
   });
 
   it("enforces the bounded-body middleware through the Worker fetch entry point", async () => {
-    const response = await SELF.fetch(new Request("https://example.com/v1/media", {
+    const response = await SELF.fetch(new Request("https://example.com/v1/clients", {
       method: "POST",
       body: new ReadableStream<Uint8Array>({
         start(controller) {

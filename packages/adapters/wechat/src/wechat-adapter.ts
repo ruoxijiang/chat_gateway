@@ -20,6 +20,7 @@ import type {
 import type { CDNMedia, IlinkTransport } from "@chat-gateway/contracts/adapter-wechat-transport";
 import { InboundMediaTooLargeError } from "@chat-gateway/contracts/adapter-wechat-transport";
 import { MAX_WECHAT_MEDIA_BYTES } from "./media-crypto.js";
+import { MEDIA_LIMIT_LABEL } from "@chat-gateway/contracts/media";
 import { WechatInboundChannel, type WechatInboundChannelOptions } from "./wechat-inbound-channel.js";
 import { persistInboundWechatMedia } from "./inbound-media.js";
 import { WechatMediaPreparer } from "./media-preparer.js";
@@ -74,9 +75,10 @@ async function consumeAtMost(bytes: ReadableStream, maximum: number): Promise<nu
       const { done, value } = await reader.read();
       if (done) return size;
       size += value?.byteLength ?? 0;
-      if (size > maximum) throw new Error("outbound WeChat media exceeds the 10 MiB hard limit");
+      if (size > maximum) throw new Error(`outbound WeChat media exceeds the ${MEDIA_LIMIT_LABEL} hard limit`);
     }
   } finally {
+    await reader.cancel().catch(() => undefined);
     reader.releaseLock();
   }
 }
@@ -95,7 +97,7 @@ export class WechatAdapter implements PlatformAdapter {
 
   constructor(private readonly options: WechatAdapterOptions) {
     this.sender = new WechatOutboundSender({ transport: options.transport, now: options.now });
-    this.mediaPreparer = new WechatMediaPreparer(options.transport, options.cdnBaseUrl);
+    this.mediaPreparer = new WechatMediaPreparer(options.transport, options.cdnBaseUrl, options.inboundMedia?.bucket);
     for (const value of options.inbound.getAllowFrom()) this.allowFrom.add(value);
     this.pendingInboundMediaWriteFailure = options.inboundMedia?.injectWriteFailureOnce ?? false;
     this.channel = new WechatInboundChannel({
@@ -107,7 +109,7 @@ export class WechatAdapter implements PlatformAdapter {
           if (!(error instanceof InboundMediaTooLargeError) || message.content.type === "text") throw error;
           return {
             ...message,
-            content: { type: "text", text: `[WeChat ${message.content.type} attachment rejected: exceeds the 10 MiB limit.]` },
+            content: { type: "text", text: `[WeChat ${message.content.type} attachment rejected: exceeds the ${MEDIA_LIMIT_LABEL} limit.]` },
             rejectedMedia: { reason: "media_too_large", originalType: message.content.type },
           };
         }

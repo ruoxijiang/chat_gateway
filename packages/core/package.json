@@ -8,6 +8,7 @@
     ".": "./src/index.ts",
     "./errors": "./src/errors/taxonomy.ts",
     "./redact": "./src/redact/index.ts",
+    "./media": "./src/media/r2-stream.ts",
     "./capability-gate": "./src/adapter/capability-gate.ts",
     "./auth": "./src/auth/kv-session-provider.ts"
   },

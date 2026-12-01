@@ -478,8 +478,8 @@ export const ATTACHMENT_SCHEMA = {
       type: "integer",
       format: "int64",
       minimum: 0,
-      maximum: 10485760,
-      description: "10 MiB hard maximum (§14/S0.4).",
+      maximum: 52428800,
+      description: "50 MiB maximum; bounded streaming/private R2 (T15.18).",
     },
     created_at: { type: "integer", format: "int64" },
   },
@@ -491,16 +491,25 @@ export const ATTACHMENT_SCHEMA = {
 export const ATTACHMENT_DOWNLOAD_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["id", "content_type", "size_bytes", "content_base64"],
+  required: ["id", "content_type", "size_bytes"],
+  oneOf: [
+    { required: ["content_base64"], additionalProperties: false,
+      properties: { id: {}, content_type: {}, size_bytes: { maximum: 10485760 }, content_base64: {} } },
+    { required: ["download_url", "download_capability", "expires_at"], additionalProperties: false,
+      properties: { id: {}, content_type: {}, size_bytes: {}, download_url: {}, download_capability: {}, expires_at: {} } },
+  ],
   properties: {
     id: { type: "string", format: "uuid" },
     content_type: { type: "string" },
-    size_bytes: { type: "integer", format: "int64", minimum: 0, maximum: 10485760 },
+    size_bytes: { type: "integer", format: "int64", minimum: 0, maximum: 52428800 },
     content_base64: {
       type: "string",
       format: "byte",
       description: "Exact attachment bytes, base64-encoded for JSON/MCP transport.",
     },
+    download_url: { type: "string", format: "uri" },
+    download_capability: { type: "string", description: "One-use bearer header for the download URL, valid for five minutes. Download outside the MCP transcript." },
+    expires_at: { type: "integer", format: "int64" },
   },
 } as const satisfies JsonSchemaObject;
 
@@ -654,7 +663,7 @@ export const LIST_MESSAGES_TOOL = {
 export const DOWNLOAD_ATTACHMENT_TOOL = {
   name: "download_attachment",
   description:
-    "Download a received attachment by the attachment_id returned in list_messages. Requires messages:read and returns the exact bytes as base64 with their MIME type. Wraps GET /v1/attachments/{id}; it never returns an R2 key or platform media URL. Hard maximum 10 MiB.",
+    "Download a received attachment by the attachment_id returned in list_messages. Requires messages:read. Files up to 10 MiB return exact base64 bytes; larger files return a five-minute one-use download_url and download_capability bearer header for downloading outside the transcript. Wraps GET /v1/attachments/{id}; it never returns an R2 key or platform media URL. Hard maximum 50 MiB.",
   endpoint: "downloadAttachment",
   scope: scopeFor("downloadAttachment"),
   inputSchema: {
@@ -732,7 +741,7 @@ export const SEND_MESSAGE_TOOL = {
 export const BEGIN_MEDIA_UPLOAD_TOOL = {
   name: "begin_media_upload",
   description:
-    "Create a one-use raw upload capability for a local file without placing its bytes in the MCP transcript. PUT the raw bytes to upload_url with Authorization set exactly to upload_capability, then use attachment_id in send_message. This bearer value is not an OAuth token. Hard maximum 10 MiB.",
+    "Create a one-use raw upload capability for a local file without placing its bytes in the MCP transcript. PUT the raw bytes to upload_url with Authorization set exactly to upload_capability, then use attachment_id in send_message. This bearer value is not an OAuth token. Hard maximum 50 MiB.",
   endpoint: "beginMediaUpload",
   scope: scopeFor("beginMediaUpload"),
   inputSchema: {
@@ -758,7 +767,7 @@ export const BEGIN_MEDIA_UPLOAD_TOOL = {
         maxLength: 255,
         description: "MIME type for the exact raw PUT that follows.",
       },
-      size_bytes: { type: "integer", format: "int64", minimum: 0, maximum: 10485760 },
+      size_bytes: { type: "integer", format: "int64", minimum: 0, maximum: 52428800 },
     },
   },
   outputSchema: {
@@ -881,6 +890,7 @@ export const MCP_SURFACE_EXCLUSIONS = [
   // A local host (curl or equivalent), not the MCP JSON tool call, consumes
   // this narrow capability with raw file bytes.
   { operationId: "putMediaUpload", reason: "capability-consumer" },
+  { operationId: "consumeAttachmentDownload", reason: "capability-consumer" },
 ] as const satisfies readonly McpSurfaceExclusion[];
 
 // Re-exported so mcp-tools.type-check.ts / mcp-tools.test.ts can pin

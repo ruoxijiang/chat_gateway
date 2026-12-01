@@ -5,6 +5,11 @@ import { MockAdapter } from "@chat-gateway/adapter-mock";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { ClientSessionDO } from "@chat-gateway/core";
 import { testOAuthHeaders as devAuthHeaders } from "../helpers/test-oauth-headers.js";
+import { iterableBody } from "@chat-gateway/core/media";
+
+async function* generatedBytes(size: number) {
+  for (let left = size; left > 0; left -= 65536) yield new Uint8Array(Math.min(left, 65536));
+}
 
 // T4.3's uploadMedia (design-spec §8, §10, §14): multipart, persisted to R2
 // under `{client_id}/{id}`, routed through the owning client's DO/adapter
@@ -62,6 +67,15 @@ function multipartBody(clientIdValue: string, file: File | null): FormData {
 }
 
 describe("uploadMedia (POST /v1/media)", () => {
+  it("persists a file-first multipart upload and removes its temporary staging object", async () => {
+    await connectClient();
+    const form = new FormData(); form.set("file", new File(["report"], "original.pdf", { type: "application/pdf" }));
+    form.set("file_name", "renamed.pdf"); form.set("client_id", clientId);
+    const before = (await env.MEDIA.list({ prefix: ".tmp/media/" })).objects.map(o => o.key);
+    const result = await SELF.fetch("https://example.com/v1/media", { method: "POST", headers: devAuthHeaders(userId, [clientId]), body: form });
+    expect(result.status).toBe(201); expect(await result.json()).toMatchObject({ file_name: "renamed.pdf", size_bytes: 6 });
+    expect((await env.MEDIA.list({ prefix: ".tmp/media/" })).objects.map(o => o.key)).toEqual(before);
+  });
   it("401 unauthenticated with no credential", async () => {
     const response = await SELF.fetch("https://example.com/v1/media", {
       method: "POST",
@@ -156,12 +170,16 @@ describe("uploadMedia (POST /v1/media)", () => {
     expect(body.content_type).toBe("application/octet-stream");
   });
 
-  it("413 payload_too_large over the 10 MiB hard maximum", async () => {
-    const oversized = new Uint8Array(10 * 1024 * 1024 + 1);
+  it("413 payload_too_large over the 50 MiB hard maximum", async () => {
+    async function* oversizedForm() {
+      yield new TextEncoder().encode(`--test\r\nContent-Disposition: form-data; name="client_id"\r\n\r\n${clientId}\r\n--test\r\nContent-Disposition: form-data; name="file"; filename="big.bin"\r\nContent-Type: application/octet-stream\r\n\r\n`);
+      yield* generatedBytes(50 * 1024 * 1024 + 1);
+      yield new TextEncoder().encode("\r\n--test--\r\n");
+    }
     const response = await SELF.fetch("https://example.com/v1/media", {
       method: "POST",
-      headers: devAuthHeaders(userId, [clientId]),
-      body: multipartBody(clientId, new File([oversized], "big.bin", { type: "application/octet-stream" })),
+      headers: { ...devAuthHeaders(userId, [clientId]), "content-type": "multipart/form-data; boundary=test" },
+      body: iterableBody(oversizedForm()),
     });
     expect(response.status).toBe(413);
     const body = (await response.json()) as { error: { code: string } };
@@ -246,9 +264,9 @@ describe("two-step media upload (T15.11)", () => {
     expect(mismatch.status).toBe(400);
   });
 
-  it("accepts exactly 10 MiB raw bytes and rejects a wrong capability without creating an attachment", async () => {
+  it("accepts exactly 50 MiB raw bytes and rejects a wrong capability without creating an attachment", async () => {
     await connectClient();
-    const size = 10 * 1024 * 1024;
+    const size = 50 * 1024 * 1024;
     const created = await SELF.fetch("https://example.com/v1/media/uploads", {
       method: "POST",
       headers: { ...devAuthHeaders(userId, [clientId]), "content-type": "application/json" },
@@ -266,7 +284,7 @@ describe("two-step media upload (T15.11)", () => {
     const uploaded = await SELF.fetch(capability.upload_url, {
       method: "PUT",
       headers: { "upload-capability": capability.upload_capability, "content-type": "application/octet-stream", "content-length": String(size) },
-      body: new Uint8Array(size),
+      body: iterableBody(generatedBytes(size)),
     });
     expect(uploaded.status).toBe(201);
   });

@@ -9,7 +9,7 @@ describe("WeChat inbound media persistence (L1)", () => {
   it("decrypts a CDN payload and writes plaintext to real R2", async () => {
     const plaintext = new TextEncoder().encode("workerd media round-trip");
     const encrypted = encryptWechatMedia(plaintext, "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6");
-    const transport = { downloadFromCdn: vi.fn().mockResolvedValue(encrypted.ciphertext) } as unknown as IlinkTransport;
+    const transport = { downloadStreamFromCdn: vi.fn().mockImplementation(async () => new Response(encrypted.ciphertext).body!) } as unknown as IlinkTransport;
     const clientId = crypto.randomUUID();
     const attachmentId = crypto.randomUUID();
     const media = { ...makeCdnMedia("download-query", encrypted.aesKeyHex), full_url: "https://cdn.example.test/download" };
@@ -37,7 +37,7 @@ describe("WeChat inbound media persistence (L1)", () => {
           item_list: [{ type: 4, file_item: { file_name: "in.pdf", len: String(plaintext.byteLength), media: { encrypt_query_param: "q", aes_key: Buffer.from(encrypted.aesKeyHex).toString("base64"), full_url: "https://cdn.example/download" } } }],
         }],
       }),
-      downloadFromCdn: vi.fn().mockResolvedValue(encrypted.ciphertext),
+      downloadStreamFromCdn: vi.fn().mockImplementation(async () => new Response(encrypted.ciphertext).body!),
     } as unknown as IlinkTransport;
     const clientId = crypto.randomUUID();
     const adapter = new WechatAdapter({

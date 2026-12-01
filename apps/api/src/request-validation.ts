@@ -236,7 +236,7 @@ const BEGIN_MEDIA_UPLOAD: ObjectSchema = {
     client_id: { type: "string", format: "uuid" },
     file_name: { type: ["string", "null"], minLength: 1, maxLength: 255 },
     content_type: { type: "string", minLength: 1, maxLength: 255 },
-    size_bytes: { type: "integer", minimum: 0, maximum: 10 * 1024 * 1024 },
+    size_bytes: { type: "integer", minimum: 0, maximum: 50 * 1024 * 1024 },
   },
 };
 

@@ -36,8 +36,8 @@ describe("WeChat media crypto — S0.4 golden vectors", () => {
     expect(Buffer.from(decryptWechatMedia(encrypted.ciphertext, makeCdnMedia("query", vector.keyHex))).equals(Buffer.from(plaintext))).toBe(true);
   });
 
-  it("rejects data beyond S0.4's 10 MiB hard boundary before encryption", () => {
-    expect(() => encryptWechatMedia(new Uint8Array(10 * 1024 * 1024 + 1))).toThrow("hard limit");
+  it("rejects data beyond S0.4's 50 MiB hard boundary before encryption", () => {
+    expect(() => encryptWechatMedia(new Uint8Array(50 * 1024 * 1024 + 1))).toThrow("hard limit");
   });
 
   it("decrypts an inbound image key encoded as base64 raw AES bytes", () => {

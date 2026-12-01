@@ -7,6 +7,7 @@ import {
   type JsonSchemaType,
 } from "@modelcontextprotocol/server";
 import { MCP_DISCOVERABLE_SCOPES, TOOLS, type JsonSchemaObject } from "@chat-gateway/contracts/mcp-tools";
+import { MAX_INLINE_MEDIA_BYTES } from "@chat-gateway/contracts/media";
 
 interface McpEnv {
   // The sole operational binding. The API Worker owns authentication,
@@ -126,7 +127,7 @@ export function restRequestForTool(
     case "list_messages":
       return new Request(query(`/v1/conversations/${id}/messages`, ["cursor", "limit"]), { headers });
     case "download_attachment":
-      return new Request(new URL(`/v1/attachments/${id}`, protectedResourceUri), { headers });
+      return new Request(new URL(`/v1/attachments/${id}?delivery=auto`, protectedResourceUri), { headers });
     case "list_contacts":
       return new Request(query(`/v1/conversations/${id}/contacts`, ["cursor", "limit"]), { headers });
     case "send_message": {
@@ -166,8 +167,24 @@ export async function executeTool(
 ) {
   if (!env.MCP_RESOURCE_URI) throw new Error("MCP_RESOURCE_URI is not configured.");
   const response = await env.API.fetch(restRequestForTool(name, args, authorization, env.MCP_RESOURCE_URI));
-  if (name === "download_attachment" && response.ok) {
-    const bytes = new Uint8Array(await response.arrayBuffer());
+  if (name === "download_attachment" && response.ok && response.headers.get("x-attachment-delivery") !== "capability") {
+    // Fail closed on a mismatched API deployment before collecting a large
+    // binary response. The API chooses the delivery form; MCP only projects it.
+    const length = response.headers.get("content-length");
+    if (length === null || !/^\d+$/u.test(length) || Number(length) > MAX_INLINE_MEDIA_BYTES) {
+      await response.body?.cancel();
+      return { isError: true, content: [{ type: "text" as const, text: "Attachment needs streamed download delivery; update the API deployment." }] };
+    }
+    const bytes = new Uint8Array(Number(length));
+    const reader = response.body?.getReader(); let received = 0;
+    try {
+      if (reader) for (;;) {
+        const next = await reader.read(); if (next.done) break;
+        if (received + next.value.byteLength > bytes.length) throw new Error("Attachment response exceeds its advertised length");
+        bytes.set(next.value, received); received += next.value.byteLength;
+      }
+      if (received !== bytes.length) throw new Error("Attachment response is truncated");
+    } finally { await reader?.cancel().catch(() => undefined); reader?.releaseLock(); }
     const body = {
       id: String(args.id),
       content_type: response.headers.get("content-type") ?? "application/octet-stream",

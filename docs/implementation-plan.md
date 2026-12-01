@@ -2309,6 +2309,10 @@ route, or client-side authorization decision.
   and safe storage/transfer smoke evidence is recorded with honest limitations
   about actual WeChat delivery and production peak-memory measurement.
 - **Depends on:** T15.11, T15.16, T15.17. No new dependencies or model API fees.
+- **Progress:** implementation and generated contracts prepared; automated
+  checks and independent review/deployment evidence are tracked in
+  `docs/reviews/2026-12-01-t15-18-streaming-media.md`. Do not mark complete
+  until the staging and review acceptance criteria above are observed.
 
 
 ```

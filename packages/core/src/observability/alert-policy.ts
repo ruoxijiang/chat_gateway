@@ -28,7 +28,7 @@ export const ALERT_POLICY = {
 
 /** Only a bounded reason code may enter an alert, never raw upstream text. */
 export function pollingFailureReason(error: string | null): string {
-  if (error === "inbound WeChat media exceeds the 10 MiB hard limit") return "media_too_large";
+  if (/^inbound WeChat media exceeds the (10|50) MiB hard limit$/u.test(error ?? "")) return "media_too_large";
   if (error === "-14") return "session_expired";
   return "poll_failed";
 }

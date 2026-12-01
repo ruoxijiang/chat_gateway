@@ -411,7 +411,7 @@ const _downloadAttachmentRestIsBinary: DownloadAttachmentResponse extends string
 void _downloadAttachmentRestIsBinary;
 const _downloadAttachmentMcpSchemaRequired: KeysEqual<
   (typeof ATTACHMENT_DOWNLOAD_SCHEMA.required)[number],
-  "id" | "content_type" | "size_bytes" | "content_base64"
+  "id" | "content_type" | "size_bytes"
 > = true;
 void _downloadAttachmentMcpSchemaRequired;
 const _downloadAttachmentToolUsesProjection: typeof DOWNLOAD_ATTACHMENT_TOOL.outputSchema extends typeof ATTACHMENT_DOWNLOAD_SCHEMA

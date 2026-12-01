@@ -196,8 +196,8 @@ describe("C1.6 — TOOLS ∪ MCP_SURFACE_EXCLUSIONS covers every public-registry
   const openApiSource = readFileSync(OPENAPI_PATH, "utf8");
   const publicOperationIds = parsePublicOperationIds(openApiSource);
 
-  it("the scanner found the expected 18 public operations (sanity check on the scanner itself)", () => {
-    expect(publicOperationIds).toHaveLength(18);
+  it("the scanner found the expected 19 public operations (sanity check on the scanner itself)", () => {
+    expect(publicOperationIds).toHaveLength(19);
   });
 
   it("every public operation is either a tool's endpoint or a documented exclusion — no gaps", () => {

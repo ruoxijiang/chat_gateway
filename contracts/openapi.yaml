@@ -662,22 +662,21 @@ paths:
       operationId: uploadMedia
       summary: Upload media, returning an attachment ref
       description: >-
-        Buffers the upload, persists it to private storage (§10) and returns
+        Streams the upload to private storage in bounded parts (§10) and returns
         the `Attachment` row. The returned `id` is what a
         subsequent send passes as `content.attachment_id`.
 
 
-        Multipart rather than a presigned direct-to-R2 PUT because WeChat's
-        `getUploadUrl` requires plaintext *and* AES-128-ECB ciphertext size
-        + MD5 computed before the request (§10/§14), so outbound media must
-        pass through the Worker/DO regardless. The part's own `Content-Type`
+        WeChat preparation later reads private R2 twice: plaintext MD5/size,
+        then bounded AES-128-ECB encryption to the CDN with an exact padded
+        length. No full-file buffer or file payload crosses the DO RPC.
+        Multipart fields may appear in any order. The part's own `Content-Type`
         becomes the adapter's `mime` argument
         (`uploadMedia(bytes, mime)`, C1.3), defaulting to
         `application/octet-stream`.
 
 
-        Hard maximum 10 MiB per attachment (S0.4's recommendation, well
-        under the DO memory ceiling); larger uploads are `413`.
+        Hard maximum 50 MiB per attachment with bounded streaming/private R2; larger uploads are `413`.
       security:
         - oauth2: [media:write]
       requestBody:
@@ -818,6 +817,12 @@ paths:
         - oauth2: [messages:read]
       parameters:
         - $ref: '#/components/parameters/AttachmentId'
+        - in: query
+          name: delivery
+          description: Default streams bytes. auto returns a one-use download capability above 10 MiB; link always returns a capability.
+          schema:
+            type: string
+            enum: [auto, link]
       responses:
         '200':
           description: Stored attachment bytes.
@@ -842,6 +847,9 @@ paths:
                 type: string
                 enum: [nosniff]
           content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AttachmentDownloadCapability'
             '*/*':
               schema:
                 type: string
@@ -850,6 +858,48 @@ paths:
           $ref: '#/components/responses/Unauthenticated'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /v1/attachments/{id}/downloads/{downloadId}:
+    get:
+      x-registry: public
+      tags: [public]
+      operationId: consumeAttachmentDownload
+      summary: Stream an attachment using its one-use download capability
+      description: >-
+        Supply Authorization exactly as download_capability, not an OAuth token.
+        This five-minute capability is bound to one attachment and grant.
+        Ownership, scope, revocation and owner security state are rechecked;
+        the claim is atomic and the content access is audited before bytes leave.
+        Failed/interrupted consumption requires a new capability.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/AttachmentId'
+        - in: path
+          name: downloadId
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - in: header
+          name: Authorization
+          required: true
+          description: Exact download_capability bearer value.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Private attachment bytes; attachment disposition, nosniff and no-store.
+          content:
+            '*/*':
+              schema:
+                type: string
+                format: binary
         '404':
           $ref: '#/components/responses/NotFound'
         '429':
@@ -1780,7 +1830,7 @@ components:
           schema:
             $ref: '#/components/schemas/Error'
     PayloadTooLarge:
-      description: Attachment exceeds the 10 MiB hard maximum (§14/S0.4).
+      description: Attachment exceeds the 50 MiB maximum; bounded streaming/private R2 (T15.18).
       content:
         application/json:
           schema:
@@ -2253,6 +2303,34 @@ components:
           type: integer
           format: int64
 
+    AttachmentDownloadCapability:
+      type: object
+      additionalProperties: false
+      description: >-
+        Returned only for delivery=link, or delivery=auto above 10 MiB.
+        X-Attachment-Delivery is capability; binary JSON files never carry that header.
+        Download raw bytes outside the MCP transcript using the bearer header.
+      required: [id, content_type, size_bytes, download_url, download_capability, expires_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        content_type:
+          type: string
+        size_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 52428800
+        download_url:
+          type: string
+          format: uri
+        download_capability:
+          type: string
+        expires_at:
+          type: integer
+          format: int64
+
     Attachment:
       type: object
       additionalProperties: false
@@ -2277,8 +2355,8 @@ components:
           type: integer
           format: int64
           minimum: 0
-          maximum: 10485760
-          description: 10 MiB hard maximum (§14/S0.4).
+          maximum: 52428800
+          description: 50 MiB maximum; bounded streaming/private R2 (T15.18).
         created_at:
           type: integer
           format: int64
@@ -2588,7 +2666,7 @@ components:
           type: integer
           format: int64
           minimum: 0
-          maximum: 10485760
+          maximum: 52428800
 
     MediaUploadCapability:
       type: object

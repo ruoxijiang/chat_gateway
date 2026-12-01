@@ -19,6 +19,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { PlatformSendRejectedError } from "@chat-gateway/contracts/adapter";
 import type {
+  AttachmentRef,
   ClientStatus,
   ClientStatusState,
   Contact,
@@ -88,6 +89,8 @@ import { currentKeyIdFromWorkerSecrets, keyRingFromWorkerSecrets, type KeyRing }
 import { redactString } from "../redact/redact.js";
 import { SafeLogger } from "../redact/safe-logger.js";
 import { shouldWriteThroughHealth } from "./health-throttle.js";
+import { withMediaTransfer } from "../media/r2-stream.js";
+import { MAX_MEDIA_BYTES, MAX_INLINE_MEDIA_BYTES } from "@chat-gateway/contracts/media";
 import { InMemoryPairingRegistry } from "./pairing-registry.js";
 import { ACTIVE_INTERACTION_TTL_MS, nextPollPlan, type InterestState, type PollSchedulerState } from "./poll-scheduler.js";
 import {
@@ -2190,8 +2193,24 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
 
     const adapter = await this.getOrCreateAdapter();
     try {
-      const stream = new Response(args.bytes).body!;
-      const ref = await adapter.uploadMedia(stream, args.mime, args.attachmentId);
+      if (!await this.clientOwnerIsActive()) return errResult("client_not_found", false, "Client owner is unavailable");
+      let stream: ReadableStream<Uint8Array>;
+      if (args.stored) {
+        const object = await this.env.MEDIA.get(`${args.clientId}/${args.attachmentId}`);
+        if (!object) throw new Error("Stored media is missing from R2");
+        if (object.size > MAX_MEDIA_BYTES || object.httpMetadata?.contentType !== args.mime) {
+          await object.body.cancel().catch(() => undefined); throw new Error("Invalid stored media metadata");
+        }
+        stream = object.body;
+      } else {
+        // Compatibility for trusted legacy callers only. Full-size public
+        // uploads use the stored variant and never send payloads over RPC.
+        if (args.bytes.byteLength > MAX_INLINE_MEDIA_BYTES) throw new Error("Use the stored-media RPC for large uploads");
+        stream = new Response(args.bytes).body!;
+      }
+      let ref: AttachmentRef;
+      try { ref = await adapter.uploadMedia(stream, args.mime, args.attachmentId); }
+      finally { if (!stream.locked) await stream.cancel().catch(() => undefined); }
       if (!ref.platformRef) return { ok: true, contentType: ref.contentType, sizeBytes: ref.sizeBytes };
       const keyRing = this.mediaKeyRing();
       const encrypted = await encryptCredential(ref.platformRef, keyRing, this.currentMediaKeyId(keyRing));
@@ -2463,9 +2482,12 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
     // retain that discriminant after the await for TypeScript and as a guard
     // against a future resolver regression.
     if (resolved.type === "text") throw new Error("attachment resolution returned text content");
-    const object = await this.env.MEDIA.get(stored.r2_key);
-    if (!object) throw new Error("attachment bytes are missing from R2");
-    const prepared = await adapter.prepareAttachment(target, resolved.attachment, object.body);
+    const prepared = await withMediaTransfer(async () => {
+      const object = await this.env.MEDIA.get(stored.r2_key);
+      if (!object) throw new Error("attachment bytes are missing from R2");
+      try { return await adapter.prepareAttachment!(target, resolved.attachment, object.body); }
+      finally { if (!object.body.locked) await object.body.cancel().catch(() => undefined); }
+    });
     if (!prepared.platformRef || prepared.platformRef === resolved.attachment.platformRef) {
       return { ...resolved, attachment: prepared };
     }

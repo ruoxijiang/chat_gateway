@@ -49,6 +49,8 @@ Administrative metadata and content access are separate OAuth scopes. Content re
 | PUT | `/v1/media/uploads/{id}` | `putMediaUpload` | public | Consume a one-use raw media-upload capability |
 <!-- operationId: downloadAttachment method: GET path: /v1/attachments/{id} registry: public -->
 | GET | `/v1/attachments/{id}` | `downloadAttachment` | public | Download an authorized stored message attachment |
+<!-- operationId: consumeAttachmentDownload method: GET path: /v1/attachments/{id}/downloads/{downloadId} registry: public -->
+| GET | `/v1/attachments/{id}/downloads/{downloadId}` | `consumeAttachmentDownload` | public | Stream an attachment using its one-use download capability |
 <!-- operationId: adminListUsers method: GET path: /v1/admin/users registry: public -->
 | GET | `/v1/admin/users` | `adminListUsers` | public | List all users (admin) |
 <!-- operationId: adminListUserClients method: GET path: /v1/admin/users/{id}/clients registry: public -->

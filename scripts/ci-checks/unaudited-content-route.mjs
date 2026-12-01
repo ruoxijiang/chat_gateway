@@ -26,6 +26,7 @@ export function hasAuditWrite(handlerSourceText, operationId) {
 export const ROUTE_HANDLER_FILES = {
   listMessages: "apps/api/src/handlers/conversations.ts",
   downloadAttachment: "apps/api/src/handlers/attachments.ts",
+  consumeAttachmentDownload: "apps/api/src/handlers/attachments.ts",
   adminListUserMessages: "apps/api/src/handlers/admin-content.ts",
   adminListUserConversations: "apps/api/src/handlers/admin-content.ts",
 };

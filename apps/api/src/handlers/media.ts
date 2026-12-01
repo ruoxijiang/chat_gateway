@@ -7,8 +7,12 @@ import { buildAttachmentWire } from "../conversation-view.js";
 import { getRequestGrant } from "../request-auth.js";
 import { badRequest, jsonOk, lookupAuthorizedClient, unauthenticated, wireErrorResponse } from "../handler-helpers.js";
 import { clientSessionStub, jsonError, registerHandler } from "../router.js";
+import { MAX_MEDIA_BYTES, MediaCapacityError, MediaSizeLimitError, MediaSizeMismatchError } from "@chat-gateway/contracts/media";
+import { mediaChunks, withMediaTransfer, writeR2Media } from "@chat-gateway/core/media";
+import { SafeLogger } from "@chat-gateway/core/redact";
+import { InvalidMultipartError, readMediaMultipart } from "../media-multipart.js";
 
-export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+export const MAX_UPLOAD_BYTES = MAX_MEDIA_BYTES;
 const CAPABILITY_TTL_MS = 5 * 60 * 1000;
 const CAPABILITY_HEADER = "authorization";
 const LEGACY_CAPABILITY_HEADER = "upload-capability";
@@ -98,19 +102,19 @@ async function persistMedia(
   env: Env,
   clientId: string,
   id: string,
-  bytes: ArrayBuffer,
+  sizeBytes: number,
   mime: string,
   fileName: string | null,
 ): Promise<AttachmentRow | Response> {
-  const result = await clientSessionStub(env, clientId).uploadMedia({ clientId, attachmentId: id, bytes, mime });
-  if (!result.ok) return wireErrorResponse(result.error);
-  if (result.sizeBytes !== bytes.byteLength) {
+  const result = await clientSessionStub(env, clientId).uploadMedia({ clientId, attachmentId: id, stored: true, mime });
+  if (!result.ok) { await env.MEDIA.delete(`${clientId}/${id}`); return wireErrorResponse(result.error); }
+  if (result.sizeBytes !== sizeBytes) {
+    await env.MEDIA.delete(`${clientId}/${id}`);
     const err = buildApiError("internal_error", {});
     return jsonError(err.status, err.body);
   }
 
   const r2Key = `${clientId}/${id}`;
-  await env.MEDIA.put(r2Key, bytes, { httpMetadata: { contentType: result.contentType } });
   const row: AttachmentRow = {
     id,
     client_id: clientId,
@@ -129,26 +133,41 @@ async function persistMedia(
 registerHandler("uploadMedia", async (request, env) => {
   const auth = getRequestGrant(request);
   if (!auth) return unauthenticated();
-  let form: FormData;
+  const temporaryKey = `.tmp/media/${crypto.randomUUID()}`;
   try {
-    form = await request.formData();
-  } catch {
-    return badRequest("Request body is not valid multipart/form-data.");
+    return await withMediaTransfer(async () => {
+      let sizeBytes = 0, contentType = "application/octet-stream", originalName = "attachment";
+      const form = await readMediaMultipart(request, async (file, bytes) => {
+        const mime = parseContentType(file.contentType); if (mime instanceof Response) throw mime;
+        contentType = mime; originalName = file.fileName;
+        sizeBytes = (await writeR2Media(env.MEDIA, temporaryKey, bytes, { maximumBytes: MAX_UPLOAD_BYTES, contentType, signal: request.signal })).sizeBytes;
+      });
+      const client = await lookupAuthorizedClient(env, auth, form.clientId);
+      if (client instanceof Response) return client;
+      const fileName = parseDisplayFileName(form.fileName ?? originalName);
+      if (fileName instanceof Response) return fileName;
+      const staged = await env.MEDIA.get(temporaryKey); if (!staged) throw new Error("Staged media is missing");
+      const id = crypto.randomUUID();
+      await writeR2Media(env.MEDIA, `${client.id}/${id}`, mediaChunks(staged.body, request.signal), { maximumBytes: MAX_UPLOAD_BYTES, expectedBytes: sizeBytes, contentType, signal: request.signal });
+      const row = await persistMedia(env, client.id, id, sizeBytes, contentType, fileName);
+      return row instanceof Response ? row : jsonOk(201, buildAttachmentWire(row));
+    }, request.signal);
+  } catch (error) {
+    return mediaUploadError(error);
+  } finally {
+    await env.MEDIA.delete(temporaryKey).catch(() => SafeLogger.warn("Temporary media cleanup failed", { event: "media_temporary_cleanup_failed" }));
   }
-  const clientId = form.get("client_id");
-  if (typeof clientId !== "string" || clientId.length === 0) return badRequest("client_id is required.");
-  const file = form.get("file");
-  if (!(file instanceof File)) return badRequest("file is required.");
-  if (file.size > MAX_UPLOAD_BYTES) return payloadTooLarge();
-  const client = await lookupAuthorizedClient(env, auth, clientId);
-  if (client instanceof Response) return client;
-  const mime = parseContentType(file.type.length > 0 ? file.type : "application/octet-stream");
-  if (mime instanceof Response) return mime;
-  const fileName = parseDisplayFileName(form.get("file_name") ?? file.name);
-  if (fileName instanceof Response) return fileName;
-  const row = await persistMedia(env, client.id, crypto.randomUUID(), await file.arrayBuffer(), mime, fileName);
-  return row instanceof Response ? row : jsonOk(201, buildAttachmentWire(row));
 });
+
+function mediaUploadError(error: unknown): Response {
+  if (error instanceof Response) return error;
+  if (error instanceof MediaSizeLimitError) return payloadTooLarge();
+  if (error instanceof MediaSizeMismatchError || error instanceof InvalidMultipartError) return badRequest(error.message);
+  if (error instanceof MediaCapacityError) {
+    const built = buildApiError("rate_limited"); return jsonError(built.status, built.body, { "retry-after": "1" });
+  }
+  throw error;
+}
 
 registerHandler("beginMediaUpload", async (request, env, _params, body) => {
   const auth = getRequestGrant(request);
@@ -198,10 +217,16 @@ registerHandler("putMediaUpload", async (request, env, params) => {
     "UPDATE media_upload_sessions SET claimed_at = ? WHERE id = ? AND claimed_at IS NULL AND expires_at > ?",
   ).bind(now, session.id, now).run();
   if (claim.meta.changes !== 1) return capabilityUnavailable();
-  const bytes = await request.arrayBuffer();
-  if (bytes.byteLength !== session.size_bytes) return badRequest("Uploaded byte count must match the declared size_bytes.");
-  const row = await persistMedia(env, session.client_id, session.attachment_id, bytes, session.content_type, session.file_name);
-  if (row instanceof Response) return row;
-  await env.DB.prepare("DELETE FROM media_upload_sessions WHERE id = ?").bind(session.id).run();
-  return jsonOk(201, buildAttachmentWire(row));
+  try {
+    return await withMediaTransfer(async () => {
+      const body = request.body ?? new ReadableStream<Uint8Array>({ start(controller) { controller.close(); } });
+      await writeR2Media(env.MEDIA, `${session.client_id}/${session.attachment_id}`, mediaChunks(body, request.signal), {
+        maximumBytes: MAX_UPLOAD_BYTES, expectedBytes: session.size_bytes, contentType: session.content_type, signal: request.signal,
+      });
+      const row = await persistMedia(env, session.client_id, session.attachment_id, session.size_bytes, session.content_type, session.file_name);
+      if (row instanceof Response) return row;
+      await env.DB.prepare("DELETE FROM media_upload_sessions WHERE id = ?").bind(session.id).run();
+      return jsonOk(201, buildAttachmentWire(row));
+    }, request.signal);
+  } catch (error) { return mediaUploadError(error); }
 });

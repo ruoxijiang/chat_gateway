@@ -17,7 +17,7 @@ export interface WechatMediaReference {
   media: CDNMedia;
 }
 
-function mediaTypeForMime(mime: string): 1 | 2 | 3 | 4 {
+export function mediaTypeForMime(mime: string): 1 | 2 | 3 | 4 {
   if (mime.startsWith("image/")) return 1;
   if (mime.startsWith("video/")) return 2;
   if (mime === "audio/silk") return 4;
@@ -34,7 +34,7 @@ export function wechatCdnFileKey(attachmentId: string): string {
   return key;
 }
 
-function uploadUrlFromResponse(upload: GetUploadUrlResponse, cdnBaseUrl: string, fileKey: string): string | undefined {
+export function uploadUrlFromResponse(upload: GetUploadUrlResponse, cdnBaseUrl: string, fileKey: string): string | undefined {
   const direct = upload.upload_full_url?.trim();
   if (direct) return direct;
   const uploadParam = upload.upload_param;

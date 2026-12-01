@@ -34,6 +34,14 @@ async function readMcpResponse(response: Response): Promise<unknown> {
 }
 
 describe("chat-gateway MCP server (T9.1)", () => {
+  it.each(["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"])("validates real MCP inline/capability results for %s", async id => {
+    const response = await SELF.fetch(mcpRequest("tools/call", { name: "download_attachment", arguments: { id } }, { headers: { Authorization: "Bearer opaque-token" } }));
+    const body = await readMcpResponse(response) as { result: { isError?: boolean; structuredContent: Record<string, unknown> } };
+    expect(response.status).toBe(200); expect(body.result.isError).not.toBe(true);
+    expect(body.result.structuredContent).toMatchObject({ id, content_type: "application/pdf" });
+    if (id.endsWith("1")) expect(body.result.structuredContent.content_base64).toBe("AQID");
+    else expect(body.result.structuredContent.download_capability).toBe("Bearer capability");
+  });
   it("advertises the MCP hostname as the OAuth protected resource", async () => {
     const response = await SELF.fetch(new Request(
       "https://example.com/.well-known/oauth-protected-resource",

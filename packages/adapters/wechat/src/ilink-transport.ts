@@ -45,6 +45,7 @@ import type {
 } from "@chat-gateway/contracts/adapter-wechat-transport";
 
 import { InboundMediaTooLargeError } from "@chat-gateway/contracts/adapter-wechat-transport";
+import { iterableBody, mediaChunks } from "@chat-gateway/core/media";
 
 const DEFAULT_BASE_URL = "https://ilinkai.weixin.qq.com";
 // S0.2's fixtures: "iLink-App-ClientVersion": "65536" -> 0x00010000 -> 1.0.0
@@ -306,25 +307,63 @@ export class IlinkTransport implements IlinkTransportInterface {
     });
   }
 
-  async uploadToCdn(uploadUrl: string, ciphertext: Uint8Array): Promise<CdnUploadResult> {
+  async uploadToCdn(uploadUrl: string, ciphertext: Uint8Array | ReadableStream<Uint8Array>, sizeBytes?: number): Promise<CdnUploadResult> {
     // POST (not PUT), Content-Type: application/octet-stream, download
     // reference comes back as the x-encrypted-param RESPONSE HEADER, not a
     // JSON body — all three confirmed live by S0.2 after a PUT attempt
     // returned a clean, plausible-looking 404
     // (fixtures/ilink/12-cdn-put-upload.json vs .../12-cdn-post-upload.json).
-    const response = await this.fetchImpl(uploadUrl, {
+    const abort = new AbortController();
+    const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(5 * 60_000)]);
+    let pump: Promise<void> | undefined;
+    let body: Uint8Array | ReadableStream<Uint8Array> = ciphertext;
+    if (ciphertext instanceof ReadableStream) {
+      if (!Number.isSafeInteger(sizeBytes) || sizeBytes! < 0) throw new Error("Streamed CDN upload requires an exact length");
+      const fixed = new FixedLengthStream(sizeBytes!);
+      pump = ciphertext.pipeTo(fixed.writable, { signal });
+      void pump.catch(() => undefined);
+      body = fixed.readable;
+    }
+    let response: Response;
+    try {
+      const sending = this.fetchImpl(uploadUrl, {
       method: "POST",
       headers: { "Content-Type": "application/octet-stream" },
-      body: ciphertext,
-    });
-    if (!response.ok) {
-      throw new Error(`iLink CDN upload: HTTP ${response.status}`);
+      body, signal,
+      }).then(result => {
+        if (!result.ok) { abort.abort(); void result.body?.cancel().catch(() => undefined); throw new Error(`iLink CDN upload: HTTP ${result.status}`); }
+        return result;
+      });
+      [response] = await Promise.all([sending, pump]);
+    } catch (error) {
+      abort.abort(); await pump?.catch(() => undefined); throw error;
     }
+    await response.body?.cancel().catch(() => undefined);
     const encryptedQueryParam = response.headers.get("x-encrypted-param");
     if (!encryptedQueryParam) {
       throw new Error("iLink CDN upload: missing x-encrypted-param response header");
     }
     return { encryptedQueryParam };
+  }
+
+  async downloadStreamFromCdn(downloadUrl: string, maximumBytes: number): Promise<ReadableStream<Uint8Array>> {
+    if (!Number.isSafeInteger(maximumBytes) || maximumBytes < 0) throw new Error("invalid CDN download byte limit");
+    const abort = new AbortController();
+    const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(5 * 60_000)]);
+    const response = await this.fetchImpl(downloadUrl, { signal });
+    if (!response.ok) { await response.body?.cancel().catch(() => undefined); throw new Error(`iLink CDN download: HTTP ${response.status}`); }
+    if (Number(response.headers.get("content-length")) > maximumBytes) {
+      await response.body?.cancel().catch(() => undefined); throw new InboundMediaTooLargeError();
+    }
+    const source = response.body;
+    return iterableBody((async function* () {
+      let total = 0;
+      if (source) for await (const chunk of mediaChunks(source, signal)) {
+        total += chunk.byteLength;
+        if (total > maximumBytes) throw new InboundMediaTooLargeError();
+        yield chunk;
+      }
+    })(), () => abort.abort());
   }
 
   async downloadFromCdn(downloadUrl: string, maximumBytes?: number): Promise<Uint8Array> {

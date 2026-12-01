@@ -3,6 +3,9 @@
 // owning Durable Object.
 import { buildApiError } from "@chat-gateway/core/errors";
 import { jsonError } from "./router.js";
+import { MAX_MEDIA_BYTES, MediaSizeLimitError } from "@chat-gateway/contracts/media";
+import { iterableBody, mediaChunks } from "@chat-gateway/core/media";
+import { MAX_MULTIPART_ENVELOPE_BYTES } from "./media-multipart.js";
 
 export const MAX_EDGE_REQUEST_BYTES = 10 * 1024 * 1024;
 const RETRY_AFTER_SECONDS = 60;
@@ -52,10 +55,29 @@ async function opaqueKey(value: string): Promise<string> {
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-/** Materialise at most 10 MiB once at the Worker boundary. This covers
- * chunked/headerless bodies before JSON or multipart parsers see them, then
- * reconstitutes an equivalent Request for the downstream router. */
+/** JSON bodies remain bounded/materialized. Media routes instead get a lazy
+ * stream counter so authentication and storage backpressure precede reads. */
 async function boundedRequest(request: Request): Promise<Request | Response> {
+  const path = new URL(request.url).pathname;
+  const multipart = request.method === "POST" && path === "/v1/media";
+  const raw = request.method === "PUT" && /^\/v1\/media\/uploads\/[^/]+$/.test(path);
+  if (multipart || raw) {
+    const maximum = MAX_MEDIA_BYTES + (multipart ? MAX_MULTIPART_ENVELOPE_BYTES : 0);
+    const length = request.headers.get("content-length");
+    if (length !== null && /^\d+$/.test(length) && Number(length) > maximum) return payloadTooLargeResponse();
+    if (!request.body) return request;
+    const source = request.body;
+    const body = iterableBody((async function* () {
+      let size = 0;
+      for await (const bytes of mediaChunks(source, request.signal)) {
+        if (request.signal.aborted) throw new RequestCancelled();
+        size += bytes.byteLength; if (size > maximum) throw new MediaSizeLimitError();
+        yield bytes;
+      }
+    })());
+    const init = { body, duplex: "half" as const };
+    return new Request(request, init);
+  }
   const contentLength = request.headers.get("content-length");
   if (contentLength !== null && /^\d+$/.test(contentLength) && Number(contentLength) > MAX_EDGE_REQUEST_BYTES) return payloadTooLargeResponse();
   if (!request.body) return request;

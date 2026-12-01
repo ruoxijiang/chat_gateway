@@ -156,7 +156,7 @@ async function mediaRejectionAlerts(db: D1Database, now: number): Promise<Alert[
   return rows.results.map(row => ({
     dedupeKey: `inbound_media_rejected:${row.client_id}`, signal: "inbound_media_rejected" as const,
     runbook: "docs/runbooks/alerts.md#inbound-media-rejected",
-    summary: `Client ${row.client_id}: ${row.count} inbound attachment(s) rejected in the last 24 hours. Reason: media_too_large (10 MiB limit). Latest: ${new Date(row.last_detected_at).toISOString()}. A rejection placeholder is pending or delivered; check current polling health separately.`,
+    summary: `Client ${row.client_id}: ${row.count} inbound attachment(s) rejected in the last 24 hours. Reason: media_too_large. Current attachment limit: 50 MiB (older rejection records may predate this limit). Latest: ${new Date(row.last_detected_at).toISOString()}. A rejection placeholder is pending or delivered; check current polling health separately.`,
     repeatAfterMs: ALERT_POLICY.mediaRejectionWindowMs,
   }));
 }

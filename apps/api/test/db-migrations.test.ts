@@ -3,7 +3,7 @@ import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 
 describe("migrations smoke", () => {
-  it("applied all 18 tables from contracts/schema.sql", async () => {
+  it("applied all 19 tables from contracts/schema.sql", async () => {
     const { results } = await env.DB.prepare(
       "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'd1_%' AND name NOT LIKE '_cf_%' ORDER BY name",
     ).all<{ name: string }>();
@@ -16,6 +16,7 @@ describe("migrations smoke", () => {
       "contacts_cache",
       "conversations",
       "inbound_media_rejections",
+      "media_download_sessions",
       "media_upload_sessions",
       "messages",
       "oauth_client_user_preferences",
@@ -55,6 +56,7 @@ describe("migrations smoke", () => {
       { name: "0014_outbound_delivery_failure.sql" },
       { name: "0015_inbound_media_rejections.sql" },
       { name: "0016_clients_polling_started_at.sql" },
+      { name: "0017_media_download_sessions.sql" },
     ]);
   });
 });

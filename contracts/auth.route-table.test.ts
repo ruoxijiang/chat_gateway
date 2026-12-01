@@ -171,8 +171,8 @@ const openApiSource = readFileSync(OPENAPI_PATH, "utf8");
 const parsedOperations = parseOpenApiOperations(openApiSource);
 
 describe("C1.4 ROUTE_SCOPE_TABLE — independently re-derived from openapi.yaml", () => {
-  it("the hand-scanned parse actually found all 28 operations (sanity check on the scanner itself)", () => {
-    expect(parsedOperations).toHaveLength(28);
+  it("the hand-scanned parse actually found all 29 operations (sanity check on the scanner itself)", () => {
+    expect(parsedOperations).toHaveLength(29);
   });
 
   it("every operation openapi.yaml declares appears in ROUTE_SCOPE_TABLE with matching registry, method, and path", () => {
@@ -195,10 +195,10 @@ describe("C1.4 ROUTE_SCOPE_TABLE — independently re-derived from openapi.yaml"
 
   it("public-registry rows' scopes match openapi.yaml's oauth2 security requirement exactly", () => {
     const publicOps = parsedOperations.filter((o) => o.registry === "public");
-    expect(publicOps).toHaveLength(18);
+    expect(publicOps).toHaveLength(19);
     for (const op of publicOps) {
       const entry = routeScopeEntry(op.operationId as any);
-      expect(entry.auth).toBe(op.operationId === "putMediaUpload" ? "unauthenticated" : "oauth2");
+      expect(entry.auth).toBe(["putMediaUpload", "consumeAttachmentDownload"].includes(op.operationId) ? "unauthenticated" : "oauth2");
       expect([...entry.scopes]).toEqual(op.scopes);
     }
   });

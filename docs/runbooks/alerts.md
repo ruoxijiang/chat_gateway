@@ -92,6 +92,29 @@ Ask for a smaller attachment or another transfer method; do not raise the
 memory guard or reset a cursor to silence the alert. Inspect exact incident
 metadata by client ID; no message content is needed to diagnose it.
 
+T15.18 raises the current incoming/outgoing plaintext limit to **50 MiB**
+(52,428,800 bytes) using bounded streaming and private R2. Older incident rows
+may describe the previous 10 MiB policy. Size acceptance is a gateway policy,
+not a promise that WeChat accepts every file. Files traverse small Worker
+buffers; complete files are persisted in R2, not retained in the isolate.
+
+Media writes use sequential 5 MiB parts and two buffering transfers per
+isolate. On failure the multipart upload is aborted. `.tmp/media/` objects
+are deleted in the request's cleanup; configure a one-day R2 lifecycle for
+expiration and incomplete-upload abortion on that prefix as crash protection.
+An abort-only one-day rule for all prefixes cleans interrupted canonical
+multipart writes without deleting complete attachments. Preserve unrelated
+lifecycle rules. Never apply expiration to the normal attachment namespace.
+
+MCP downloads above 10 MiB return `download_url`, `download_capability`, and
+`expires_at`. A local host downloads with `Authorization` set exactly to that
+capability; the URL contains no credential. It is valid for five minutes and
+one claim, is rechecked against the original grant/security state, and is
+audited before file bytes leave. Request a new capability after interruption.
+REST/UI binary downloads continue streaming. Update API and MCP together so
+the strict MCP output schema accepts either small base64 or large capability
+metadata; never encode a 50 MiB file into an MCP transcript.
+
 These checks run on Cloudflare, not in a desktop automation. They require the
 scheduled Worker, D1 and Email Service to function. They are not an external
 watchdog for an account-wide Cloudflare outage. Verify Cron executions and

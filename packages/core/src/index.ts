@@ -20,6 +20,7 @@ export * from "./db/repository.js";
 
 export * from "./redact/index.js";
 export * from "./observability/alert-policy.js";
+export * from "./media/r2-stream.js";
 
 // crypto: encrypt.ts and key-ring.ts, never decrypt.ts — see this file's
 // header and decrypt.ts's own header (T2.6, CLAUDE.md §6).

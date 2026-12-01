@@ -546,10 +546,11 @@ export type AuditLogAction =
  * `openapi.yaml` by eye a second time.
  */
 export const CONTENT_ROUTES_REQUIRING_AUDIT: Readonly<
-  Record<"listMessages" | "downloadAttachment" | "adminListUserMessages" | "adminListUserConversations", AuditLogAction>
+  Record<"listMessages" | "downloadAttachment" | "consumeAttachmentDownload" | "adminListUserMessages" | "adminListUserConversations", AuditLogAction>
 > = {
   listMessages: "messages:read.list_messages",
   downloadAttachment: "messages:read.download_attachment",
+  consumeAttachmentDownload: "messages:read.download_attachment",
   adminListUserMessages: "admin:content.list_user_messages",
   adminListUserConversations: "admin:content.list_user_conversations",
 };
@@ -617,6 +618,7 @@ export const ROUTE_SCOPE_TABLE = [
   // route's handler, not OAuth. It deliberately has no reusable bearer grant.
   { operationId: "putMediaUpload", registry: "public", method: "PUT", path: "/v1/media/uploads/{id}", scopes: [], auth: "unauthenticated" },
   { operationId: "downloadAttachment", registry: "public", method: "GET", path: "/v1/attachments/{id}", scopes: ["messages:read"], auth: "oauth2" },
+  { operationId: "consumeAttachmentDownload", registry: "public", method: "GET", path: "/v1/attachments/{id}/downloads/{downloadId}", scopes: [], auth: "unauthenticated" },
   { operationId: "adminListUsers", registry: "public", method: "GET", path: "/v1/admin/users", scopes: ["admin:metadata"], auth: "oauth2" },
   { operationId: "adminListUserClients", registry: "public", method: "GET", path: "/v1/admin/users/{id}/clients", scopes: ["admin:metadata"], auth: "oauth2" },
   { operationId: "adminListUserConversations", registry: "public", method: "GET", path: "/v1/admin/users/{id}/clients/{cid}/conversations", scopes: ["admin:content"], auth: "oauth2" },

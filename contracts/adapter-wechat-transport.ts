@@ -1,7 +1,9 @@
+import { MEDIA_LIMIT_LABEL } from "./media.js";
+
 /** A permanent per-attachment policy rejection, not a poll/network outage. */
 export class InboundMediaTooLargeError extends Error {
   constructor() {
-    super("inbound WeChat media exceeds the 10 MiB hard limit");
+    super(`inbound WeChat media exceeds the ${MEDIA_LIMIT_LABEL} hard limit`);
     this.name = "InboundMediaTooLargeError";
   }
 }
@@ -296,10 +298,11 @@ export interface IlinkTransport extends PlatformTransport {
   sendMessage(envelope: WeixinMessageEnvelope): Promise<SendMessageResponse>;
 
   getUploadUrl(params: GetUploadUrlParams): Promise<GetUploadUrlResponse>;
-  uploadToCdn(uploadUrl: string, ciphertext: Uint8Array): Promise<CdnUploadResult>;
+  uploadToCdn(uploadUrl: string, ciphertext: Uint8Array | ReadableStream<Uint8Array>, sizeBytes?: number): Promise<CdnUploadResult>;
   /** Fetches the encrypted bytes referenced by an inbound CDNMedia.full_url.
    * Decryption stays in the adapter layer; callers never receive AES keys. */
   downloadFromCdn(downloadUrl: string, maximumBytes?: number): Promise<Uint8Array>;
+  downloadStreamFromCdn(downloadUrl: string, maximumBytes: number): Promise<ReadableStream<Uint8Array>>;
 
   getConfig(ilinkUserId: string, contextToken?: string): Promise<GetConfigResponse>;
   sendTyping(

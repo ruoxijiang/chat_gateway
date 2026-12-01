@@ -37,4 +37,5 @@ export {
 export { uploadWechatMedia, type UploadedWechatMedia, type WechatMediaReference } from "./media-uploader.js";
 export { persistInboundWechatMedia } from "./inbound-media.js";
 export { WechatMediaPreparer } from "./media-preparer.js";
+export { encryptWechatMediaStream, decryptWechatMediaStream, hashWechatMediaStream } from "./media-stream.js";
 export { WechatAdapter, type WechatAdapterOptions } from "./wechat-adapter.js";

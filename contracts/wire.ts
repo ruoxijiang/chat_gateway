@@ -361,18 +361,23 @@ export type SetTypingOk = Record<never, never>;
  * §10) and the `attachments` row happen in the API Worker handler, same as
  * every other D1 write on this path — `env.MEDIA` is bound at the Worker
  * level (apps/api/wrangler.jsonc), not something this RPC needs to touch.
+ *
+ * **Superseded by T15.18:** the earlier buffering assumption above is
+ * historical. Public uploads now stream to canonical private R2 first;
+ * `stored:true` asks the DO to derive/read that key and validate the stream.
+ * No 50 MiB ArrayBuffer crosses RPC. The old bytes variant is retained only
+ * for internal callers up to 10 MiB.
  */
-export interface UploadMediaArgs {
+export type UploadMediaArgs = {
   clientId: string;
   /** Allocated by the API before the DO call so a platform upload can use a
    * stable file key and retries can recover the same encrypted reference. */
   attachmentId: string;
-  bytes: ArrayBuffer;
   /** Becomes the adapter's `mime` argument verbatim — the multipart part's
    *  own `Content-Type`, defaulting to `application/octet-stream`
    *  (openapi.yaml's `uploadMedia` description). */
   mime: string;
-}
+} & ({ stored: true; bytes?: never } | { stored?: false; bytes: ArrayBuffer });
 
 export interface UploadMediaOk {
   /** Adapter-reported, not client-supplied — `MockAdapter.uploadMedia`'s own
