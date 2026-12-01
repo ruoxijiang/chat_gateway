@@ -2285,7 +2285,6 @@ route, or client-side authorization decision.
   tested locally without intentionally breaking live clients. Evidence:
   `docs/reviews/2026-12-01-t15-16-17-inbound-recovery-and-alerts.md`.
 
-## 5. Sequencing summary
 ### T15.18 [BUILD] Persistent streaming media, 50 MiB in both directions
 
 - **Scope:** raise incoming WeChat and outgoing REST/MCP attachment limits
@@ -2309,11 +2308,17 @@ route, or client-side authorization decision.
   and safe storage/transfer smoke evidence is recorded with honest limitations
   about actual WeChat delivery and production peak-memory measurement.
 - **Depends on:** T15.11, T15.16, T15.17. No new dependencies or model API fees.
-- **Progress:** implementation and generated contracts prepared; automated
-  checks and independent review/deployment evidence are tracked in
-  `docs/reviews/2026-12-01-t15-18-streaming-media.md`. Do not mark complete
-  until the staging and review acceptance criteria above are observed.
+- **Status (2026-12-01):** complete. Implementation `b0918d4` and review fixes
+  `18e3e97` converged after two sequential independent rounds. All 1,170 tests,
+  types, static/contract checks and unchanged coverage gates passed. Migration
+  0017 and safe one-day temporary/incomplete R2 lifecycle rules are applied.
+  Matching staging MCP/API releases are deployed; a generated 50 MiB live
+  Cloudflare/R2/crypto smoke passed without sending a WeChat message or
+  changing pairing/cursors. See
+  `docs/reviews/2026-12-01-t15-18-streaming-media.md` for exact versions and
+  limits of the evidence (upstream delivery/production peak memory unmeasured).
 
+## 5. Sequencing summary
 
 ```
 Week 1   S0.1 ▸ outreach starts ─────────── timebox: 10 business days ──────┐
