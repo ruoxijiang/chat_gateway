@@ -753,6 +753,53 @@ them on consent.
 
 ## 10. Storage
 
+**Correction (T15.18, 2026-12-01) — bounded-memory 50 MiB media.** The earlier
+10 MiB cap protected a fully buffered pipeline, not an iLink-imposed limit.
+Both inbound attachments and outbound uploads now target 50 MiB
+(52,428,800 plaintext bytes). Do not raise the cap until the full-size paths
+are streamed: persistent payloads belong in the existing private R2 bucket,
+not ArrayBuffers in RPC, DO storage, or MCP JSON.
+
+- A shared bounded R2 writer uses sequential 5 MiB multipart parts, aborts
+  incomplete uploads on error, and completes only after byte counts and
+  transformation finalization succeed. Small objects may use a single bounded
+  put. Limit concurrent buffering per isolate and apply stream backpressure;
+  never tee a large body or collect all chunks. Temporary uploads use a
+  dedicated `.tmp/media/` prefix, cleanup on completion/failure, and an R2
+  one-day expiration/abort lifecycle rule as a crash safety net.
+- Inbound CDN response bodies are byte-limited streams. AES-ECB decryption
+  runs incrementally and only validated plaintext is committed in R2. Invalid
+  padding, transfer/storage errors and queue failures retain retry semantics;
+  the T15.16 permanent oversize placeholder path remains for files over 50 MiB.
+- Outbound REST multipart and one-use raw PUT intake stream to R2. The owning
+  DO validates a stored attachment via an internal metadata-only RPC variant;
+  no full file crosses RPC. Multipart parsing has bounded headers/fields and
+  does not require file and client fields in a particular order.
+- Outbound WeChat preparation reads R2 incrementally to compute plaintext
+  size/MD5, then reads again to stream AES-ECB encryption to the CDN with the
+  known padded length. Verify second-pass size/digest before the final block.
+  There is no full encrypted-file buffer or extra persistent ciphertext copy.
+  Recipient binding, encrypted CDN reference caching and send idempotency stay.
+- REST/UI attachment responses continue streaming R2. MCP preserves inline
+  downloads up to 10 MiB; larger attachments return a short-lived single-use
+  download capability instead of a 50 MiB base64 JSON response. The API owns
+  authorization, audit, capability issue/claim, revocation/disabled-owner
+  checks, and streaming; MCP remains a thin transport. Public schema and MCP
+  output updates must deploy together. Capability credentials never go in URLs.
+
+Small chunks necessarily traverse Worker memory; the requirement is bounded
+working memory independent of file size, not zero memory or a higher Worker
+memory allocation. Preserve current platform credentials/keys/pairings, alerts,
+and cursor ordering. R2/streaming and crypto behavior must be exercised inside
+workerd; local tests alone are not production peak-memory measurements.
+
+This correction explicitly supersedes the older §10/§14 claims that uploads
+must be fully buffered and that ciphertext MD5 is a pre-sign input, and the
+T15.11 note that uploads remain buffered at 10 MiB. The actual iLink request
+needs plaintext MD5 and both sizes, not ciphertext MD5. The pre-router
+`edge-protection.ts` body collector must also become lazy/byte-limited for
+media routes; bypassing or raising its old buffered limit is not sufficient.
+
 - **D1**: `users`, `clients` (credential blob encrypted with a
   per-client key, `key_id` column for rotation — see §12; includes the
   WeChat-specific fields from §5), `conversations` (includes

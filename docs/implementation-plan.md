@@ -2286,6 +2286,30 @@ route, or client-side authorization decision.
   `docs/reviews/2026-12-01-t15-16-17-inbound-recovery-and-alerts.md`.
 
 ## 5. Sequencing summary
+### T15.18 [BUILD] Persistent streaming media, 50 MiB in both directions
+
+- **Scope:** raise incoming WeChat and outgoing REST/MCP attachment limits
+  together, replacing full-file buffers with bounded streaming/private R2.
+- **Work:** bounded sequential multipart writer and isolate transfer admission;
+  replace pre-router media body materialization with a lazy byte limit;
+  stream CDN decryption; stream raw and multipart intake; metadata-only stored
+  upload RPC; two-pass R2 hash/encrypt/CDN send; small inline vs large download
+  capability response, audited/scoped/expiring/one-use; update REST/MCP schemas,
+  UI/server limits, alerts, docs and R2 temporary-object lifecycle safely.
+- **Tests first:** exact 50 MiB and one-byte-over boundaries; arbitrary chunk
+  splits and backpressure; bounded part sizes/concurrency; atomic multipart
+  complete/abort; bad padding, truncation, network/storage errors and cleanup;
+  multipart field orders and boundary-like file data; no large RPC/JSON buffer;
+  authoritative recipient/digest/retry references; download authorization,
+  audit fail-closed, expiry/replay/revocation and client scope; old small-file
+  behavior; oversize rejection must not block later messages.
+- **Done when:** contracts/type/static/full/coverage checks pass; sequential
+  independent review converges; API and MCP stage together after additive
+  migration, lifecycle prefix is verified, no pairing/cursor reset occurs,
+  and safe storage/transfer smoke evidence is recorded with honest limitations
+  about actual WeChat delivery and production peak-memory measurement.
+- **Depends on:** T15.11, T15.16, T15.17. No new dependencies or model API fees.
+
 
 ```
 Week 1   S0.1 ▸ outreach starts ─────────── timebox: 10 business days ──────┐
