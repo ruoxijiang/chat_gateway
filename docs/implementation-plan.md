@@ -2252,6 +2252,12 @@ route, or client-side authorization decision.
   converge; append-only migration precedes staging API deployment; persisted
   health demonstrates recovery without re-pairing or manual cursor edits.
 - **Depends on:** T5.3, T5.5, T3.3, T3.4. Commit separately from alerting.
+- **Status (2026-12-01):** complete. Commit `8b72b6e` was independently
+  reviewed to convergence and deployed to staging as
+  `e1c65b71-5c16-4389-93e6-36fff7878602` after migration 0015. The real
+  oversized-file incident was recorded, later inbound messages resumed,
+  and the client's failure streak returned to zero without re-pairing or
+  manual cursor edits. See the joint review/evidence record below.
 
 ### T15.17 [BUILD] Cloudflare-hosted polling and inbound-rejection alerts
 
@@ -2269,6 +2275,15 @@ route, or client-side authorization decision.
   grace to a broken poller. Keep the existing Cloudflare five-minute schedule,
   configured sender/recipient, and DLQ-email opt-out unchanged. Enable safe
   Worker observability logs; stale threshold is per-environment configuration.
+- **Status (2026-12-01):** complete. Commit `f2786d0` was independently
+  reviewed to convergence and deployed to staging as
+  `488cbffe-334f-4437-9661-c871cf15294e` after migration 0016. All 1,115
+  tests, workspace type checks, static checks, contract drift and unchanged
+  coverage thresholds pass. The real Cloudflare Cron accepted an
+  `inbound_media_rejected` email at 04:00:31 UTC; both clients had zero
+  consecutive failures at 04:00:41 UTC. Stale/failure alert scenarios were
+  tested locally without intentionally breaking live clients. Evidence:
+  `docs/reviews/2026-12-01-t15-16-17-inbound-recovery-and-alerts.md`.
 
 ## 5. Sequencing summary
 
