@@ -161,6 +161,8 @@ CREATE TABLE clients (
   consecutive_failures      INTEGER NOT NULL DEFAULT 0,
   last_error_code           TEXT,
   health_updated_at         INTEGER,
+  -- Stable connection-transition anchor, not extended by failed polls.
+  polling_started_at        INTEGER,
 
   created_at                INTEGER NOT NULL,
   updated_at                INTEGER NOT NULL

@@ -1879,6 +1879,11 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
         this.health.consecutiveFailures += 1;
         const reauth = this.isReauthError(e);
         this.health.lastErrorCode = reauth ? "-14" : detailFromError(e);
+        SafeLogger.error("Client poll failed", {
+          clientId: this.clientId, platform: adapter.platform,
+          consecutiveFailures: this.health.consecutiveFailures,
+          reason: reauth ? "session_expired" : "poll_failed",
+        });
         if (reauth) {
           // Edge-triggered: a transition only occurs once, so T6.1's later
           // webhook publisher has exactly one state transition to publish

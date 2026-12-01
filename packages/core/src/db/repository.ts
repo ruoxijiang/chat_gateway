@@ -37,8 +37,8 @@ export async function insertClient(db: D1Database, row: ClientRow): Promise<void
         id, user_id, platform, status, label, send_rate_limit_per_minute, credential_blob, key_id,
         ilink_bot_id, ilink_user_id, base_url, get_updates_buf, allow_from,
         last_successful_poll_at, consecutive_failures, last_error_code, health_updated_at,
-        created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        created_at, updated_at, polling_started_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
       row.id,
@@ -60,6 +60,7 @@ export async function insertClient(db: D1Database, row: ClientRow): Promise<void
       row.health_updated_at,
       row.created_at,
       row.updated_at,
+      row.status === "connected" ? row.polling_started_at ?? row.created_at : null,
     )
     .run();
 }
@@ -163,10 +164,14 @@ export async function updateClientStatus(
   updatedAt: number,
 ): Promise<void> {
   await db
-    .prepare(`UPDATE clients SET status = ?, updated_at = ?
+    .prepare(`UPDATE clients SET
+                polling_started_at = CASE WHEN ? != 'connected' THEN NULL
+                  WHEN status != 'connected' OR polling_started_at IS NULL THEN ?
+                  ELSE polling_started_at END,
+                status = ?, updated_at = ?
                 WHERE id = ?
                   AND EXISTS (SELECT 1 FROM users WHERE users.id = clients.user_id AND users.disabled = 0)`)
-    .bind(status, updatedAt, id)
+    .bind(status, updatedAt, status, updatedAt, id)
     .run();
 }
 

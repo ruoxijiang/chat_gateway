@@ -1,4 +1,4 @@
-import { ALERT_POLICY, evaluateAlerts, type Alert, type AlertSignal } from "@chat-gateway/core";
+import { ALERT_POLICY, evaluateAlerts, evaluateClientPollingAlerts, type Alert, type AlertSignal } from "@chat-gateway/core";
 import { SafeLogger } from "@chat-gateway/core/redact";
 
 const ALERT_DEDUP_WINDOW_MS = 6 * 60 * 60_000;
@@ -16,6 +16,7 @@ export interface AlertMonitorEnv {
   ALERT_METRICS_DATASET: string;
   /** Set exactly to "false" to suppress only DLQ-depth email alerts. */
   ALERT_DLQ_DEPTH_ENABLED?: string;
+  ALERT_POLL_STALE_AFTER_MINUTES?: string;
   /** The account ID is config; only the token is a Wrangler secret. */
   ALERT_METRICS_ACCOUNT_ID?: string;
   /** Wrangler secret, intentionally absent from generated types. */
@@ -125,15 +126,38 @@ export function cloudflareMetricSource(
   };
 }
 
-async function clientFailureAlerts(db: D1Database): Promise<Alert[]> {
+function stalePollAfterMs(env: AlertMonitorEnv): number {
+  const minutes = Number(env.ALERT_POLL_STALE_AFTER_MINUTES ?? "15");
+  // D1 health is throttled (5 min) and a hot alarm can run for 4 min.
+  // A shorter threshold would classify healthy buffered telemetry as stale.
+  return Number.isInteger(minutes) && minutes >= 15 && minutes <= 1440 ? minutes * 60_000 : ALERT_POLICY.stalePollAfterMs;
+}
+
+async function clientPollingAlerts(env: AlertMonitorEnv, now: number): Promise<Alert[]> {
+  const rows = await env.DB.prepare(
+    `SELECT c.id, c.consecutive_failures, c.last_error_code, c.last_successful_poll_at,
+       COALESCE(c.polling_started_at, c.created_at) AS polling_started_at
+     FROM clients c JOIN users u ON u.id = c.user_id
+     WHERE c.status = 'connected' AND u.disabled = 0`,
+  ).all<{ id: string; consecutive_failures: number; last_error_code: string | null; last_successful_poll_at: number | null; polling_started_at: number }>();
+  return rows.results.flatMap(row => evaluateClientPollingAlerts({
+    clientId: row.id, consecutiveFailures: row.consecutive_failures, lastErrorCode: row.last_error_code,
+    lastSuccessfulPollAt: row.last_successful_poll_at, pollingStartedAt: row.polling_started_at,
+    now, staleAfterMs: stalePollAfterMs(env),
+  }));
+}
+
+async function mediaRejectionAlerts(db: D1Database, now: number): Promise<Alert[]> {
   const rows = await db.prepare(
-    "SELECT id, consecutive_failures FROM clients WHERE consecutive_failures >= ?",
-  ).bind(ALERT_POLICY.consecutiveFailures).all<{ id: string; consecutive_failures: number }>();
-  return rows.results.flatMap((row) => evaluateAlerts({
-    clientId: row.id,
-    consecutiveFailures: row.consecutive_failures,
-    dlqDepth: 0,
-    doDurationRatio: 0,
+    `SELECT r.client_id, COUNT(*) AS count, MAX(r.detected_at) AS last_detected_at
+     FROM inbound_media_rejections r JOIN clients c ON c.id = r.client_id JOIN users u ON u.id = c.user_id
+     WHERE r.detected_at > ? AND r.detected_at <= ? AND u.disabled = 0 GROUP BY r.client_id`,
+  ).bind(now - ALERT_POLICY.mediaRejectionWindowMs, now).all<{ client_id: string; count: number; last_detected_at: number }>();
+  return rows.results.map(row => ({
+    dedupeKey: `inbound_media_rejected:${row.client_id}`, signal: "inbound_media_rejected" as const,
+    runbook: "docs/runbooks/alerts.md#inbound-media-rejected",
+    summary: `Client ${row.client_id}: ${row.count} inbound attachment(s) rejected in the last 24 hours. Reason: media_too_large (10 MiB limit). Latest: ${new Date(row.last_detected_at).toISOString()}. A rejection placeholder is pending or delivered; check current polling health separately.`,
+    repeatAfterMs: ALERT_POLICY.mediaRejectionWindowMs,
   }));
 }
 
@@ -201,7 +225,7 @@ async function metricAlerts(metrics: AlertMetricSource, dlqDepthEnabled: boolean
 async function claimAlert(db: D1Database, alert: Alert, now: number, token: string): Promise<boolean> {
   const result = await db.prepare(
     "INSERT INTO alert_deliveries (dedupe_key, signal, last_sent_at, last_message_id, claim_token, claim_expires_at) VALUES (?, ?, 0, '', ?, ?) ON CONFLICT(dedupe_key) DO UPDATE SET signal = excluded.signal, claim_token = excluded.claim_token, claim_expires_at = excluded.claim_expires_at WHERE alert_deliveries.last_sent_at <= ? AND (alert_deliveries.claim_expires_at IS NULL OR alert_deliveries.claim_expires_at < ?) RETURNING claim_token",
-  ).bind(alert.dedupeKey, alert.signal, token, now + ALERT_CLAIM_WINDOW_MS, now - ALERT_DEDUP_WINDOW_MS, now).first<{ claim_token: string }>();
+  ).bind(alert.dedupeKey, alert.signal, token, now + ALERT_CLAIM_WINDOW_MS, now - (alert.repeatAfterMs ?? ALERT_DEDUP_WINDOW_MS), now).first<{ claim_token: string }>();
   return result?.claim_token === token;
 }
 
@@ -262,13 +286,31 @@ export async function runAlertMonitor(
 ): Promise<void> {
   const now = options.now?.() ?? Date.now();
   const metrics = options.metrics ?? cloudflareMetricSource(env, options.fetchImpl);
-  const alerts = await clientFailureAlerts(env.DB);
-  const observedSignals = new Set<AlertSignal>(["client_failures"]);
+  const alerts: Alert[] = [];
+  const observedSignals = new Set<AlertSignal>();
+  for (const [signals, collect] of [
+    [["client_failures", "poll_stalled"], () => clientPollingAlerts(env, now)],
+    [["inbound_media_rejected"], () => mediaRejectionAlerts(env.DB, now)],
+  ] as Array<[AlertSignal[], () => Promise<Alert[]>]>) {
+    try {
+      alerts.push(...await collect());
+      for (const signal of signals) observedSignals.add(signal);
+    } catch {
+      // Preserve dedupe state for unobserved signals; independent evidence
+      // collection and alert delivery must still proceed.
+      SafeLogger.error("Alert monitor: client evidence collection failed", { signals });
+    }
+  }
+  // Deliver local evidence before calling optional external APIs. Even a hung
+  // metrics request must not delay a concrete polling/rejection notification.
+  await deliverObservedAlerts(env, alerts, observedSignals, now);
   if (metrics) {
     const metricResult = await metricAlerts(metrics, dlqDepthAlertsEnabled(env));
-    alerts.push(...metricResult.alerts);
-    for (const signal of metricResult.observedSignals) observedSignals.add(signal);
+    await deliverObservedAlerts(env, metricResult.alerts, metricResult.observedSignals, now);
   }
+}
+
+async function deliverObservedAlerts(env: AlertMonitorEnv, alerts: Alert[], observedSignals: Set<AlertSignal>, now: number): Promise<void> {
   await clearResolvedDeliveries(env.DB, alerts, observedSignals);
   for (const alert of alerts) {
     try {

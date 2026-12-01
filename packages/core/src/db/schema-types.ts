@@ -44,6 +44,7 @@ export interface ClientRow {
   consecutive_failures: number;
   last_error_code: string | null;
   health_updated_at: number | null;
+  polling_started_at?: number | null;
   created_at: number;
   updated_at: number;
 }

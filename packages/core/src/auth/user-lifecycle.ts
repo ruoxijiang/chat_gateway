@@ -106,7 +106,7 @@ export async function deactivateManagedUser(
   // backstop and makes reactivation require fresh pairing after eviction.
   await db.prepare(
     `UPDATE clients
-        SET credential_blob = NULL, key_id = NULL, status = 'disconnected', updated_at = ?
+        SET credential_blob = NULL, key_id = NULL, status = 'disconnected', polling_started_at = NULL, updated_at = ?
       WHERE user_id = ?`,
   ).bind(now, targetUserId).run();
   await denyActiveUserGrants(db, actorUserId, targetUserId, "user_disabled", now);

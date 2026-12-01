@@ -54,6 +54,7 @@ describe("migrations smoke", () => {
       { name: "0013_media_upload_sessions_and_filenames.sql" },
       { name: "0014_outbound_delivery_failure.sql" },
       { name: "0015_inbound_media_rejections.sql" },
+      { name: "0016_clients_polling_started_at.sql" },
     ]);
   });
 });

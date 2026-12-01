@@ -69,6 +69,8 @@ describe("wrangler bindings-check (real apps — the green)", () => {
       }]);
       expect(config.env[env].triggers).toEqual({ crons: ["*/5 * * * *"] });
       expect(vars.ALERT_METRICS_ACCOUNT_ID).toMatch(/^[a-f0-9]{32}$/);
+      expect(vars.ALERT_POLL_STALE_AFTER_MINUTES).toBe("15");
+      expect(config.env[env].observability).toEqual({ enabled: true, head_sampling_rate: 1, logs: { invocation_logs: false } });
     }
   });
 

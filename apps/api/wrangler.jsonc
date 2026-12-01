@@ -26,6 +26,7 @@
   "env": {
     "dev": {
       "name": "chat-gateway-api-dev",
+      "observability": { "enabled": true, "head_sampling_rate": 1, "logs": { "invocation_logs": false } },
       // T11.3: deployment-owned alert addresses. Keep these as per-environment
       // config (rather than literals in the Worker) so an operator can change
       // them independently for dev/staging/prod without a code edit.
@@ -35,6 +36,7 @@
         "ALERT_FROM": "watchdog@worker.gtkrab.com",
         "ALERT_TO": "rjiang@lazycakestudios.net",
         "ALERT_ENVIRONMENT": "dev",
+        "ALERT_POLL_STALE_AFTER_MINUTES": "15",
         "ALERT_DLQ_DEPTH_ENABLED": "true",
         "ALERT_METRICS_DATASET": "chat_gateway_observability_dev",
         "ALERT_METRICS_ACCOUNT_ID": "60787e940303de7a71f7551168476eaa",
@@ -124,12 +126,14 @@
     },
     "staging": {
       "name": "chat-gateway-api-staging",
+      "observability": { "enabled": true, "head_sampling_rate": 1, "logs": { "invocation_logs": false } },
       "vars": {
         "ILINK_APP_ID": "bot",
         "ILINK_CDN_BASE_URL": "https://novac2c.cdn.weixin.qq.com/c2c",
         "ALERT_FROM": "watchdog@worker.gtkrab.com",
         "ALERT_TO": "rjiang@lazycakestudios.net",
         "ALERT_ENVIRONMENT": "staging",
+        "ALERT_POLL_STALE_AFTER_MINUTES": "15",
         "ALERT_DLQ_DEPTH_ENABLED": "false",
         "ALERT_METRICS_DATASET": "chat_gateway_observability_staging",
         "ALERT_METRICS_ACCOUNT_ID": "60787e940303de7a71f7551168476eaa",
@@ -200,12 +204,14 @@
     },
     "prod": {
       "name": "chat-gateway-api-prod",
+      "observability": { "enabled": true, "head_sampling_rate": 1, "logs": { "invocation_logs": false } },
       "vars": {
         "ILINK_APP_ID": "bot",
         "ILINK_CDN_BASE_URL": "https://novac2c.cdn.weixin.qq.com/c2c",
         "ALERT_FROM": "watchdog@worker.gtkrab.com",
         "ALERT_TO": "rjiang@lazycakestudios.net",
         "ALERT_ENVIRONMENT": "prod",
+        "ALERT_POLL_STALE_AFTER_MINUTES": "15",
         "ALERT_DLQ_DEPTH_ENABLED": "true",
         "ALERT_METRICS_DATASET": "chat_gateway_observability_prod",
         "ALERT_METRICS_ACCOUNT_ID": "60787e940303de7a71f7551168476eaa",

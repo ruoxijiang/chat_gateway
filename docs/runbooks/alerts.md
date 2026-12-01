@@ -44,7 +44,59 @@ query path; it does not replace checking the recipient inbox during a release.
 
 ## Client failures
 
-Inspect the client's persisted health and platform error; re-pair only after confirming the owner can safely do so.
+The Cloudflare Cron runs every five minutes and emails the configured
+recipient after three consecutive polling failures. The body includes the
+streak, safe reason code and UTC last-success timestamp. `media_too_large`
+means a gateway attachment policy failure, not an expired WeChat login.
+Inspect persisted health; re-pair only for confirmed authentication trouble.
+The unchanged condition is suppressed for six hours; recovery clears its
+delivery state so a later failure alerts immediately.
+
+## Stalled polling
+
+`poll_stalled` reports connected clients with no successful poll for
+`ALERT_POLL_STALE_AFTER_MINUTES` (15 by default, configured per environment).
+It also catches a stopped alarm with zero recorded exceptions. This is based
+on poll success, **not** time since the last inbound message. Quiet accounts
+still poll and should not alert. Disabled owners, pairing, disconnected and
+reauth states are excluded; reauth has its own lifecycle notification path.
+
+`clients.polling_started_at` gives a fresh connection/reconnect its grace
+period. Failed health writes do not move this anchor. Threshold values outside
+15–1440 minutes fall back to 15, never silently disable the check. The minimum
+accounts for throttled D1 health and bounded hot alarm firings. With the
+five-minute Cron, detection can take up to one additional schedule interval.
+Repeated stale-poll emails are deduplicated for six hours; a healthy run clears
+the incident and permits immediate alerting if it happens again.
+
+Inspect `clients.last_successful_poll_at`, `consecutive_failures`,
+`last_error_code`, and `health_updated_at`. Use the API Worker's Cloudflare
+Workers Logs to filter `client_poll_failed` or `inbound_media_rejected` and
+`fields.clientId`. Logs are enabled in per-environment Wrangler observability
+config, with automatic invocation logs disabled; application events use
+SafeLogger. Do not paste tokens, CDN URLs, cursors, filenames or content in alerts.
+
+## Inbound media rejected
+
+`inbound_media_rejected` reports client-level oversized attachment incidents
+from `inbound_media_rejections`, observed over the preceding 24 hours. One
+unchanged client incident emails at most once per 24-hour window. It remains
+independent of the optional DLQ-depth alerts and external analytics APIs.
+
+The Inbox/MCP sees a fixed text placeholder under the original platform
+message ID. No oversized bytes or CDN keys are stored. Subsequent messages
+continue through the normal queue. A durable rejection may precede a delayed
+placeholder when the queue is temporarily unavailable, so check polling and
+queue health separately rather than assuming delivery from this alert alone.
+Ask for a smaller attachment or another transfer method; do not raise the
+memory guard or reset a cursor to silence the alert. Inspect exact incident
+metadata by client ID; no message content is needed to diagnose it.
+
+These checks run on Cloudflare, not in a desktop automation. They require the
+scheduled Worker, D1 and Email Service to function. They are not an external
+watchdog for an account-wide Cloudflare outage. Verify Cron executions and
+Email Service acceptance as part of deployment; acceptance is not proof that
+the destination inbox received a message.
 
 ## DLQ depth
 

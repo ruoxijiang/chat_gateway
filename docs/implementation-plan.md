@@ -2264,6 +2264,11 @@ route, or client-side authorization decision.
   safe Workers Logs events and documented runbooks/thresholds exist; local
   synthetic tests and safe staging alert evidence pass. No desktop cron.
 - **Depends on:** T15.16, T11.3. Separate commit and review before deployment.
+- **Implementation detail:** append a stable `clients.polling_started_at`
+  connection anchor; never use health-write timestamps to grant recurring
+  grace to a broken poller. Keep the existing Cloudflare five-minute schedule,
+  configured sender/recipient, and DLQ-email opt-out unchanged. Enable safe
+  Worker observability logs; stale threshold is per-environment configuration.
 
 ## 5. Sequencing summary
 

@@ -175,6 +175,23 @@ describe("migrations/ (applied in order) matches contracts/schema.sql (C1.1 drif
     expect(frozen).not.toMatch(/^\s*caption\s+TEXT/m);
   });
 
+  it("0016 backfills stable polling anchors for legacy connected clients only", () => {
+    const db = new DatabaseSync(":memory:");
+    for (const file of migrationFiles().filter(file => file !== "0016_clients_polling_started_at.sql")) {
+      db.exec(readFileSync(`migrations/${file}`, "utf8"));
+    }
+    db.exec("INSERT INTO users (id,email,created_at,updated_at) VALUES ('u','u@example.test',1,1)");
+    db.exec(`INSERT INTO clients (id,user_id,platform,status,last_successful_poll_at,created_at,updated_at) VALUES
+      ('success','u','wechat','connected',100,10,200),
+      ('never','u','wechat','connected',NULL,20,200),
+      ('off','u','wechat','disconnected',100,30,200)`);
+    db.exec(readFileSync("migrations/0016_clients_polling_started_at.sql", "utf8"));
+    expect(db.prepare("SELECT id,polling_started_at FROM clients ORDER BY id").all().map(row => ({ ...row }))).toEqual([
+      { id: "never", polling_started_at: 20 }, { id: "off", polling_started_at: null }, { id: "success", polling_started_at: 100 },
+    ]);
+    db.close();
+  });
+
   it("0007 backfills reply targets for pre-existing direct conversations only", () => {
     const db = new DatabaseSync(":memory:");
     for (const file of migrationFiles().filter((file) => file !== "0007_conversation_reply_target.sql" && file !== "0011_wechat_direct_reply_identity.sql")) {

@@ -36,6 +36,7 @@ beforeEach(async () => {
   sent.length = 0;
   await env.DB.batch([
     env.DB.prepare("DELETE FROM alert_deliveries"),
+    env.DB.prepare("DELETE FROM inbound_media_rejections"),
     env.DB.prepare("DELETE FROM clients"),
     env.DB.prepare("DELETE FROM users"),
   ]);

@@ -38,6 +38,10 @@ export default defineConfig({
         "src/do/client-session-do.ts",
         "src/auth/kv-session-provider.ts",
         "src/auth/admin-bootstrap.ts",
+        // D1-only modules, exercised by apps/api/test/oauth-revocation.test.ts;
+        // same workerd instrumentation boundary as the database wrappers above.
+        "src/auth/user-lifecycle.ts",
+        "src/auth/oauth-grant-revocation.ts",
       ],
       // plan §3.5: "line coverage below 90% in packages/core... ratcheting
       // upward only." autoUpdate is Vitest's own native mechanism for

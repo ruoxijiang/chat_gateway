@@ -1043,6 +1043,14 @@ and disabled owners are not stale-poll incidents. Rejected-media alerts are
 deduplicated for their 24-hour observation window. Workers Logs retain safe
 poll/rejection events; temporary metrics outages must not suppress D1 alerts.
 
+`clients.polling_started_at` is a separate connection-transition timestamp:
+`updated_at` and `health_updated_at` change during failed polls and cannot
+serve as the never-successful/reconnect grace anchor. Existing connected
+clients backfill from their last success or creation time. Repeated connected
+state writes preserve the anchor; leaving connected clears it. A new connected
+transition resets it. The alert compares the later of this anchor and last
+success; thresholds are deployment config (default 15 minutes).
+
 Missing from earlier drafts entirely, and genuinely needed given §4's
 architecture: with N per-client Durable Objects each running their own
 alarm-driven poll loop (§4.1), there is no way to answer "which clients

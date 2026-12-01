@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AdapterCapabilities } from "@chat-gateway/core/capability-gate";
-import type { InboundMessage } from "@chat-gateway/contracts/adapter";
+import type { AttachmentRef, InboundMessage } from "@chat-gateway/contracts/adapter";
 import { MockAdapter, WECHAT_CAPABILITIES } from "./mock-adapter.js";
 import { runAdapterConformanceSuite, type AdapterConformanceHarness } from "./conformance-suite.js";
 
@@ -25,6 +25,11 @@ const harness: AdapterConformanceHarness = {
 runAdapterConformanceSuite(harness);
 
 describe("MockAdapter — adapter-specific behavior beyond the shared conformance suite", () => {
+  it("preserves attachment metadata during mock preparation", async () => {
+    const adapter = new MockAdapter();
+    const attachment: AttachmentRef = { id: "attachment", contentType: "application/pdf", sizeBytes: 3, fileName: "sample.pdf" };
+    await expect(adapter.prepareAttachment({ conversationExternalId: "conv-1", conversationType: "direct" }, attachment, new ReadableStream())).resolves.toBe(attachment);
+  });
   it("defaults to WeChat's real capabilities (design-spec §6)", () => {
     const adapter = new MockAdapter();
     expect(adapter.capabilities).toEqual(WECHAT_CAPABILITIES);

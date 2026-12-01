@@ -90,7 +90,12 @@ describe("T14.2 OAuth revocation reconciliation", () => {
     const session = await new KvSessionProvider(env.SESSIONS, env.DB).authenticate({ email: created!.email, password: "initial-password" });
     expect(await resetManagedUserPassword(env.DB, actorId, created!.id, "reset-password", now + 1)).toBe(true);
     expect(await new KvSessionProvider(env.SESSIONS, env.DB).validate(session.sessionId)).toBeNull();
+    const connectedClientId = crypto.randomUUID();
+    await env.DB.prepare("INSERT INTO clients (id,user_id,platform,status,polling_started_at,created_at,updated_at) VALUES (?,?,'wechat','connected',?,?,?)")
+      .bind(connectedClientId, created!.id, now, now, now).run();
     expect(await deactivateManagedUser(env.DB, actorId, created!.id, now + 2)).toBe(true);
+    await expect(env.DB.prepare("SELECT status,polling_started_at FROM clients WHERE id=?").bind(connectedClientId).first())
+      .resolves.toEqual({ status: "disconnected", polling_started_at: null });
     expect(await reactivateManagedUser(env.DB, actorId, created!.id, now + 3)).toBe(true);
     const events = await env.DB.prepare("SELECT action, detail FROM admin_events WHERE target_user_id = ? ORDER BY occurred_at, id")
       .bind(created!.id).all<{ action: string; detail: string | null }>();
