@@ -1560,6 +1560,38 @@ describe("eviction survival (discard the instance via evictDurableObject, re-ent
 });
 
 describe("inbound event production (T3.4: DO producer half of the inbound queue path)", () => {
+  it("durably deduplicates media rejection metadata before queue delivery and retries queue failures", async () => {
+    await seedClient();
+    const stub = stubFor(clientId), adapter = new MockAdapter();
+    let failQueue = true;
+    const sent: string[] = [];
+    await runInDurableObject<ClientSessionDO, void>(stub, instance => {
+      instance.configureAdapterFactory(() => adapter);
+      instance.setQueueForTesting({ send: async body => {
+        const row = await env.DB.prepare("SELECT reason FROM inbound_media_rejections WHERE client_id = ? AND external_id = ?").bind(clientId, "rejected-1").first();
+        expect(row).toMatchObject({ reason: "media_too_large" });
+        if (failQueue) throw new Error("queue unavailable");
+        sent.push(body); return { metadata: { metrics: { backlogCount: 0, backlogBytes: 0 } } };
+      } });
+    });
+    await stub.connectClient({ clientId, reason: "user_request" });
+    const message: InboundMessage = { externalId: "rejected-1", conversationExternalId: "wx-owner", conversationType: "direct", fromContactExternalId: "wx-owner", content: { type: "text", text: "[Attachment rejected: 10 MiB limit.]" }, rejectedMedia: { reason: "media_too_large", originalType: "file" }, receivedAt: Date.now() };
+    await env.DB.prepare("CREATE TRIGGER rejection_write_outage BEFORE INSERT ON inbound_media_rejections BEGIN SELECT RAISE(ABORT, 'D1 unavailable'); END").run();
+    try {
+      await expect(scriptInboundInDO(stub, adapter, [message])).rejects.toThrow("D1 unavailable");
+      expect(sent).toHaveLength(0);
+    } finally {
+      await env.DB.prepare("DROP TRIGGER rejection_write_outage").run();
+    }
+    await expect(scriptInboundInDO(stub, adapter, [message])).rejects.toThrow("queue unavailable");
+    failQueue = false;
+    await scriptInboundInDO(stub, adapter, [message]);
+    expect(sent).toHaveLength(1);
+    const incident = await env.DB.prepare("SELECT * FROM inbound_media_rejections WHERE client_id = ?").bind(clientId).all();
+    expect(incident.results).toHaveLength(1);
+    expect(Object.keys(incident.results[0]!)).toEqual(expect.arrayContaining(["client_id", "external_id", "reason", "detected_at"]));
+    expect(JSON.stringify(incident.results)).not.toContain("Attachment rejected");
+  });
   /** A `setQueueForTesting`-shaped fake that records every sent body and
    * resolves a promise on first send, so a test can `await` delivery
    * deterministically instead of guessing a setTimeout — enqueueInboundEvent()

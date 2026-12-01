@@ -2237,6 +2237,34 @@ route, or client-side authorization decision.
 
 ---
 
+### T15.16 [BUILD] Isolate oversized inbound media without blocking polling
+
+- **Incident:** 2026-12-01 staging health showed a connected client with 187
+  consecutive failures and `inbound WeChat media exceeds the 10 MiB hard
+  limit`; the last successful poll was the previous day.
+- **Tests first:** bounded header/body CDN reads and cancellation; typed
+  oversize rejection before decrypt/R2; original ID/context retained in a
+  visible text placeholder; later text in the same batch delivered; cursor
+  commits only after durable incident recording and successful queue handoff;
+  transient storage/network/queue failures retain retry semantics; duplicate
+  incidents are idempotent; no CDN/AES data enters incident records or logs.
+- **Done when:** tests, contracts/type checks and sequential independent review
+  converge; append-only migration precedes staging API deployment; persisted
+  health demonstrates recovery without re-pairing or manual cursor edits.
+- **Depends on:** T5.3, T5.5, T3.3, T3.4. Commit separately from alerting.
+
+### T15.17 [BUILD] Cloudflare-hosted polling and inbound-rejection alerts
+
+- **Tests first:** repeat-failure email includes safe reason/streak/timestamp;
+  stale/never-successful connected clients alert after 15 minutes even with
+  zero failures; recent polls, connection grace, disabled owners, and terminal
+  states do not; oversized rejection emits a deduplicated 24-hour incident
+  alert; independent collection, send retry/claims, recovery and re-alert pass.
+- **Done when:** Cloudflare Cron sends to the existing configured recipient;
+  safe Workers Logs events and documented runbooks/thresholds exist; local
+  synthetic tests and safe staging alert evidence pass. No desktop cron.
+- **Depends on:** T15.16, T11.3. Separate commit and review before deployment.
+
 ## 5. Sequencing summary
 
 ```

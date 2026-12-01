@@ -156,6 +156,9 @@ export interface InboundMessage {
   replyToUserExternalId?: string;
   fromContactExternalId: string;
   content: MessageContent;
+  /** Internal, non-secret incident metadata for a visible rejection placeholder.
+   * The owning DO must persist this before accepting the message/cursor. */
+  rejectedMedia?: { reason: "media_too_large"; originalType: AttachmentContent["type"] };
   /** Platform message id, when present — used for inbound dedup
    *  (schema.sql messages.external_id, UNIQUE per client). WeChat always
    *  provides one; a future platform might not, hence optional. */

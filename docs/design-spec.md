@@ -1021,6 +1021,28 @@ bullet:
 
 ## 13. Observability
 
+**Correction (T15.16/T15.17, 2026-12-01):** an oversized inbound attachment
+was treated as a retryable whole-poll failure, pinning the cursor and blocking
+later text. Reject only that attachment: bounded CDN reads raise a typed
+permanent size error; the adapter emits a fixed text placeholder with the
+original message identity/context and a typed rejection marker. Before queue
+handoff, the owning DO durably records bounded, non-secret rejection metadata
+in `inbound_media_rejections`, idempotent by client/platform message ID. Only
+after the placeholder and later messages are accepted by the normal inbound
+queue may the cursor advance. D1/R2/queue/network failures still retry; never
+catch arbitrary exceptions and silently skip input. No REST/MCP schema change.
+
+Cloudflare's existing five-minute scheduled monitor must distinguish repeated
+poll failures, a connected active user's client with no successful poll for
+15 minutes (including never-successful clients after a connection grace), and
+oversized-media incidents. It must use persisted D1 evidence, not desktop
+monitoring or inbound-message inactivity. Emails contain safe reason codes,
+counts and timestamps, not content/CDN URLs/keys/cursors; preserve delivery
+deduplication and recovery/re-alert semantics. Terminally disconnected clients
+and disabled owners are not stale-poll incidents. Rejected-media alerts are
+deduplicated for their 24-hour observation window. Workers Logs retain safe
+poll/rejection events; temporary metrics outages must not suppress D1 alerts.
+
 Missing from earlier drafts entirely, and genuinely needed given §4's
 architecture: with N per-client Durable Objects each running their own
 alarm-driven poll loop (§4.1), there is no way to answer "which clients

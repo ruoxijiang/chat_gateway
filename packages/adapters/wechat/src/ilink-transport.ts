@@ -44,6 +44,8 @@ import type {
   WeixinMessageEnvelope,
 } from "@chat-gateway/contracts/adapter-wechat-transport";
 
+import { InboundMediaTooLargeError } from "@chat-gateway/contracts/adapter-wechat-transport";
+
 const DEFAULT_BASE_URL = "https://ilinkai.weixin.qq.com";
 // S0.2's fixtures: "iLink-App-ClientVersion": "65536" -> 0x00010000 -> 1.0.0
 // (major<<16 | minor<<8 | patch). A caller with a real reason to bump this
@@ -325,12 +327,41 @@ export class IlinkTransport implements IlinkTransportInterface {
     return { encryptedQueryParam };
   }
 
-  async downloadFromCdn(downloadUrl: string): Promise<Uint8Array> {
+  async downloadFromCdn(downloadUrl: string, maximumBytes?: number): Promise<Uint8Array> {
+    if (maximumBytes !== undefined && (!Number.isSafeInteger(maximumBytes) || maximumBytes < 0)) {
+      throw new Error("invalid CDN download byte limit");
+    }
     const response = await this.fetchImpl(downloadUrl);
     if (!response.ok) {
       throw new Error(`iLink CDN download: HTTP ${response.status}`);
     }
-    return new Uint8Array(await response.arrayBuffer());
+    if (maximumBytes === undefined) return new Uint8Array(await response.arrayBuffer());
+    if (Number(response.headers.get("content-length")) > maximumBytes) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new InboundMediaTooLargeError();
+    }
+    if (!response.body) return new Uint8Array();
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.byteLength;
+        if (size > maximumBytes) {
+          await reader.cancel().catch(() => undefined);
+          throw new InboundMediaTooLargeError();
+        }
+        chunks.push(value);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    const bytes = new Uint8Array(size);
+    let offset = 0;
+    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+    return bytes;
   }
 
   /** @unvalidated — no S0.2 fixture recorded this call (the spike never

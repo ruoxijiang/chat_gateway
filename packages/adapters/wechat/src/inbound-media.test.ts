@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { IlinkTransport } from "@chat-gateway/contracts/adapter-wechat-transport";
-import { encryptWechatMedia, makeCdnMedia } from "./media-crypto.js";
+import { aesEcbPaddedSize, MAX_WECHAT_MEDIA_BYTES, encryptWechatMedia, makeCdnMedia } from "./media-crypto.js";
 import { persistInboundWechatMedia } from "./inbound-media.js";
 
 describe("persistInboundWechatMedia", () => {
@@ -15,7 +15,7 @@ describe("persistInboundWechatMedia", () => {
     await expect(persistInboundWechatMedia(transport, media, {
       bucket, clientId: "client", attachmentId: "attachment", contentType: "audio/silk",
     })).resolves.toEqual({ r2Key: "client/attachment", sizeBytes: plaintext.byteLength });
-    expect(transport.downloadFromCdn).toHaveBeenCalledWith("https://cdn.example/download");
+    expect(transport.downloadFromCdn).toHaveBeenCalledWith("https://cdn.example/download", aesEcbPaddedSize(MAX_WECHAT_MEDIA_BYTES));
     expect(put).toHaveBeenCalledWith("client/attachment", plaintext, { httpMetadata: { contentType: "audio/silk" } });
   });
 

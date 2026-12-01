@@ -1,3 +1,11 @@
+/** A permanent per-attachment policy rejection, not a poll/network outage. */
+export class InboundMediaTooLargeError extends Error {
+  constructor() {
+    super("inbound WeChat media exceeds the 10 MiB hard limit");
+    this.name = "InboundMediaTooLargeError";
+  }
+}
+
 /**
  * Chat Gateway — WeChat iLink transport annex (part of C1.3)
  * Status: proposed FINAL (see adapter.ts's file header — S0.2's fixtures
@@ -291,7 +299,7 @@ export interface IlinkTransport extends PlatformTransport {
   uploadToCdn(uploadUrl: string, ciphertext: Uint8Array): Promise<CdnUploadResult>;
   /** Fetches the encrypted bytes referenced by an inbound CDNMedia.full_url.
    * Decryption stays in the adapter layer; callers never receive AES keys. */
-  downloadFromCdn(downloadUrl: string): Promise<Uint8Array>;
+  downloadFromCdn(downloadUrl: string, maximumBytes?: number): Promise<Uint8Array>;
 
   getConfig(ilinkUserId: string, contextToken?: string): Promise<GetConfigResponse>;
   sendTyping(

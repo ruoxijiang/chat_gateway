@@ -850,6 +850,16 @@ export class ClientSessionDO extends DurableObject implements ClientSessionRpc {
       return;
     }
 
+    if (message.rejectedMedia) {
+      if (!message.externalId) throw new Error("rejected inbound media requires a stable platform message id");
+      const result = await this.env.DB.prepare(
+        "INSERT INTO inbound_media_rejections (client_id, external_id, content_type, reason, detected_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(client_id, external_id) DO NOTHING",
+      ).bind(this.clientId, message.externalId, message.rejectedMedia.originalType, message.rejectedMedia.reason, Date.now()).run();
+      if (result.meta.changes) SafeLogger.warn("Inbound media rejected", {
+        clientId: this.clientId, platform: "wechat", reason: message.rejectedMedia.reason,
+      });
+    }
+
     const cycle = this.inboundEventCycle;
     this.inboundEventCycle += 1;
 

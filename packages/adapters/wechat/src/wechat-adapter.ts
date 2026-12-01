@@ -18,6 +18,7 @@ import type {
   StoredAdapterCredentials,
 } from "@chat-gateway/contracts/adapter";
 import type { CDNMedia, IlinkTransport } from "@chat-gateway/contracts/adapter-wechat-transport";
+import { InboundMediaTooLargeError } from "@chat-gateway/contracts/adapter-wechat-transport";
 import { MAX_WECHAT_MEDIA_BYTES } from "./media-crypto.js";
 import { WechatInboundChannel, type WechatInboundChannelOptions } from "./wechat-inbound-channel.js";
 import { persistInboundWechatMedia } from "./inbound-media.js";
@@ -101,7 +102,16 @@ export class WechatAdapter implements PlatformAdapter {
       ...options.inbound,
       transport: options.transport,
       getAllowFrom: () => this.allowFrom,
-      persistInboundAttachment: (message) => this.persistInboundAttachment(message),
+      persistInboundAttachment: async (message) => {
+        try { return await this.persistInboundAttachment(message); } catch (error) {
+          if (!(error instanceof InboundMediaTooLargeError) || message.content.type === "text") throw error;
+          return {
+            ...message,
+            content: { type: "text", text: `[WeChat ${message.content.type} attachment rejected: exceeds the 10 MiB limit.]` },
+            rejectedMedia: { reason: "media_too_large", originalType: message.content.type },
+          };
+        }
+      },
     });
   }
 
@@ -236,6 +246,12 @@ export class WechatAdapter implements PlatformAdapter {
 
   private async persistInboundAttachment(message: InboundMessage): Promise<InboundMessage> {
     if (message.content.type === "text" || !message.content.attachment.platformRef) return message;
+    // iLink file_item.len is plaintext size. Reject a known oversized file
+    // even if its CDN URL has since expired; image/video sizes need not have
+    // the same meaning and remain protected by the bounded encrypted read.
+    if (message.content.type === "file" && message.content.attachment.sizeBytes > MAX_WECHAT_MEDIA_BYTES) {
+      throw new InboundMediaTooLargeError();
+    }
     if (!this.options.inboundMedia) throw new Error("WeChat inbound media storage is not configured");
     const raw: unknown = JSON.parse(message.content.attachment.platformRef);
     const media = raw && typeof raw === "object" ? (raw as { media?: unknown }).media : undefined;

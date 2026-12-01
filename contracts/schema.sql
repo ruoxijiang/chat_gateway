@@ -169,6 +169,18 @@ CREATE TABLE clients (
 CREATE INDEX idx_clients_user_id ON clients(user_id);
 CREATE INDEX idx_clients_status ON clients(status);
 
+-- Permanent media policy rejections, recorded before inbound queue handoff.
+-- No message content, credentials, CDN descriptors, or filenames are stored.
+CREATE TABLE inbound_media_rejections (
+  client_id TEXT NOT NULL REFERENCES clients(id),
+  external_id TEXT NOT NULL,
+  content_type TEXT NOT NULL CHECK (content_type IN ('image', 'file', 'video', 'voice')),
+  reason TEXT NOT NULL CHECK (reason = 'media_too_large'),
+  detected_at INTEGER NOT NULL,
+  PRIMARY KEY (client_id, external_id)
+);
+CREATE INDEX idx_inbound_media_rejections_detected ON inbound_media_rejections(detected_at);
+
 -- ============================================================================
 -- conversations — 1-1 or group thread, scoped to a client (design-spec §5)
 -- ============================================================================

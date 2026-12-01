@@ -8,6 +8,7 @@ export default defineConfig({
       "test",
       "packages/core",
       "packages/adapters/mock",
+      "packages/adapters/wechat",
       "apps/api",
       "apps/mcp",
       "apps/ui",
