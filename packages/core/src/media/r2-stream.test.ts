@@ -64,6 +64,12 @@ describe("bounded persistent R2 media", () => {
     await expect(writeR2Media(bucket, "key", bytes(1), { ...options, signal: controller.signal })).rejects.toThrow("aborted");
     await expect(writeR2Media(bucket, "key", bytes(0), { ...options, signal: controller.signal })).rejects.toThrow("aborted");
   });
+  it("aborts when cancellation arrives during the final part write", async () => {
+    const { bucket, upload } = bucketFixture(); const controller = new AbortController();
+    upload.uploadPart.mockImplementation(async partNumber => { if (partNumber === 2) controller.abort(); return { partNumber, etag: String(partNumber) }; });
+    await expect(writeR2Media(bucket, "key", bytes(MEDIA_PART_BYTES + 1), { ...options, signal: controller.signal })).rejects.toThrow("aborted");
+    expect(upload.complete).not.toHaveBeenCalled(); expect(upload.abort).toHaveBeenCalledOnce();
+  });
   it("bounds admission queue and releases aborted waiters without leaking slots", async () => {
     let release!: () => void; const held = new Promise<void>(resolve => { release = resolve; });
     const running = [withMediaTransfer(() => held), withMediaTransfer(() => held)];

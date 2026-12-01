@@ -106,6 +106,7 @@ export async function writeR2Media(
     if (options.expectedBytes !== undefined && total !== options.expectedBytes) throw new MediaSizeMismatchError();
     if (upload) {
       if (used) await flush();
+      if (options.signal?.aborted) throw new DOMException("Transfer aborted", "AbortError");
       await upload.complete(parts);
     } else {
       const stored = await bucket.put(key, buffer?.subarray(0, used) ?? new Uint8Array(), { httpMetadata: { contentType: options.contentType } });

@@ -2,7 +2,7 @@
 // The ordinary multipart endpoint remains for REST callers. MCP receives no
 // base64 path: it creates one narrow capability, then the local host performs
 // a raw PUT whose bytes never pass through the MCP JSON request/result.
-import { buildApiError, insertAttachment, type AttachmentRow } from "@chat-gateway/core";
+import { buildApiError, getAttachment, insertAttachment, type AttachmentRow } from "@chat-gateway/core";
 import { buildAttachmentWire } from "../conversation-view.js";
 import { getRequestGrant } from "../request-auth.js";
 import { badRequest, jsonOk, lookupAuthorizedClient, unauthenticated, wireErrorResponse } from "../handler-helpers.js";
@@ -98,7 +98,7 @@ function capabilityFromRequest(request: Request): string | null {
   return match?.[1] ?? null;
 }
 
-async function persistMedia(
+export async function persistMedia(
   env: Env,
   clientId: string,
   id: string,
@@ -106,7 +106,13 @@ async function persistMedia(
   mime: string,
   fileName: string | null,
 ): Promise<AttachmentRow | Response> {
-  const result = await clientSessionStub(env, clientId).uploadMedia({ clientId, attachmentId: id, stored: true, mime });
+  let result;
+  try { result = await clientSessionStub(env, clientId).uploadMedia({ clientId, attachmentId: id, stored: true, mime }); }
+  catch (error) {
+    // This RPC validates only; it cannot have committed an attachment row.
+    await env.MEDIA.delete(`${clientId}/${id}`);
+    throw error;
+  }
   if (!result.ok) { await env.MEDIA.delete(`${clientId}/${id}`); return wireErrorResponse(result.error); }
   if (result.sizeBytes !== sizeBytes) {
     await env.MEDIA.delete(`${clientId}/${id}`);
@@ -126,7 +132,16 @@ async function persistMedia(
     key_id: result.platformRefKeyId ?? null,
     created_at: Date.now(),
   };
-  await insertAttachment(env.DB, row);
+  try { await insertAttachment(env.DB, row); }
+  catch (error) {
+    // A D1 response failure can follow a committed INSERT. Never delete the
+    // bytes of a possibly persisted attachment. Reconcile when D1 permits it;
+    // if reconciliation also fails, preserve the private object for recovery.
+    const persisted = await getAttachment(env.DB, id).then(value => ({ known: true, value }), () => ({ known: false, value: null }));
+    if (persisted.known && !persisted.value) await env.MEDIA.delete(r2Key);
+    else if (!persisted.known) SafeLogger.warn("Media persistence outcome is unknown", { event: "media_persistence_reconciliation_required", attachment_id: id });
+    throw error;
+  }
   return row;
 }
 

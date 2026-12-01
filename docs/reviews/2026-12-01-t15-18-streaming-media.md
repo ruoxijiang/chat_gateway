@@ -43,8 +43,21 @@ URLs. Migration 0017 is additive; both API and MCP need the matching release.
   cancellation, bounded admission, download replay/expiry/revocation/audit
   failures, and large-download streaming have automated coverage.
 
-Independent code review, final checks, staging migration/lifecycle/deploy,
-and live staging evidence are pending at this implementation checkpoint.
+## Independent review
+
+Round 1 independently reviewed `main..b0918d4`. Two blocking findings were
+accepted and addressed: recheck cancellation after the awaited final part and
+before multipart completion; delete canonical bytes after a thrown validation
+RPC or an attachment INSERT whose noncommit is confirmed by a subsequent read.
+Tests cover both interleavings and ambiguous INSERT outcomes. If both the
+INSERT response and its reconciliation read fail, retain the private object
+and emit a safe reconciliation event; deleting it could destroy a committed
+attachment. This residual orphan possibility requires operator reconciliation
+and is deliberately distinct from routine temporary-prefix expiration.
+
+The final pre-review suite passed 1,165 tests / 112 files. Updated review,
+final checks, staging migration/lifecycle/deploy, and live staging evidence
+are pending at this implementation checkpoint.
 No actual 50 MiB WeChat delivery or production peak-memory measurement has
 been performed. Local tests prove bounded application buffers and exercised
 streaming behavior; they do not measure production isolate peak memory.
